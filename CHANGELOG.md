@@ -5,6 +5,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.4.0] — 2026-12-11
+
 ### Added
 
 - **Midrange Shimmer (`1–4.5 kHz`) & High Sheen (`5–12.5 kHz`) split.**
