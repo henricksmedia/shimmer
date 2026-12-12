@@ -1201,6 +1201,7 @@ export async function initSingleTab() {
                 player.syncTrimGain();
                 player.redraw();
             }
+            if (reviewQueue) reviewQueue.scheduleCapture();
         },
         onSeek: (t) => { if (player) player.seek(t); },
         onAuditionProcessed: (fromS) => {
@@ -1617,6 +1618,7 @@ export async function initSingleTab() {
     }
 
     function adoptFile(file) {
+        if (reviewQueue) reviewQueue.detachActiveTrack();
         currentFile = file;
         autoSweptSid = null;
         recipeRestoredSid = null;
@@ -1774,6 +1776,8 @@ export async function initSingleTab() {
         masterEnabled.checked = true;
         masterIntensity.value = 'med';
         masterTilt.value = 'neutral';
+        customLufs = null;
+        syncCustomLufsUI();
         if (refMatch) {
             refMatch.reset();
             refMatch.setStyle('standard', { notify: false });
@@ -2165,6 +2169,52 @@ export async function initSingleTab() {
         }
     });
 
+    function captureCurrentRecipe() {
+        const p = picker.payload();
+        const fixes = {};
+        if (p && p.fixes && typeof p.fixes === 'object') {
+            for (const [k, v] of Object.entries(p.fixes)) {
+                const n = Number(v);
+                if (Number.isFinite(n) && n > 0) fixes[k] = Number(n.toFixed(4));
+            }
+        }
+        const m = masteringPayload();
+        const mastering = {
+            enabled: !!m.enabled,
+            target: m.target || 'loud',
+            custom_lufs: (typeof m.custom_lufs === 'number' && Number.isFinite(m.custom_lufs))
+                ? Number(m.custom_lufs.toFixed(1)) : null,
+            intensity: m.intensity || 'med',
+            tilt: m.tilt || 'neutral',
+            style: m.style && m.style !== 'reference' ? m.style : 'standard',
+            reference_dynamics: !!m.reference_dynamics,
+        };
+        const tr = trimPanel ? trimPanel.getTrim() : null;
+        const trim = tr ? {
+            in_s: Number((tr.inS || 0).toFixed(4)),
+            out_s: tr.outS != null ? Number(tr.outS.toFixed(4)) : null,
+            fade_in_s: Number((tr.fadeInS || 0).toFixed(4)),
+            fade_out_s: Number((tr.fadeOutS || 0).toFixed(4)),
+            fade_in_shape: tr.fadeInShape || 'smooth',
+            fade_out_shape: tr.fadeOutShape || 'scurve',
+            fade_in_tension: Number((tr.fadeInTension || 0).toFixed(4)),
+            fade_out_tension: Number((tr.fadeOutTension || 0).toFixed(4)),
+        } : null;
+        const eq = eqPanel ? eqPanel.getPayload() : { enabled: false, bands: [] };
+        const out = {
+            fixes,
+            fix_modes: (p && p.fix_modes) ? { ...p.fix_modes } : {},
+            mastering,
+            eq,
+            output_format: outputFormat ? outputFormat.value : 'wav',
+            preserve_volume: !!(preserveVol && preserveVol.checked),
+            trim_silence: !!(trimSilence && trimSilence.checked),
+            tone_family: toneState.family || 'neutral',
+        };
+        if (trim) out.trim = trim;
+        return out;
+    }
+
     reviewQueue = initReviewQueue({
         onLoadTrack: async (track) => {
             const r = await loadLocalFile(track.source_path);
@@ -2177,6 +2227,7 @@ export async function initSingleTab() {
             syncInspectorStates();
             if (typeof syncDownloadControls === 'function') syncDownloadControls();
         },
+        getCurrentRecipe: captureCurrentRecipe,
     });
 
     // ── Auto-detect ──────────────────────────────────────────────────
@@ -3901,6 +3952,7 @@ export async function initSingleTab() {
             tags: tagsDefaults(),
             tone: { family: toneState.family, auto: toneState.auto, amount: toneState.amount },
         });
+        if (reviewQueue) reviewQueue.scheduleCapture();
     }
     preserveVol.addEventListener('change', () => {
         pushSettings();

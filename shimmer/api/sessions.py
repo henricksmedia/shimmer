@@ -295,6 +295,45 @@ async def original_audio(session_id: str) -> FileResponse:
     return FileResponse(sess.original_path, filename=sess.original_name)
 
 
+@router.post("/api/save-queue")
+async def save_queue(payload: Dict[str, Any] = Body(...)) -> JSONResponse:
+    """Persist an edited Review Queue JSON back to disk atomically so per-track
+    trim, fade, cleanup, EQ, and mastering edits survive closing the app."""
+    import json as _json
+    import tempfile
+
+    raw_path = str((payload or {}).get("path") or "").strip()
+    queue = (payload or {}).get("queue")
+    if not raw_path:
+        raise HTTPException(400, "Missing queue file path")
+    dest = Path(raw_path)
+    if dest.suffix.lower() != ".json":
+        raise HTTPException(400, "Queue file path must end with .json")
+    if not isinstance(queue, dict) or not isinstance(queue.get("tracks"), list) or not queue["tracks"]:
+        raise HTTPException(400, "Queue payload must include a non-empty tracks list")
+    parent = dest.parent
+    if not parent.is_dir():
+        raise HTTPException(404, f"Queue folder does not exist: {parent}")
+
+    text = _json.dumps(queue, indent=2, ensure_ascii=False) + "\n"
+    tmp_path = None
+    try:
+        fd, tmp_path = tempfile.mkstemp(prefix=".shimmer_queue_", suffix=".tmp", dir=str(parent))
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        os.replace(tmp_path, str(dest))
+        tmp_path = None
+    except OSError as e:
+        raise HTTPException(500, f"Could not save queue JSON: {e}")
+    finally:
+        if tmp_path and os.path.exists(tmp_path):
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+    return JSONResponse({"ok": True, "path": str(dest.resolve()), "tracks": len(queue["tracks"])})
+
+
 @router.get("/api/envelope/{session_id}")
 async def envelope(session_id: str, start_s: float = 0.0, end_s: float = 1.0,
                    points: int = 600, kind: str = "peak") -> JSONResponse:

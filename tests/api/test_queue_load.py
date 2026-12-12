@@ -93,3 +93,61 @@ def test_load_local_rejects_bad_paths_and_non_audio(tmp_path):
     txt = tmp_path / "notes.txt"
     txt.write_text("not audio", encoding="utf-8")
     assert client.post("/api/load-local", json={"path": str(txt)}).status_code == 400
+
+
+def test_save_queue_writes_updated_trim_and_recipe_atomically(tmp_path):
+    q_path = tmp_path / "album-review-queue.json"
+    queue_doc = {
+        "format": "shimmer-queue",
+        "version": 1,
+        "name": "Demo Album",
+        "queue_path": str(q_path),
+        "tracks": [
+            {
+                "id": "track-1",
+                "title": "Demo Song",
+                "source_path": str(tmp_path / "demo.wav"),
+                "done": True,
+                "recipe": {
+                    "fixes": {"shimmer": 0.7, "sheen": 1.0},
+                    "mastering": {"enabled": True, "target": "loud", "custom_lufs": -10.5},
+                    "trim": {
+                        "in_s": 0.42,
+                        "out_s": 195.5,
+                        "fade_in_s": 0.25,
+                        "fade_out_s": 3.5,
+                        "fade_in_shape": "smooth",
+                        "fade_out_shape": "scurve",
+                        "fade_in_tension": 0.0,
+                        "fade_out_tension": 0.2,
+                    },
+                },
+            }
+        ],
+    }
+
+    with TestClient(app) as client:
+        r = client.post("/api/save-queue", json={"path": str(q_path), "queue": queue_doc})
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["ok"] is True
+        assert body["tracks"] == 1
+        assert body["path"] == str(q_path.resolve())
+
+        raw = q_path.read_bytes()
+        assert b"\r\n" not in raw
+        saved = json.loads(raw.decode("utf-8"))
+        assert saved["tracks"][0]["done"] is True
+        assert saved["tracks"][0]["recipe"]["trim"]["in_s"] == 0.42
+        assert saved["tracks"][0]["recipe"]["trim"]["out_s"] == 195.5
+        assert saved["tracks"][0]["recipe"]["trim"]["fade_out_s"] == 3.5
+        assert saved["tracks"][0]["recipe"]["mastering"]["custom_lufs"] == -10.5
+
+
+def test_save_queue_rejects_bad_paths_and_invalid_payloads(tmp_path):
+    client = TestClient(app)
+    valid_q = {"format": "shimmer-queue", "tracks": [{"id": "1", "source_path": "a.wav"}]}
+    assert client.post("/api/save-queue", json={"path": "", "queue": valid_q}).status_code == 400
+    assert client.post("/api/save-queue", json={"path": str(tmp_path / "not_json.txt"), "queue": valid_q}).status_code == 400
+    assert client.post("/api/save-queue", json={"path": str(tmp_path / "missing_dir" / "q.json"), "queue": valid_q}).status_code == 404
+    assert client.post("/api/save-queue", json={"path": str(tmp_path / "q.json"), "queue": {"tracks": []}}).status_code == 400

@@ -5,6 +5,19 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.5.1] — 2026-12-12
+
+### Added
+
+- **Review Queue JSON Save-Back & Auto-Persist.** Per-track edits made while
+  stepping through a Review Queue — including **Head/Tail Trim & Fades**
+  (`in_s`, `out_s`, fade durations, curve shapes, and tension), Cleanup fixes,
+  Mastering target/`custom_lufs`, 12-Band EQ, and `done` checkmarks — are now
+  automatically captured and saved back to disk atomically via
+  `POST /api/save-queue` (1.5 s trailing debounce with dirty-check and
+  single-flight coalescing, plus immediate flush on track switch, export,
+  **Save JSON**, and tab close), alongside a universal **Download JSON** export.
+
 ## [2.5.0] — 2026-12-12
 
 ### Added

@@ -137,6 +137,24 @@
     color: #e0f2fe;
 }
 
+.qb-btn.is-saved {
+    background: rgba(52, 211, 153, 0.18);
+    border-color: rgba(52, 211, 153, 0.45);
+    color: #a7f3d0;
+}
+
+.qb-btn.is-err {
+    background: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.42);
+    color: #fecaca;
+}
+
+.qm-chip.is-trim {
+    background: rgba(56, 189, 248, 0.13);
+    border-color: rgba(56, 189, 248, 0.32);
+    color: #bae6fd;
+}
+
 .queue-bar.is-done .qb-btn.qb-primary {
     background: rgba(52, 211, 153, 0.22);
     border-color: rgba(52, 211, 153, 0.55);

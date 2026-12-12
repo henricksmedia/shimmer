@@ -5,6 +5,8 @@
 // Master tab with its own pre-analyzed fixes & mastering settings, manually
 // trim/clip/tweak/export it, and track progress across the full list.
 
+import { saveQueueJson } from './api.js';
+
 const STORAGE_KEY = 'shimmer.reviewQueue.v1';
 
 const FIX_LABELS = {
@@ -117,6 +119,7 @@ export function parseQueueJson(rawText, fallbackName = 'Review Queue') {
             source_path: sourcePath,
             notes,
             focus_s: Number.isFinite(focusS) && focusS >= 0 ? focusS : null,
+            done: Boolean(t.done),
             recipe: normalizeTrackRecipe(t),
         };
     });
@@ -124,9 +127,24 @@ export function parseQueueJson(rawText, fallbackName = 'Review Queue') {
         format: 'shimmer-queue',
         version: Number(data && data.version) || 1,
         name: String((data && data.name) || '').trim() || fallbackName.replace(/\.json$/i, ''),
+        queue_path: String((data && data.queue_path) || '').trim(),
         output_dir: String((data && data.output_dir) || '').trim(),
         tracks,
     };
+}
+
+function trimSummary(trim) {
+    if (!trim || typeof trim !== 'object') return '';
+    const parts = [];
+    const inS = Number(trim.in_s);
+    const outS = trim.out_s != null ? Number(trim.out_s) : null;
+    const fIn = Number(trim.fade_in_s);
+    const fOut = Number(trim.fade_out_s);
+    if (Number.isFinite(inS) && inS > 0.005) parts.push(`in ${inS.toFixed(2)}s`);
+    if (outS != null && Number.isFinite(outS)) parts.push(`out ${fmtClock(outS)}`);
+    if (Number.isFinite(fIn) && fIn > 0.005) parts.push(`fade-in ${fIn.toFixed(1)}s`);
+    if (Number.isFinite(fOut) && fOut > 0.005) parts.push(`fade-out ${fOut.toFixed(1)}s`);
+    return parts.join(', ');
 }
 
 function recipeChips(recipe) {
@@ -139,8 +157,20 @@ function recipeChips(recipe) {
         chips.push({ text: k === 'tones' ? label : `${label} ${pct}%`, hi: (k === 'shimmer' || k === 'sheen') && pct >= 70 });
     }
     const m = recipe && recipe.mastering;
-    if (m && m.enabled !== false && m.target) {
-        chips.push({ text: TARGET_LABELS[m.target] || m.target, hi: false });
+    if (m && m.enabled !== false) {
+        if (typeof m.custom_lufs === 'number' && Number.isFinite(m.custom_lufs)) {
+            chips.push({ text: `Custom ${m.custom_lufs.toFixed(1)} LUFS`, hi: false });
+        } else if (m.target) {
+            chips.push({ text: TARGET_LABELS[m.target] || m.target, hi: false });
+        }
+    }
+    const eq = recipe && recipe.eq;
+    if (eq && eq.enabled && Array.isArray(eq.bands) && eq.bands.length) {
+        chips.push({ text: `EQ (${eq.bands.length})`, hi: false });
+    }
+    const trText = trimSummary(recipe && recipe.trim);
+    if (trText) {
+        chips.push({ text: `Trim: ${trText}`, hi: false, trim: true });
     }
     return chips;
 }
@@ -149,6 +179,7 @@ export function initReviewQueue({
     onLoadTrack,
     onSeek,
     onStateChange,
+    getCurrentRecipe,
 } = {}) {
     const $ = (id) => document.getElementById(id);
 
@@ -165,6 +196,8 @@ export function initReviewQueue({
     const modalError = $('qm-error');
     const modalList = $('qm-list');
     const modalClose = $('qm-close');
+    const modalSaveBtn = $('qm-save-btn');
+    const modalDownloadBtn = $('qm-download-btn');
     const modalImportBtn = $('qm-import-btn');
     const modalClearBtn = $('qm-clear-btn');
 
@@ -175,7 +208,16 @@ export function initReviewQueue({
         useQueueFolder: false,
         justExported: false,
         loadingId: null,
+        saveStatus: 'idle',   // 'idle' | 'saving' | 'saved' | 'error'
+        saveError: '',
     };
+    let activeTrackLoaded = false;
+    let captureTimer = null;
+    let diskSaveTimer = null;
+    let savedResetTimer = null;
+    let lastSavedSig = '';
+    let saveInFlight = false;
+    let saveQueued = false;
 
     function saveState() {
         try {
@@ -202,6 +244,10 @@ export function initReviewQueue({
                 state.activeId = parsed.activeId || null;
                 state.doneIds = Array.isArray(parsed.doneIds) ? parsed.doneIds : [];
                 state.useQueueFolder = !!parsed.useQueueFolder;
+                try {
+                    const snap = serializeQueue();
+                    lastSavedSig = snap ? JSON.stringify(snap) : '';
+                } catch (_) { lastSavedSig = ''; }
             }
         } catch (_) {}
     }
@@ -213,6 +259,195 @@ export function initReviewQueue({
     function activeIndex() {
         if (!state.queue || !state.activeId) return -1;
         return state.queue.tracks.findIndex((t) => t.id === state.activeId);
+    }
+
+    function serializeQueue() {
+        if (!state.queue) return null;
+        const done = doneSet();
+        const out = {
+            format: 'shimmer-queue',
+            version: Number(state.queue.version) || 1,
+            name: state.queue.name || 'Review Queue',
+        };
+        if (state.queue.queue_path) out.queue_path = state.queue.queue_path;
+        if (state.queue.output_dir) out.output_dir = state.queue.output_dir;
+        out.tracks = state.queue.tracks.map((t) => {
+            const entry = {
+                id: t.id,
+                title: t.title,
+                source_path: t.source_path,
+            };
+            if (t.notes) entry.notes = t.notes;
+            if (t.focus_s != null && Number.isFinite(t.focus_s)) entry.focus_s = t.focus_s;
+            if (done.has(t.id)) entry.done = true;
+            entry.recipe = t.recipe || {};
+            return entry;
+        });
+        return out;
+    }
+
+    function updateSaveButtonsUI() {
+        const hasPath = !!(state.queue && state.queue.queue_path);
+        const st = state.saveStatus;
+        const label = st === 'saving' ? 'Saving…'
+            : st === 'saved' ? 'Saved ✓'
+            : st === 'error' ? 'Save failed'
+            : (hasPath ? 'Save JSON' : 'Save JSON…');
+
+        const barBtn = document.getElementById('qb-save-btn');
+        if (barBtn) {
+            barBtn.classList.toggle('is-saved', st === 'saved');
+            barBtn.classList.toggle('is-err', st === 'error');
+            barBtn.disabled = st === 'saving';
+            const icon = st === 'saved' ? 'check' : st === 'error' ? 'error_outline' : 'save';
+            barBtn.innerHTML = `<span class="ms" aria-hidden="true">${icon}</span> ${label}`;
+            barBtn.title = st === 'error' && state.saveError
+                ? state.saveError
+                : (hasPath
+                    ? `Save all track edits (trim, fades, fixes, mastering) back to ${state.queue.queue_path}`
+                    : 'Download updated queue JSON with all your track edits');
+        }
+        if (modalSaveBtn) {
+            modalSaveBtn.disabled = !state.queue || st === 'saving';
+            modalSaveBtn.textContent = label;
+            modalSaveBtn.title = hasPath
+                ? `Write updated queue directly back to ${state.queue.queue_path}`
+                : 'Download updated queue JSON file';
+        }
+        if (modalDownloadBtn) {
+            modalDownloadBtn.hidden = !hasPath;
+            modalDownloadBtn.disabled = !state.queue;
+        }
+    }
+
+    function flashSaved() {
+        state.saveStatus = 'saved';
+        state.saveError = '';
+        updateSaveButtonsUI();
+        clearTimeout(savedResetTimer);
+        savedResetTimer = setTimeout(() => {
+            if (state.saveStatus === 'saved') {
+                state.saveStatus = 'idle';
+                updateSaveButtonsUI();
+            }
+        }, 2200);
+    }
+
+    function downloadQueueJson() {
+        if (!state.queue) return false;
+        captureCurrent({ saveToDisk: false });
+        const payload = serializeQueue();
+        if (!payload) return false;
+        const slug = String(payload.name || 'shimmer-review-queue')
+            .toLowerCase()
+            .replace(/[^a-z0-9._-]+/g, '-')
+            .replace(/^-+|-+$/g, '') || 'shimmer-review-queue';
+        const filename = slug.endsWith('.json') ? slug : `${slug}.json`;
+        const blob = new Blob([JSON.stringify(payload, null, 2) + '\n'], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 1500);
+        flashSaved();
+        return true;
+    }
+
+    async function saveQueueToDisk({ keepalive = false, silent = false, force = false } = {}) {
+        if (!state.queue) return false;
+        const path = state.queue.queue_path;
+        if (!path) {
+            return silent ? false : downloadQueueJson();
+        }
+        const payload = serializeQueue();
+        if (!payload) return false;
+        const sig = JSON.stringify(payload);
+        // Dirty check: skip redundant auto-writes when nothing actually changed.
+        if (!force && sig === lastSavedSig) {
+            return true;
+        }
+        // Single-flight guard: coalesce edits arriving while a disk save is active.
+        if (saveInFlight && !keepalive) {
+            saveQueued = true;
+            return true;
+        }
+        if (!keepalive) {
+            saveInFlight = true;
+            state.saveStatus = 'saving';
+            state.saveError = '';
+            updateSaveButtonsUI();
+        }
+        try {
+            await saveQueueJson(path, payload, { keepalive });
+            lastSavedSig = sig;
+            if (!keepalive) flashSaved();
+            return true;
+        } catch (e) {
+            if (!keepalive) {
+                state.saveStatus = 'error';
+                state.saveError = e.message || 'Could not save queue JSON.';
+                updateSaveButtonsUI();
+                if (!silent) showError(`Could not save JSON to disk: ${state.saveError}`);
+            }
+            return false;
+        } finally {
+            if (!keepalive) {
+                saveInFlight = false;
+                if (saveQueued) {
+                    saveQueued = false;
+                    saveQueueToDisk({ silent: true });
+                }
+            }
+        }
+    }
+
+    function captureCurrent({ saveToDisk = false, keepalive = false } = {}) {
+        clearTimeout(captureTimer);
+        captureTimer = null;
+        if (!state.queue) return false;
+        let updated = false;
+        if (activeTrackLoaded && !state.loadingId && state.activeId && typeof getCurrentRecipe === 'function') {
+            const idx = activeIndex();
+            if (idx >= 0) {
+                try {
+                    const snap = getCurrentRecipe();
+                    if (snap && typeof snap === 'object') {
+                        state.queue.tracks[idx].recipe = normalizeTrackRecipe(snap);
+                        updated = true;
+                    }
+                } catch (_) {}
+            }
+        }
+        if (updated) saveState();
+        if (saveToDisk && state.queue.queue_path) {
+            clearTimeout(diskSaveTimer);
+            diskSaveTimer = null;
+            saveQueueToDisk({ keepalive, silent: true });
+        }
+        return updated;
+    }
+
+    function scheduleCapture() {
+        if (!state.queue || !activeTrackLoaded || state.loadingId || !state.activeId) return;
+        clearTimeout(captureTimer);
+        captureTimer = setTimeout(() => {
+            captureCurrent({ saveToDisk: false });
+        }, 350);
+        if (state.queue.queue_path) {
+            clearTimeout(diskSaveTimer);
+            diskSaveTimer = setTimeout(() => {
+                captureCurrent({ saveToDisk: true });
+            }, 1500);
+        }
+    }
+
+    function detachActiveTrack() {
+        if (!activeTrackLoaded) return;
+        captureCurrent({ saveToDisk: true });
+        activeTrackLoaded = false;
     }
 
     function nextPendingTrack() {
@@ -324,6 +559,16 @@ export function initReviewQueue({
             acts.appendChild(jumpBtn);
         }
 
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.id = 'qb-save-btn';
+        saveBtn.className = 'qb-btn';
+        saveBtn.addEventListener('click', () => {
+            captureCurrent({ saveToDisk: false });
+            saveQueueToDisk({ silent: false, force: true });
+        });
+        acts.appendChild(saveBtn);
+
         const listBtn = document.createElement('button');
         listBtn.type = 'button';
         listBtn.className = 'qb-btn';
@@ -357,6 +602,7 @@ export function initReviewQueue({
         acts.appendChild(closeBtn);
 
         bar.appendChild(acts);
+        updateSaveButtonsUI();
     }
 
     function renderModal() {
@@ -367,7 +613,10 @@ export function initReviewQueue({
 
         if (modalTitle) modalTitle.textContent = state.queue.name;
         if (modalSub) {
-            modalSub.textContent = `${doneCount} of ${tracks.length} exported · Pick a track below to load it into Master with its unique fixes, trim & export.`;
+            const pathHint = state.queue.queue_path
+                ? ' · Edits auto-save back to your JSON file.'
+                : ' · Click Save JSON to export your edits.';
+            modalSub.textContent = `${doneCount} of ${tracks.length} exported · Pick a track below to load it into Master with its unique fixes, trim & export.${pathHint}`;
         }
         if (modalFolderRow) {
             const hasDir = !!state.queue.output_dir;
@@ -420,7 +669,7 @@ export function initReviewQueue({
                 cwrap.className = 'qm-chips';
                 for (const c of chips) {
                     const ch = document.createElement('span');
-                    ch.className = 'qm-chip' + (c.hi ? ' is-hi' : '');
+                    ch.className = 'qm-chip' + (c.hi ? ' is-hi' : '') + (c.trim ? ' is-trim' : '');
                     ch.textContent = c.text;
                     cwrap.appendChild(ch);
                 }
@@ -444,6 +693,7 @@ export function initReviewQueue({
 
             modalList.appendChild(item);
         });
+        updateSaveButtonsUI();
     }
 
     function openModal() {
@@ -451,6 +701,7 @@ export function initReviewQueue({
             if (fileInput) fileInput.click();
             return;
         }
+        captureCurrent({ saveToDisk: false });
         showError('');
         renderModal();
         if (modalBackdrop) modalBackdrop.hidden = false;
@@ -462,6 +713,12 @@ export function initReviewQueue({
 
     async function selectTrack(track) {
         if (!track || typeof onLoadTrack !== 'function') return;
+        // Flush edits for the currently loaded track BEFORE switching away!
+        if (activeTrackLoaded && state.activeId) {
+            captureCurrent({ saveToDisk: true });
+        }
+        clearTimeout(captureTimer);
+        clearTimeout(diskSaveTimer);
         showError('');
         state.loadingId = track.id;
         state.justExported = false;
@@ -470,6 +727,7 @@ export function initReviewQueue({
             await onLoadTrack(track, state.queue);
             state.activeId = track.id;
             state.loadingId = null;
+            activeTrackLoaded = true;
             saveState();
             closeModal();
             renderBar();
@@ -485,11 +743,21 @@ export function initReviewQueue({
         try {
             const text = await file.text();
             const q = parseQueueJson(text, file.name);
+            clearTimeout(captureTimer);
+            clearTimeout(diskSaveTimer);
+            activeTrackLoaded = false;
             state.queue = q;
             state.activeId = null;
-            state.doneIds = [];
+            state.doneIds = q.tracks.filter((t) => t.done).map((t) => t.id);
             state.justExported = false;
+            state.saveStatus = 'idle';
+            state.saveError = '';
             state.useQueueFolder = !!q.output_dir;
+            try {
+                const snap = serializeQueue();
+                lastSavedSig = snap ? JSON.stringify(snap) : '';
+            } catch (_) { lastSavedSig = ''; }
+            saveQueued = false;
             saveState();
             renderBar();
             openModal();
@@ -506,11 +774,18 @@ export function initReviewQueue({
     }
 
     function clearQueue() {
+        clearTimeout(captureTimer);
+        clearTimeout(diskSaveTimer);
+        activeTrackLoaded = false;
         state.queue = null;
         state.activeId = null;
         state.doneIds = [];
         state.useQueueFolder = false;
         state.justExported = false;
+        state.saveStatus = 'idle';
+        state.saveError = '';
+        lastSavedSig = '';
+        saveQueued = false;
         saveState();
         closeModal();
         renderBar();
@@ -519,11 +794,15 @@ export function initReviewQueue({
 
     function markCurrentExported() {
         if (!state.queue || !state.activeId) return;
+        captureCurrent({ saveToDisk: false });
         const done = doneSet();
         done.add(state.activeId);
         state.doneIds = Array.from(done);
         state.justExported = true;
         saveState();
+        if (state.queue.queue_path) {
+            saveQueueToDisk({ silent: true });
+        }
         renderBar();
         if (modalBackdrop && !modalBackdrop.hidden) renderModal();
     }
@@ -560,6 +839,15 @@ export function initReviewQueue({
             if (e.target === modalBackdrop) closeModal();
         });
     }
+    if (modalSaveBtn) {
+        modalSaveBtn.addEventListener('click', () => {
+            captureCurrent({ saveToDisk: false });
+            saveQueueToDisk({ silent: false, force: true });
+        });
+    }
+    if (modalDownloadBtn) {
+        modalDownloadBtn.addEventListener('click', () => downloadQueueJson());
+    }
     if (modalImportBtn && fileInput) {
         modalImportBtn.addEventListener('click', () => fileInput.click());
     }
@@ -577,6 +865,11 @@ export function initReviewQueue({
     window.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && modalBackdrop && !modalBackdrop.hidden) closeModal();
     });
+    window.addEventListener('pagehide', () => {
+        if (state.queue && activeTrackLoaded) {
+            captureCurrent({ saveToDisk: true, keepalive: true });
+        }
+    });
 
     restoreState();
     renderBar();
@@ -593,6 +886,11 @@ export function initReviewQueue({
         clearQueue,
         markCurrentExported,
         activeOutputDir,
+        captureCurrent,
+        scheduleCapture,
+        detachActiveTrack,
+        saveQueueToDisk,
+        downloadQueueJson,
         hasQueue: () => !!state.queue,
     };
 }

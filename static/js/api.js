@@ -152,6 +152,24 @@ export async function loadLocalFile(path) {
     return res.json();
 }
 
+export async function saveQueueJson(path, queue, {keepalive = false} = {}) {
+    const res = await fetch('/api/save-queue', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path, queue}),
+        keepalive: !!keepalive,
+    });
+    if (!res.ok) {
+        let msg = `Could not save queue JSON (${res.status})`;
+        try {
+            const body = await res.json();
+            if (body && body.detail) msg = body.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
+}
+
 // Peak envelope in dBFS over a time range of the resident session — the
 // Trim view's drawing data. dB, not linear: the head artifacts this view
 // exists to show sit near -50 dBFS and are invisible on a linear waveform.
