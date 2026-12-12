@@ -292,7 +292,7 @@ export function initReviewQueue({
         const label = st === 'saving' ? 'Saving…'
             : st === 'saved' ? 'Saved ✓'
             : st === 'error' ? 'Save failed'
-            : (hasPath ? 'Save JSON' : 'Save JSON…');
+            : (hasPath ? 'Save JSON' : 'Download JSON');
 
         const barBtn = document.getElementById('qb-save-btn');
         if (barBtn) {

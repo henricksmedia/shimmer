@@ -372,15 +372,26 @@ def tone_mode(s: Settings, reference: Optional[Source] = None) -> str:
     return "standard"
 
 
+def _tone_guard_key(s: Settings) -> Tuple[float, float, float, float]:
+    """Cleanup amounts that restrain Tone EQ boosts in overlapping bands."""
+    return (
+        round(float(s.fixes.get("shimmer", 0.0)), 3),
+        round(float(s.fixes.get("sheen", 0.0)), 3),
+        round(float(s.fixes.get("harshness", 0.0)), 3),
+        round(float(s.fixes.get("sibilance", 0.0)), 3),
+    )
+
+
 def _tone_key(s: Settings, reference: Optional[Source]) -> Tuple:
     """What the tone curve, and the chain after it, depend on besides the
     song."""
     ref = _reference(reference)
+    gk = _tone_guard_key(s)
     if ref is None:
         if tone_mode(s) == "standard":
-            return ("standard", s.intensity, s.tilt)
-        return (s.intensity, s.tilt)
-    return ("match", s.match_amount, s.tilt, ref)
+            return ("standard", s.intensity, s.tilt, gk)
+        return (s.intensity, s.tilt, gk)
+    return ("match", s.match_amount, s.tilt, ref, gk)
 
 
 def _tone_curve(source: Source, sr: int, s: Settings,
@@ -388,7 +399,8 @@ def _tone_curve(source: Source, sr: int, s: Settings,
     """The mastering tone curve for this song, from the whole raw song, or
     [] when mastering is off or the curve is flat. With a reference track,
     the curve moves toward it; without one, toward 1.1.1's target (Built-in)
-    or the Standard tone EQ."""
+    or the Standard tone EQ. Restrained in bands where Cleanup is active so
+    Tone EQ never puts back shimmer/sheen/harshness/sibilance just removed."""
     if not s.mastering:
         return []
     ref = _reference(reference)
@@ -397,13 +409,15 @@ def _tone_curve(source: Source, sr: int, s: Settings,
         x = source.at_rate(sr)
         cutoff = _cutoff(source, sr)
         if ref is not None:
-            return tone.match_curve(x, sr, ref[0], amount=s.match_amount, tilt=s.tilt,
-                                    cutoff_hz=cutoff, ref_cutoff_hz=ref[1])
-        if tone_mode(s) == "standard":
-            return tone.standard_curve(x, sr, s.intensity, tilt=s.tilt, cutoff_hz=cutoff)
-        return tone.compute_tone_curve(
-            x, sr, strength=tone.intensity_to_strength(s.intensity), tilt=s.tilt,
-            cutoff_hz=cutoff)
+            raw = tone.match_curve(x, sr, ref[0], amount=s.match_amount, tilt=s.tilt,
+                                   cutoff_hz=cutoff, ref_cutoff_hz=ref[1])
+        elif tone_mode(s) == "standard":
+            raw = tone.standard_curve(x, sr, s.intensity, tilt=s.tilt, cutoff_hz=cutoff)
+        else:
+            raw = tone.compute_tone_curve(
+                x, sr, strength=tone.intensity_to_strength(s.intensity), tilt=s.tilt,
+                cutoff_hz=cutoff)
+        return tone.guard_tone_curve(raw, s.fixes)
     curve = source._remember(("tone_curve", sr) + _tone_key(s, reference), make)
     return curve if max(abs(v) for v in curve) >= 1e-3 else []
 
@@ -414,8 +428,14 @@ def _cutoff(source: Source, sr: int) -> Optional[float]:
                             lambda: estimate_cutoff_hz(source.at_rate(sr), sr).get("cutoff_hz"))
 
 
-def _toned(x: np.ndarray, sr: int, curve: List[float], cutoff: Optional[float]) -> np.ndarray:
-    return tone.apply_tone_curve(x, sr, curve, cutoff_hz=cutoff) if curve else x
+def _toned(x: np.ndarray, sr: int, curve: List[float], cutoff: Optional[float],
+           fixes: Optional[Dict[str, float]] = None) -> np.ndarray:
+    if not curve:
+        return x
+    return tone.apply_tone_curve(
+        x, sr, curve, cutoff_hz=cutoff,
+        side_guard_bands=tone.side_no_boost_bands(fixes),
+    )
 
 
 def _premaster(x: np.ndarray, sr: int, s: Settings) -> np.ndarray:
@@ -451,7 +471,7 @@ def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notc
     x = source.at_rate(sr)
     fixed = _fix(x, sr, plan, _tools(source, sr, s))
     return _premaster(_toned(fixed, sr, _tone_curve(source, sr, s, reference),
-                             _cutoff(source, sr)), sr, s)
+                             _cutoff(source, sr), s.fixes), sr, s)
 
 
 def _standard_on(s: Settings, reference: Optional[Source]) -> bool:
@@ -469,10 +489,16 @@ def _style_profile(s: Settings, reference: Optional[Source]) -> standard.StylePr
     return standard.profile_for(s.master_style)
 
 
+def _width_hi_hz(s: Settings) -> float:
+    """Keep stereo widening below 1 kHz when Shimmer (1-4.5 kHz) cleanup is
+    active so narrow-mix widening never lifts 1-4 kHz Side shimmer back up."""
+    return 1000.0 if float(s.fixes.get("shimmer", 0.0)) > 0.0 else standard.XOVER_HIGH_HZ
+
+
 def _standard_key(s: Settings, sr: int, plan: List[notch.Notch],
                   reference: Optional[Source] = None) -> Tuple:
     return _whole_key(s, sr, plan, "standard_plan", reference) + (
-        _style_profile(s, reference).key, bool(s.reference_dynamics))
+        _style_profile(s, reference).key, bool(s.reference_dynamics), _width_hi_hz(s))
 
 
 def _whole_prelevel(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
@@ -487,7 +513,8 @@ def _whole_prelevel(source: Source, sr: int, s: Settings, plan: List[notch.Notch
     p = source._cache.get(key)
     if p is not None:
         return standard.apply(y, sr, p)
-    p, out = standard.plan_and_run(y, sr, profile=_style_profile(s, reference))
+    p, out = standard.plan_and_run(y, sr, profile=_style_profile(s, reference),
+                                   width_hi_hz=_width_hi_hz(s))
     source._remember(key, lambda: p)
     return out
 
@@ -525,9 +552,11 @@ def _standard_plan(source: Source, sr: int, s: Settings, plan: List[notch.Notch]
                    reference: Optional[Source] = None) -> standard.Plan:
     """Standard's whole-song plan, worked out once per song and settings."""
     prof = _style_profile(s, reference)
+    w_hi = _width_hi_hz(s)
     return source._remember(
         _standard_key(s, sr, plan, reference),
-        lambda: standard.plan(_whole_premaster(source, sr, s, plan, reference), sr, profile=prof))
+        lambda: standard.plan(_whole_premaster(source, sr, s, plan, reference),
+                              sr, profile=prof, width_hi_hz=w_hi))
 
 
 # The gain is checked against the loudness after the shaper and limiter,
@@ -700,12 +729,18 @@ def tone_plan(source: Source, settings: Optional[Settings] = None, *,
     curve = None
     if s.mastering:
         curve = _tone_curve(source, sr, s, reference) or [0.0] * len(tone.REF_DB)
+    no_boost = []
+    if float(s.fixes.get("shimmer", 0.0)) > 0.0 or float(s.fixes.get("harshness", 0.0)) > 0.0:
+        no_boost.append("presence")
+    if float(s.fixes.get("sheen", 0.0)) > 0.0 or float(s.fixes.get("sibilance", 0.0)) > 0.0:
+        no_boost.append("air")
     out = _planner.plan_tone(
         x, sr, family=family,
         cutoff_hz=estimate_cutoff_hz(x, sr).get("cutoff_hz"),
         tone_curve_db=curve,
         notches=[{"hz": n.hz} for n in plan],
-        cleaner=(lambda ex: _fix(ex, sr, plan, tools)) if (plan or tools) else None)
+        cleaner=(lambda ex: _fix(ex, sr, plan, tools)) if (plan or tools) else None,
+        no_boost_regions=no_boost)
     out["mastering_on"] = s.mastering
     return out
 
@@ -734,8 +769,11 @@ def reference_view(source: Source, reference: Source,
     x = source.at_rate(sr)
     ref_shape, ref_cut = _reference(reference)
     cut = estimate_cutoff_hz(x, sr).get("cutoff_hz")
-    curve = tone.match_curve(x, sr, ref_shape, amount=s.match_amount, tilt=s.tilt,
-                             cutoff_hz=cut, ref_cutoff_hz=ref_cut)
+    curve = tone.guard_tone_curve(
+        tone.match_curve(x, sr, ref_shape, amount=s.match_amount, tilt=s.tilt,
+                         cutoff_hz=cut, ref_cutoff_hz=ref_cut),
+        s.fixes,
+    )
     song_p = source._remember(("percussive",), lambda: percussive_share(source.audio, source.sr))
     ref_p = reference._remember(("percussive",), lambda: percussive_share(reference.audio, reference.sr))
     ratio = ref_p / max(song_p, 1e-6)
@@ -859,7 +897,7 @@ def render(source: Source, settings: Optional[Settings] = None,
         )
         _stage(progress, "tone", "Tone shaping", tone_detail)
         report["mastering"]["tone_curve_db"] = [round(v, 2) for v in curve]
-    toned = _toned(fixed, sr, curve, _cutoff(source, sr) if curve else None)
+    toned = _toned(fixed, sr, curve, _cutoff(source, sr) if curve else None, s.fixes)
 
     # 3. The user EQ, and the mastering low-cut.
     eq_designs = user_eq.designs(s.eq_bands, sr) if s.eq_enabled else []

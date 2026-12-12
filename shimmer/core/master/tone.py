@@ -27,7 +27,7 @@ toward a reference track the user picks (docs/MASTERING-SOURCES.md §4).
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 from scipy.ndimage import gaussian_filter1d
@@ -304,6 +304,75 @@ def boost_limit_hz(cutoff_hz: Optional[float]) -> float:
     return _NO_CUTOFF_TOP_HZ
 
 
+def _band_mask(freqs: np.ndarray, lo_skirt: float, lo_core: float,
+               hi_core: float, hi_skirt: float) -> np.ndarray:
+    """Smooth 0..1 mask: 1 inside [lo_core, hi_core], tapered on skirts."""
+    w_lo = np.clip((freqs - lo_skirt) / max(lo_core - lo_skirt, 1e-9), 0.0, 1.0)
+    w_hi = np.clip((hi_skirt - freqs) / max(hi_skirt - hi_core, 1e-9), 0.0, 1.0)
+    w_lo = w_lo * w_lo * (3.0 - 2.0 * w_lo)
+    w_hi = w_hi * w_hi * (3.0 - 2.0 * w_hi)
+    return w_lo * w_hi
+
+
+def guard_tone_curve(curve_db: List[float],
+                     fixes: Optional[Dict[str, float]] = None) -> List[float]:
+    """Prevent mastering's static Tone EQ from boosting right back into a
+    frequency band the user explicitly turned on Cleanup to strip.
+
+    Cuts (negative dB) are never touched; only positive boosts inside active
+    artifact bands are capped smoothly according to each fix's Amount (0..1).
+    When no overlapping fix is active, returns `curve_db` unchanged.
+    """
+    if not curve_db or not fixes:
+        return list(curve_db)
+    sh = float(np.clip(fixes.get("shimmer", 0.0), 0.0, 1.0))
+    sn = float(np.clip(fixes.get("sheen", 0.0), 0.0, 1.0))
+    ha = float(np.clip(fixes.get("harshness", 0.0), 0.0, 1.0))
+    si = float(np.clip(fixes.get("sibilance", 0.0), 0.0, 1.0))
+    if sh <= 0.0 and sn <= 0.0 and ha <= 0.0 and si <= 0.0:
+        return list(curve_db)
+
+    delta = np.asarray(curve_db, dtype=np.float64).copy()
+    if delta.size != REF_FREQS.size:
+        return list(curve_db)
+
+    cap = np.full_like(delta, _MAX_EQ_BOOST_DB)
+
+    def _apply_cap(amt: float, base_cap: float, power: float, floor_db: float,
+                   lo_skirt: float, lo_core: float, hi_core: float, hi_skirt: float) -> None:
+        if amt <= 0.0:
+            return
+        w = _band_mask(REF_FREQS, lo_skirt, lo_core, hi_core, hi_skirt)
+        target_cap = max(floor_db, base_cap * ((1.0 - amt) ** power))
+        band_cap = _MAX_EQ_BOOST_DB * (1.0 - w) + target_cap * w
+        np.minimum(cap, band_cap, out=cap)
+
+    # Shimmer (1.0-4.5 kHz): at Heavy (100%) allow 0 dB boost back into the wash band
+    _apply_cap(sh, 2.5, 1.5, 0.0, 750.0, 1000.0, 4500.0, 5600.0)
+    # High Sheen (5.0-12.5 kHz): at Heavy (100%) allow 0 dB boost back into the fizz band
+    _apply_cap(sn, 2.0, 1.5, 0.0, 4000.0, 5000.0, 12500.0, 16000.0)
+    # Harshness (2.0-5.0 kHz) and Sibilance (4.5-10.0 kHz): restrain big boosts
+    _apply_cap(ha, 2.5, 1.2, 0.3, 1500.0, 2000.0, 5000.0, 6300.0)
+    _apply_cap(si, 2.0, 1.2, 0.3, 3500.0, 4500.0, 10000.0, 12500.0)
+
+    pos = delta > 0.0
+    delta[pos] = np.minimum(delta[pos], cap[pos])
+    return delta.tolist()
+
+
+def side_no_boost_bands(fixes: Optional[Dict[str, float]] = None) -> Tuple[Tuple[float, float], ...]:
+    """Frequency ranges where Tone EQ should keep Stereo Side <= 0 dB so
+    metallic side shimmer/sheen is never lifted back up."""
+    if not fixes:
+        return ()
+    bands = []
+    if float(fixes.get("shimmer", 0.0)) > 0.0:
+        bands.append((750.0, 5600.0))
+    if float(fixes.get("sheen", 0.0)) > 0.0:
+        bands.append((4500.0, 14000.0))
+    return tuple(bands)
+
+
 def _interp_correction(freqs_hz: np.ndarray, correction_db: np.ndarray,
                        n_fft: int, sr: int) -> np.ndarray:
     """Interpolate per-band correction to linear FFT bins."""
@@ -316,14 +385,19 @@ def _interp_correction(freqs_hz: np.ndarray, correction_db: np.ndarray,
 
 
 def apply_tone_curve(x: np.ndarray, sr: int, correction_db: List[float],
-                     cutoff_hz: Optional[float] = None) -> np.ndarray:
+                     cutoff_hz: Optional[float] = None,
+                     side_guard_bands: Optional[Tuple[Tuple[float, float], ...]] = None) -> np.ndarray:
     """Apply a precomputed static tone curve (zero-phase STFT domain).
 
     The curve is set per 1/3-octave band and spread between band centres,
     so a boost could reach past the song's cutoff (+1.1 dB at the cutoff on
     one song, CHAIN-AUDIT §4). No FFT bin at or above
     boost_limit_hz(cutoff_hz) is boosted. Pass the cutoff the curve was
-    worked out with."""
+    worked out with.
+
+    When `side_guard_bands` is non-empty on stereo audio, positive boosts
+    inside those frequency bands apply to Mid only while Stereo Side stays
+    at <= 0 dB, keeping cleaned shimmer/sheen out of the stereo sides."""
     delta = np.asarray(correction_db, dtype=np.float64)
     if delta.size != REF_FREQS.size:
         raise ValueError("correction_db length mismatch with REF_FREQS")
@@ -336,8 +410,9 @@ def apply_tone_curve(x: np.ndarray, sr: int, correction_db: List[float],
     hop = n_fft // 4
     x2 = np.asarray(x2, dtype=np.float64)
     n_samples, n_ch = x2.shape
+    fft_freqs = np.fft.rfftfreq(n_fft, 1.0 / sr)
     corr_db = _interp_correction(REF_FREQS, delta, n_fft, sr)
-    top = np.fft.rfftfreq(n_fft, 1.0 / sr) >= boost_limit_hz(cutoff_hz)
+    top = fft_freqs >= boost_limit_hz(cutoff_hz)
     corr_db[top] = np.minimum(corr_db[top], 0.0)
     corr_lin = 10.0 ** (corr_db / 20.0)
     window = np.hanning(n_fft).astype(np.float64)
@@ -349,19 +424,36 @@ def apply_tone_curve(x: np.ndarray, sr: int, correction_db: List[float],
     pad = n_fft
     n_padded = n_samples + 2 * pad
 
-    for ch in range(n_ch):
+    def _run_1d(sig: np.ndarray, gain_lin: np.ndarray) -> np.ndarray:
         xp = np.zeros(n_padded, dtype=np.float64)
-        xp[pad:pad + n_samples] = x2[:, ch]
+        xp[pad:pad + n_samples] = sig
         y = np.zeros(n_padded, dtype=np.float64)
         wsum = np.zeros(n_padded, dtype=np.float64)
         for s0 in range(0, n_padded - n_fft + 1, hop):
             spec_c = np.fft.rfft(xp[s0:s0 + n_fft] * window)
-            spec_c *= corr_lin[: spec_c.size]
+            spec_c *= gain_lin[: spec_c.size]
             frame_out = np.fft.irfft(spec_c, n=n_fft)
             y[s0:s0 + n_fft] += frame_out * window
             wsum[s0:s0 + n_fft] += window ** 2
         mask = wsum > 1e-6
         y[mask] /= wsum[mask]
-        out[:, ch] = y[pad:pad + n_samples]
+        return y[pad:pad + n_samples]
+
+    if side_guard_bands and n_ch == 2:
+        side_db = corr_db.copy()
+        for f_lo, f_hi in side_guard_bands:
+            in_band = (fft_freqs >= float(f_lo)) & (fft_freqs <= float(f_hi))
+            side_db[in_band] = np.minimum(side_db[in_band], 0.0)
+        if not np.allclose(side_db, corr_db, atol=1e-6):
+            mid = 0.5 * (x2[:, 0] + x2[:, 1])
+            side = 0.5 * (x2[:, 0] - x2[:, 1])
+            mid_out = _run_1d(mid, corr_lin)
+            side_out = _run_1d(side, 10.0 ** (side_db / 20.0))
+            out[:, 0] = mid_out + side_out
+            out[:, 1] = mid_out - side_out
+            return out.astype(np.float32)
+
+    for ch in range(n_ch):
+        out[:, ch] = _run_1d(x2[:, ch], corr_lin)
 
     return out.astype(np.float32)

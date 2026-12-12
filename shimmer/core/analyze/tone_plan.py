@@ -542,7 +542,8 @@ def plan_tone(x: np.ndarray, sr: int, family: str = DEFAULT_FAMILY,
               cutoff_hz: Optional[float] = None,
               tone_curve_db: Optional[List[float]] = None,
               notches: Optional[List[Dict[str, Any]]] = None,
-              cleaner: Optional[Callable[[np.ndarray], np.ndarray]] = None
+              cleaner: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+              no_boost_regions: Optional[List[str]] = None
               ) -> Dict[str, Any]:
     """Measure the track and return the Tone plan (see module docstring).
 
@@ -663,6 +664,8 @@ def plan_tone(x: np.ndarray, sr: int, family: str = DEFAULT_FAMILY,
             continue
         gain = -math.copysign(min(SHAPE_MAX_DB, 0.75 * d["outside"]), d["dev"])
         if gain > 0:
+            if no_boost_regions and key in no_boost_regions:
+                continue                         # active Cleanup is stripping this band
             cap = BOOST_MAX_HIGH_DB if key in ("presence", "air") else BOOST_MAX_DB
             if key == "air" and cutoff_hz and 0 < float(cutoff_hz) <= 11000.0:
                 continue                         # nothing real to lift up there

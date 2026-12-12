@@ -334,6 +334,14 @@ export function initTrim({
             if (fadeLen('out') > 0) tParts.push(`${fmtFade(fadeLen('out'))} ${state.fadeOutShape}`);
             trsTailEl.textContent = tParts.length ? tParts.join(' · ') : 'Untouched';
         }
+        // Hide the "Use suggested cut" banner once cuts already cover every
+        // flagged end (whether dragged/typed manually or restored from JSON).
+        const e = state.edges || {};
+        if (e.found) {
+            const headCovered = !e.head || state.inS > 0.005;
+            const tailCovered = !e.tail || (state.outS != null && state.outS < state.durationS - 0.005);
+            if (headCovered && tailCovered) notice.hidden = true;
+        }
         if (onChange) onChange(getTrim());
     }
 
@@ -1947,7 +1955,6 @@ export function initTrim({
             syncEdgeButtons();
             refreshState();
             if (!body.hidden) { drawOverview(); drawDetail(); }
-            onChange();
         },
 
         hide() { stopAudition(); card.hidden = true; },

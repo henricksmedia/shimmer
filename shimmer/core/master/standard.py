@@ -201,6 +201,7 @@ class Plan:
     summary: Dict[str, Any] = field(default_factory=dict)
     sat_mix: float = SAT_MIX
     mono_bass_hz: float = MONO_BASS_HZ
+    width_hi_hz: float = XOVER_HIGH_HZ
     mid_eq: Tuple[Tuple[float, float, float], ...] = ()
     style: str = "standard"
 
@@ -350,11 +351,13 @@ def _apply_mid_eq(mid: np.ndarray, sr: int,
 
 def stereo(x: np.ndarray, sr: int, side_gain_db: float,
            mono_bass_hz: float = MONO_BASS_HZ,
-           mid_eq: Tuple[Tuple[float, float, float], ...] = ()) -> np.ndarray:
+           mid_eq: Tuple[Tuple[float, float, float], ...] = (),
+           width_hi_hz: float = XOVER_HIGH_HZ) -> np.ndarray:
     """Mono bass below mono_bass_hz, optional Mid-only EQ, and treble-safe
     stereo widening: `side_gain_db` lifts only the body range between
-    `mono_bass_hz` and `XOVER_HIGH_HZ` (4 kHz), leaving > 4 kHz Side energy
-    at unity so cymbal/reverb sheen is never amplified. Mid goes through the
+    `mono_bass_hz` and `width_hi_hz` (4 kHz normally, or 1 kHz when Shimmer
+    cleanup is active), leaving higher Side energy at unity so metallic
+    shimmer and cymbal sheen are never amplified. Mid goes through the
     matching all-pass crossover(s) so mid and side stay phase-aligned."""
     if x.shape[1] != 2:
         if mid_eq and x.shape[1] == 1:
@@ -365,8 +368,8 @@ def stereo(x: np.ndarray, sr: int, side_gain_db: float,
     side = (x[:, 0] - x[:, 1]) * 0.5
     mid = sosfilt(lo1, mid) + sosfilt(hi1, mid)
     side_hi = sosfilt(hi1, side)
-    if abs(side_gain_db) >= 1e-6 and XOVER_HIGH_HZ > mono_bass_hz and XOVER_HIGH_HZ < 0.49 * sr:
-        lo2, hi2 = _lr4("lowpass", XOVER_HIGH_HZ, sr), _lr4("highpass", XOVER_HIGH_HZ, sr)
+    if abs(side_gain_db) >= 1e-6 and width_hi_hz > mono_bass_hz and width_hi_hz < 0.49 * sr:
+        lo2, hi2 = _lr4("lowpass", width_hi_hz, sr), _lr4("highpass", width_hi_hz, sr)
         mid = sosfilt(lo2, mid) + sosfilt(hi2, mid)
         side_body = sosfilt(lo2, side_hi)
         side_air = sosfilt(hi2, side_hi)
@@ -428,14 +431,16 @@ def _glue_detect(x: np.ndarray, sr: int) -> np.ndarray:
     return _filt(butter(2, GLUE_DETECT_HP_HZ, btype="highpass", fs=sr, output="sos"), x)
 
 
-def plan(x: np.ndarray, sr: int, profile: Optional[StyleProfile] = None) -> Plan:
+def plan(x: np.ndarray, sr: int, profile: Optional[StyleProfile] = None,
+         width_hi_hz: float = XOVER_HIGH_HZ) -> Plan:
     """Work out every gain from the whole song (after the tone EQ, the user
     EQ and the low-cut, before the loudness gain)."""
-    return plan_and_run(x, sr, profile=profile)[0]
+    return plan_and_run(x, sr, profile=profile, width_hi_hz=width_hi_hz)[0]
 
 
 def plan_and_run(x: np.ndarray, sr: int,
-                 profile: Optional[StyleProfile] = None) -> Tuple[Plan, np.ndarray]:
+                 profile: Optional[StyleProfile] = None,
+                 width_hi_hz: float = XOVER_HIGH_HZ) -> Tuple[Plan, np.ndarray]:
     """plan(), and the whole song run through the chain, which the plan
     works out on the way: the loudness gain is measured on it."""
     p_cfg = profile if profile is not None else PROFILES["standard"]
@@ -475,8 +480,9 @@ def plan_and_run(x: np.ndarray, sr: int,
     }
     p = Plan(sr, a.shape[0], tuple(band_gains), glue_gain, sat_scale, side_db, summary,
              sat_mix=p_cfg.sat_mix, mono_bass_hz=p_cfg.mono_bass_hz,
-             mid_eq=p_cfg.mid_eq, style=p_cfg.key)
-    return p, stereo(saturated, sr, side_db, mono_bass_hz=p_cfg.mono_bass_hz, mid_eq=p_cfg.mid_eq)
+             width_hi_hz=width_hi_hz, mid_eq=p_cfg.mid_eq, style=p_cfg.key)
+    return p, stereo(saturated, sr, side_db, mono_bass_hz=p_cfg.mono_bass_hz,
+                     mid_eq=p_cfg.mid_eq, width_hi_hz=width_hi_hz)
 
 
 def apply(x: np.ndarray, sr: int, p: Plan, offset: int = 0) -> np.ndarray:
@@ -488,4 +494,5 @@ def apply(x: np.ndarray, sr: int, p: Plan, offset: int = 0) -> np.ndarray:
     low, mid, high = _compress(split_bands(a, sr), p.band_gain_db, offset)
     glue = _gain_at(p.glue_gain_db, offset, low.shape[0])[:, None]
     y = low * glue + saturate(mid * glue, p.sat_scale, mix=p.sat_mix) + high * glue
-    return stereo(y, sr, p.side_gain_db, mono_bass_hz=p.mono_bass_hz, mid_eq=p.mid_eq)
+    return stereo(y, sr, p.side_gain_db, mono_bass_hz=p.mono_bass_hz,
+                  mid_eq=p.mid_eq, width_hi_hz=p.width_hi_hz)

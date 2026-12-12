@@ -694,6 +694,7 @@ export async function initSingleTab() {
         sessionId: null,
         durationS: 0,
         active: false,
+        pausedForExport: false,  // true when Clean & Master paused Live Preview to play the export
         anchorS: 0,        // start of the loop window in source time
         anchorMode: 'auto',  // 'auto' = artifact-hot region; 'manual' = playhead
         windowS: 20,
@@ -1711,6 +1712,7 @@ export async function initSingleTab() {
         previewState.renderedTilt = masterTilt.value;
         previewState.renderedEq = eqPanel.getPayload();
         previewState.active = false;
+        previewState.pausedForExport = false;
         // Default monitor to Processed as soon as chunk 1 of Live Full Song lands
         // so hitting Play immediately plays the mastered + trimmed/faded track.
         wantTrack = 'processed';
@@ -1836,6 +1838,7 @@ export async function initSingleTab() {
         previewState.renderedTilt = masterTilt.value;
         previewState.renderedEq = eqPanel.getPayload();
         previewState.active = false;
+        previewState.pausedForExport = false;
         wantTrack = 'processed';
         previewToggle.checked = true;
         if (previewWindow) previewWindow.value = 'full';
@@ -4296,7 +4299,7 @@ export async function initSingleTab() {
         const paramsKey = JSON.stringify([
             payload.preset, payload.preset_strength, overrides,
             payload.preserve_volume, payload.mastering, payload.repair,
-            payload.eq, payload.fixes, payload.auto,
+            payload.eq, payload.fixes, payload.fix_modes, payload.auto,
         ]);
         return { payload, paramsKey };
     }
@@ -4646,6 +4649,13 @@ export async function initSingleTab() {
 
     function schedulePreviewRender(delayMs = PREVIEW_DEBOUNCE_MS) {
         if (!previewState.active) {
+            if (previewState.pausedForExport && currentFile && previewState.sessionId) {
+                previewState.pausedForExport = false;
+                wantTrack = 'processed';
+                previewToggle.checked = true;
+                applyPreviewToggle(true);
+                return;
+            }
             // An edit with Live off is the teachable moment — nudge once.
             maybePreviewNudge();
             return;
@@ -4669,6 +4679,7 @@ export async function initSingleTab() {
         syncPreviewControlsUI();
 
         if (on) {
+            previewState.pausedForExport = false;
             markNudgeSeen();
             if (previewExplainer) previewExplainer.classList.remove('nudge');
             if (previewToggleRow) previewToggleRow.classList.remove('nudge-pulse');
@@ -4706,6 +4717,7 @@ export async function initSingleTab() {
     }
 
     previewToggle.addEventListener('change', () => {
+        previewState.pausedForExport = false;
         applyPreviewToggle(previewToggle.checked);
     });
     previewWindow.addEventListener('change', () => {
@@ -5065,6 +5077,7 @@ export async function initSingleTab() {
 
             await player.loadFromJob(job.job_id);
             player.setTrack('processed');
+            previewState.pausedForExport = wasLivePreview;
             exportedSig = runSig;
             syncStale();
 
@@ -5296,10 +5309,10 @@ export async function initSingleTab() {
             } else {
                 setMetrics(`Error: ${e.message}`);
                 failProcessModal(e.message);  // keep modal open with a Close
-                if (reviewQueue && !isPassOneOfTwo) {
-                reviewQueue.markCurrentExported();
-            }
-            document.dispatchEvent(new CustomEvent('shimmer:run-complete', { detail: { ok: false } }));
+                if (wasLivePreview && currentFile) {
+                    previewState.pausedForExport = true;
+                }
+                document.dispatchEvent(new CustomEvent('shimmer:run-complete', { detail: { ok: false } }));
             }
         } finally {
             processBtn.disabled = false;

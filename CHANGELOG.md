@@ -5,6 +5,29 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.5.2] — 2026-12-12
+
+### Fixed
+
+- **Cleanup-Aware Mastering Tone EQ & Stereo Width Guard.** Mastering's static
+  Tone EQ no longer boosts right back into frequency bands actively being
+  cleaned by **Shimmer (`1.0–4.5 kHz`)**, **High Sheen (`5.0–12.5 kHz`)**,
+  **Harshness**, or **Sibilance**, and keeps Stereo Side at `≤ 0 dB` in active
+  shimmer/sheen bands. Stereo widening (`Standard`, `Crisp Punch`, `Wide
+  Cinematic`) now caps at `1 kHz` when Shimmer is active, Suggested EQ no
+  longer proposes lifting `presence`/`air` when Shimmer/Sheen is on, and the
+  live preview cache key now includes `fix_modes`.
+- **Auto-Resume Live Preview After Export.** Changing **Loudness target**,
+  Custom LUFS, Shimmer, EQ, or Mastering Style after clicking **Clean & Master**
+  now automatically wakes Live Preview back up around your playhead so you hear
+  the updated setting and see updated Loudness Health in real time before
+  re-exporting (while still respecting a manual Live Preview off toggle).
+- **Trim `"Use suggested cut"` Auto-Hide & Queue Save Label.** The Trim panel's
+  edge-artifact prompt now hides automatically once your head/tail cuts cover
+  every flagged end (including when restored from a saved Review Queue JSON),
+  and the Queue Bar clearly distinguishes **Save JSON** (linked to disk) from
+  **Download JSON**.
+
 ## [2.5.1] — 2026-12-12
 
 ### Added

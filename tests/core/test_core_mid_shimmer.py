@@ -142,3 +142,83 @@ def test_fast_plan_chain_and_strength_presets_rules():
         ("strong", "Strong", 0.70),
         ("heavy", "Heavy", 1.00),
     ]
+
+
+def test_tone_eq_guard_restrains_boosts_in_active_cleanup_bands():
+    from shimmer.core.analyze.track import REF_FREQS
+    from shimmer.core.master import tone
+
+    # Synthetic curve with +3 dB boost everywhere above 1 kHz and -2 dB cut at 250 Hz
+    raw = [-2.0 if f < 500 else 3.0 for f in REF_FREQS]
+
+    # Cleanup OFF -> bit-exact unchanged
+    assert tone.guard_tone_curve(raw, {}) == raw
+
+    # Shimmer Heavy (100%) -> 1-4.5 kHz boost capped to 0 dB, low-end cut untouched
+    guarded = tone.guard_tone_curve(raw, {"shimmer": 1.0})
+    for f, g in zip(REF_FREQS, guarded):
+        if 1000.0 <= f <= 4500.0:
+            assert g <= 0.01, f"Expected <= 0 dB at {f} Hz, got {g}"
+        if f < 500.0:
+            assert g == -2.0
+
+    # High Sheen Heavy (100%) -> 5-12.5 kHz boost capped to 0 dB
+    guarded_sn = tone.guard_tone_curve(raw, {"sheen": 1.0})
+    for f, g in zip(REF_FREQS, guarded_sn):
+        if 5000.0 <= f <= 12500.0:
+            assert g <= 0.01, f"Expected <= 0 dB at {f} Hz, got {g}"
+
+
+def test_side_guard_tone_and_width_never_boost_shimmer_sides():
+    from shimmer.core.analyze.track import REF_FREQS
+    from shimmer.core.master import standard, tone
+
+    sr = 48000
+    t = np.arange(sr, dtype=np.float64) / sr
+    # 2.5 kHz side-only tone + 400 Hz side-only body tone
+    s_hi = 0.2 * np.sin(2.0 * np.pi * 2500.0 * t)
+    s_lo = 0.2 * np.sin(2.0 * np.pi * 400.0 * t)
+    x_hi = np.column_stack([s_hi, -s_hi])
+    x_lo = np.column_stack([s_lo, -s_lo])
+
+    # 1. Side-guarded Tone EQ must not boost 2.5 kHz Side
+    boost = [3.0 if 1000.0 <= f <= 4500.0 else 0.0 for f in REF_FREQS]
+    y_hi = tone.apply_tone_curve(x_hi, sr, boost, side_guard_bands=((750.0, 5600.0),))
+    gain_db = 10.0 * np.log10(np.mean(y_hi ** 2) / np.mean(x_hi ** 2))
+    assert gain_db <= 0.15, f"Side 2.5 kHz was boosted by {gain_db:+.2f} dB"
+
+    # 2. Shimmer-safe stereo widening (width_hi_hz=1000 Hz) lifts 400 Hz body but leaves 2.5 kHz Side at unity
+    w_lo = standard.stereo(x_lo, sr, side_gain_db=2.0, width_hi_hz=1000.0)
+    w_hi = standard.stereo(x_hi, sr, side_gain_db=2.0, width_hi_hz=1000.0)
+    g_lo = 10.0 * np.log10(np.mean(w_lo ** 2) / np.mean(x_lo ** 2))
+    g_hi = 10.0 * np.log10(np.mean(w_hi ** 2) / np.mean(x_hi ** 2))
+    assert g_lo > 1.5, f"Expected 400 Hz body widening, got {g_lo:+.2f} dB"
+    assert abs(g_hi) < 0.2, f"Expected 2.5 kHz Side untouched, got {g_hi:+.2f} dB"
+
+
+def test_shimmer_heavy_plus_mastering_window_matches_export():
+    from shimmer.core import Settings, Source, render
+
+    sr = 48000
+    rng = np.random.default_rng(7)
+    n = sr * 6
+    t = np.arange(n, dtype=np.float64) / sr
+    sig = 0.25 * np.sin(2.0 * np.pi * 220.0 * t)
+    noise = rng.normal(0.0, 0.04, (n, 2))
+    x = np.column_stack([sig, sig]) + noise
+    src = Source.from_array(x.astype(np.float32), sr)
+
+    s = Settings(
+        fixes={"shimmer": 1.0, "sheen": 0.4},
+        mastering=True,
+        loudness_target="loud",
+        intensity="med",
+        master_style="wide_cinematic",
+    )
+    full = render(src, s).audio
+    win = render(src, s, window=(2.0, 4.0)).audio
+    ref = full[2 * sr:4 * sr]
+    err_db = 20.0 * np.log10(
+        (np.sqrt(np.mean((win - ref) ** 2)) + 1e-12) / (np.sqrt(np.mean(ref ** 2)) + 1e-12)
+    )
+    assert err_db < -60.0, f"Preview vs export mismatch: {err_db:.1f} dB"
