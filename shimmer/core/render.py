@@ -59,7 +59,7 @@ from .audio import eq as user_eq
 from .audio import filters, io, meters
 from .master import limiter, loudness, standard, tone
 from .progress import Progress
-from .repair import declick, deesser, dynamic_eq, hash_remover, notch, vocal_grain
+from .repair import declick, deesser, dynamic_eq, mid_shimmer, notch, phasiness, sheen, vocal_grain
 from .settings import EqBand, Settings
 
 LEAD_IN_S = 1.0            # filters and the limiter's release settle in this
@@ -81,11 +81,13 @@ _MASTERING_TOOLS = ("tone_target", "loudness_target")
 # when it changes nothing; and summary(plan, amount) for the report.
 _FIX_TOOLS: Tuple[Tuple[str, Any], ...] = (
     ("clicks", declick),
-    ("shimmer", hash_remover),
+    ("shimmer", mid_shimmer),
+    ("sheen", sheen),
     ("grain", vocal_grain),
     ("sibilance", deesser),
     ("harshness", dynamic_eq.HARSHNESS),
     ("mud", dynamic_eq.MUD),
+    ("phasiness", phasiness),
 )
 BUILT_CARDS = tuple(card for card, _ in _FIX_TOOLS)
 # These run before the notch: a click would ring on through a notch filter.
@@ -170,6 +172,11 @@ def _stage(progress: Optional[Progress], key: str, label: str, detail: str = "")
         progress.stage(key, label, detail)
 
 
+def _frac(progress: Optional[Progress], value: float) -> None:
+    if progress is not None:
+        progress.fraction(max(0.0, min(1.0, float(value))))
+
+
 def _tones_plan(source: Source, sr: int, s: Settings,
                 notches: Optional[Sequence[notch.Notch]]) -> List[notch.Notch]:
     """The notches this render applies. The Fixed tones card's amount scales
@@ -217,20 +224,33 @@ def _plan_key(card: str, sr: int, mode: Optional[str]) -> Tuple:
         card, "plan", sr, mode)
 
 
+def _is_slow_plan(mod: Any, mode: Optional[str]) -> bool:
+    """Whether `mod` in `mode` must read the whole song in a slow prepare job."""
+    slow_modes = getattr(mod, "SLOW_PLAN_MODES", None)
+    if slow_modes is not None:
+        return mode in slow_modes
+    return bool(getattr(mod, "SLOW_PLAN", False))
+
+
 def _plan(source: Source, sr: int, card: str, mod: Any,
           progress: Optional[Progress] = None, mode: Optional[str] = None) -> Any:
     """A tool's whole-song plan, worked out once per song, rate and mode. A
-    slow one (SLOW_PLAN) says how far it has got under Fixes, and stops
-    there if the run is cancelled. A mode in the tool's STEM_MODES gets the
-    song's vocal first (_vocal_stem)."""
+    slow one (SLOW_PLAN / SLOW_PLAN_MODES) says how far it has got under Fixes,
+    and stops there if the run is cancelled. A mode in the tool's STEM_MODES
+    gets the song's vocal first (_vocal_stem)."""
     key = _plan_key(card, sr, mode)
-    if not getattr(mod, "SLOW_PLAN", False):
+    pass_mode = bool(getattr(mod, "PASS_MODE", False))
+    if not _is_slow_plan(mod, mode):
+        if pass_mode:
+            return source._remember(key, lambda: mod.plan(source.at_rate(sr), sr, mode=mode))
         return source._remember(key, lambda: mod.plan(source.at_rate(sr), sr))
     c = catalog.card(card)
     label = f"{c.label}: {catalog.TOOL_LABELS.get(c.tool or '', card)}"
 
     def step(f: float) -> None:
-        _stage(progress, "fixes", label, f"reading the whole song once, {f:.0%}")
+        frac = max(0.0, min(1.0, float(f)))
+        _frac(progress, 0.12 + 0.46 * frac)
+        _stage(progress, "fixes", label, f"reading the whole song once, {frac:.0%}")
 
     def make() -> Any:
         if mode in getattr(mod, "STEM_MODES", ()):
@@ -238,6 +258,8 @@ def _plan(source: Source, sr: int, card: str, mod: Any,
             if vocal is None:
                 return mod.plan(source.at_rate(sr), sr, step=step, note=why)
             return mod.plan(source.at_rate(sr), sr, step=step, vocal=vocal)
+        if pass_mode:
+            return mod.plan(source.at_rate(sr), sr, step=step, mode=mode)
         return mod.plan(source.at_rate(sr), sr, step=step)
     return source._remember(key, make)
 
@@ -283,12 +305,12 @@ def _vocal_stem(source: Source, sr: int, progress: Optional[Progress],
 
 def plans_pending(source: Source, settings: Optional[Settings] = None) -> List[str]:
     """The cards on in these settings whose fix still has to read the whole
-    song first: a slow plan (SLOW_PLAN) not yet worked out for this song.
-    It never does the work."""
+    song first: a slow plan (SLOW_PLAN / SLOW_PLAN_MODES) not yet worked out
+    for this song. It never does the work."""
     s = settings if settings is not None else Settings()
     sr = catalog.output_format(s.format).rate_for(source.sr)
     return [card for card, mod in _FIX_TOOLS
-            if float(s.fixes.get(card, 0.0)) > 0.0 and getattr(mod, "SLOW_PLAN", False)
+            if float(s.fixes.get(card, 0.0)) > 0.0 and _is_slow_plan(mod, _mode(s, card))
             and _plan_key(card, sr, _mode(s, card)) not in source._cache]
 
 
@@ -412,7 +434,8 @@ def _premaster(x: np.ndarray, sr: int, s: Settings) -> np.ndarray:
 
 def _whole_key(s: Settings, sr: int, plan: List[notch.Notch], what: str,
                reference: Optional[Source] = None) -> Tuple:
-    return (what, sr, s.eq_enabled, s.eq_bands, s.mastering) + _tone_key(s, reference) + (
+    return (what, sr, s.eq_enabled, s.eq_bands, s.mastering,
+            s.master_style, bool(s.reference_dynamics)) + _tone_key(s, reference) + (
         tuple((n.hz, n.depth_db, n.bw_hz) for n in plan), _tools_key(s))
 
 
@@ -431,18 +454,30 @@ def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notc
 
 
 def _standard_on(s: Settings, reference: Optional[Source]) -> bool:
-    return s.mastering and tone_mode(s, reference) == "standard"
+    if not s.mastering:
+        return False
+    mode = tone_mode(s, reference)
+    if mode == "reference":
+        return bool(s.reference_dynamics)
+    return mode == "standard"
+
+
+def _style_profile(s: Settings, reference: Optional[Source]) -> standard.StyleProfile:
+    if reference is not None:
+        return standard.PROFILES["standard"]
+    return standard.profile_for(s.master_style)
 
 
 def _standard_key(s: Settings, sr: int, plan: List[notch.Notch],
                   reference: Optional[Source] = None) -> Tuple:
-    return _whole_key(s, sr, plan, "standard_plan", reference)
+    return _whole_key(s, sr, plan, "standard_plan", reference) + (
+        _style_profile(s, reference).key, bool(s.reference_dynamics))
 
 
 def _whole_prelevel(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                     reference: Optional[Source] = None) -> np.ndarray:
     """The whole song just before mastering's gain: the premaster, and for
-    Standard its compressors, saturation and stereo. Standard's plan is
+    Standard styles its compressors, saturation and stereo. Standard's plan is
     worked out on the way and kept, so render() does not work it out again."""
     y = _whole_premaster(source, sr, s, plan, reference)
     if not _standard_on(s, reference):
@@ -451,17 +486,47 @@ def _whole_prelevel(source: Source, sr: int, s: Settings, plan: List[notch.Notch
     p = source._cache.get(key)
     if p is not None:
         return standard.apply(y, sr, p)
-    p, out = standard.plan_and_run(y, sr)
+    p, out = standard.plan_and_run(y, sr, profile=_style_profile(s, reference))
     source._remember(key, lambda: p)
     return out
+
+
+def _style_label(key: str) -> str:
+    try:
+        return catalog.master_style(key).label
+    except KeyError:
+        return catalog.master_style(catalog.DEFAULT_MASTER_STYLE).label
+
+
+def _standard_stage_copy(sp: standard.Plan, matched: bool) -> Tuple[str, str]:
+    """Truthful title and subtitle for the Master dynamics/color step, built
+    from the active StyleProfile and this song's actual computed Plan."""
+    key = "standard" if matched else sp.style
+    title = "Reference · dynamics & color" if matched else f"Mastering · {_style_label(key)}"
+    dyn = {
+        "warm_analog": "deep glue compression",
+        "crisp_punch": "punchy transient compression",
+        "vocal_clarity": "center vocal lift, gentle mids",
+        "wide_cinematic": "gentle dynamics",
+    }.get(key, "multiband & glue compression")
+    sat_pct = int(round(sp.sat_mix * 100))
+    sat = (f"{sat_pct}% rich tape" if sp.sat_mix >= 0.45
+           else f"{sat_pct}% clean tape" if sp.sat_mix <= 0.20
+           else f"{sat_pct}% tape saturation")
+    parts = [dyn, sat]
+    if sp.side_gain_db >= 0.25:
+        parts.append(f"+{sp.side_gain_db:.1f} dB stereo width")
+    parts.append(f"mono bass <{int(round(sp.mono_bass_hz))} Hz")
+    return title, ", ".join(parts)
 
 
 def _standard_plan(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                    reference: Optional[Source] = None) -> standard.Plan:
     """Standard's whole-song plan, worked out once per song and settings."""
+    prof = _style_profile(s, reference)
     return source._remember(
         _standard_key(s, sr, plan, reference),
-        lambda: standard.plan(_whole_premaster(source, sr, s, plan, reference), sr))
+        lambda: standard.plan(_whole_premaster(source, sr, s, plan, reference), sr, profile=prof))
 
 
 # The gain is checked against the loudness after the shaper and limiter,
@@ -674,6 +739,7 @@ def render(source: Source, settings: Optional[Settings] = None,
     fmt = catalog.output_format(s.format)
     sr = fmt.rate_for(source.sr)
     if sr != source.sr:
+        _frac(progress, 0.10)
         _stage(progress, "rate", "Sample rate", f"{source.sr} Hz to {sr} Hz")
     x = source.at_rate(sr)
     n = x.shape[0]
@@ -697,9 +763,14 @@ def render(source: Source, settings: Optional[Settings] = None,
     plan = _tones_plan(source, sr, s, notches)
     tools = _tools(source, sr, s, progress)
     if plan or tools:
+        _frac(progress, 0.60)
         names = (["Fixed tones"] if plan else []) + [catalog.card(c).label for c, _, _, _ in tools]
-        _stage(progress, "fixes", ", ".join(names),
-               f"{len(plan)} notch{'es' if len(plan) != 1 else ''}" if plan else "")
+        details = []
+        if plan:
+            details.append(f"{len(plan)} notch{'es' if len(plan) != 1 else ''}")
+        for c, _, _, amt in tools:
+            details.append(f"{catalog.card(c).label} {int(round(amt * 100))}%")
+        _stage(progress, "fixes", ", ".join(names), " · ".join(details))
     fixed = _fix(seg, sr, plan, tools, offset=a)
     if plan:
         report["fixes"]["tones"] = {
@@ -726,19 +797,27 @@ def render(source: Source, settings: Optional[Settings] = None,
     if s.mastering:
         report["mastering"]["tone_target"] = {"reference": "reference", "builtin": "shimmer",
                                               "standard": "standard"}[mode]
+        report["mastering"]["style"] = "reference" if matched else s.master_style
         if matched:
             report["mastering"]["match_amount"] = s.match_amount
+            report["mastering"]["reference_dynamics"] = bool(s.reference_dynamics)
     if curve:
-        _stage(progress, "tone", "Tone",
-               f"matching the reference, {s.match_amount:.0%}, {s.tilt}" if matched
-               else f"standard, {s.intensity}, {s.tilt}" if mode == "standard"
-               else f"{s.intensity}, {s.tilt}")
+        _frac(progress, 0.68)
+        tone_detail = (
+            f"matching reference · {s.match_amount:.0%}, {s.tilt} tilt" if matched
+            else f"{_style_label(s.master_style)} · {s.intensity} tone match, {s.tilt} tilt"
+        )
+        _stage(progress, "tone", "Tone shaping", tone_detail)
         report["mastering"]["tone_curve_db"] = [round(v, 2) for v in curve]
     toned = _toned(fixed, sr, curve, _cutoff(source, sr) if curve else None)
 
     # 3. The user EQ, and the mastering low-cut.
-    if s.eq_enabled and user_eq.designs(s.eq_bands, sr):
-        _stage(progress, "eq", "EQ")
+    eq_designs = user_eq.designs(s.eq_bands, sr) if s.eq_enabled else []
+    if eq_designs:
+        _frac(progress, 0.74)
+        n_eq = len(eq_designs)
+        _stage(progress, "eq", "Parametric EQ",
+               f"{n_eq} active band{'s' if n_eq != 1 else ''}")
     y = _premaster(toned, sr, s)
 
     # 4. Level. The whole-song gain comes first: working it out also works
@@ -753,10 +832,12 @@ def render(source: Source, settings: Optional[Settings] = None,
         # 3b. Standard: compressors, saturation, stereo.
         if _standard_on(s, reference):
             sp = _standard_plan(source, sr, s, plan, reference)
-            _stage(progress, "master", "Compression, saturation, stereo",
-                   "multiband and glue compression, tape saturation, mono bass")
+            _frac(progress, 0.80)
+            m_title, m_detail = _standard_stage_copy(sp, matched)
+            _stage(progress, "master", m_title, m_detail)
             y = standard.apply(y, sr, sp, offset=a)
             report["mastering"]["standard"] = dict(sp.summary)
+        _frac(progress, 0.86)
         _stage(progress, "master", "Loudness and peaks",
                f"{aim}, {fmt.ceiling_dbtp:g} dBTP ceiling")
         y, shaper, lim = _level(y, sr, fmt.ceiling_dbtp, gain)

@@ -25,7 +25,7 @@ def saved(tmp_path, monkeypatch):
 def test_an_old_preset_turns_on_its_card(saved):
     got = saved({"remember_settings": True, "preset": "suno_hash", "preset_strength": 0.8,
                  "mastering": {"enabled": True, "target": "cd"}})
-    assert got["fixes"] == {"shimmer": 0.5}
+    assert got["fixes"] == {"sheen": 0.5}
     # Everything else as saved.
     assert got["mastering"] == {"enabled": True, "target": "cd"}
     assert got["preset"] == "suno_hash" and got["remember_settings"] is True

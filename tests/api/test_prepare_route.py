@@ -62,14 +62,18 @@ def test_nothing_slow_on_is_ready_at_once(client):
     sid = _upload(client)
     r = client.post("/api/prepare", json={"session_id": sid, "fixes": {"sibilance": 0.5}})
     assert r.json() == {"ready": True}
+    # Mid Shimmer (1-4.5 kHz) and default High Sheen ("sheen") are fast too.
+    r2 = client.post("/api/prepare", json={"session_id": sid, "fixes": {"shimmer": 0.7, "sheen": 0.5}})
+    assert r2.json() == {"ready": True}
 
 
 @needs_weights
-def test_shimmer_is_got_ready_once_as_a_job(client):
+def test_sheen_flicker_is_got_ready_once_as_a_job(client):
     sid = _upload(client)
-    body = {"session_id": sid, "fixes": {"shimmer": 1.0}, "auto": False}
+    body = {"session_id": sid, "fixes": {"sheen": 1.0},
+            "fix_modes": {"sheen": "flicker"}, "auto": False}
     first = client.post("/api/prepare", json=body).json()
-    assert first["ready"] is False and first["cards"] == ["shimmer"]
+    assert first["ready"] is False and first["cards"] == ["sheen"]
     # Asked again while it runs: the same job, not a second one.
     again = client.post("/api/prepare", json=body).json()
     assert again.get("job_id") in (first["job_id"], None)
@@ -82,7 +86,8 @@ def test_shimmer_is_got_ready_once_as_a_job(client):
 @needs_weights
 def test_turning_the_card_off_stops_the_job(client):
     sid = _upload(client)
-    first = client.post("/api/prepare", json={"session_id": sid, "fixes": {"shimmer": 1.0}}).json()
+    first = client.post("/api/prepare", json={"session_id": sid, "fixes": {"sheen": 1.0},
+                                              "fix_modes": {"sheen": "flicker"}}).json()
     assert client.post("/api/prepare", json={"session_id": sid, "fixes": {}}).json() == {"ready": True}
     last = _events(client, first["job_id"])[-1]
     # Stopped, unless it had already finished.

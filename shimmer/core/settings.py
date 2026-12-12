@@ -91,6 +91,8 @@ class Settings:
     tilt: str = "neutral"
     match_amount: float = catalog.MATCH_AMOUNT
     tone_target: str = catalog.DEFAULT_TONE_TARGET
+    master_style: str = catalog.DEFAULT_MASTER_STYLE
+    reference_dynamics: bool = False
     fix_modes: Dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -109,6 +111,7 @@ class Settings:
         self.auto, self.mastering = bool(self.auto), bool(self.mastering)
         self.eq_enabled, self.trim_silence = bool(self.eq_enabled), bool(self.trim_silence)
         self.preserve_volume = bool(self.preserve_volume)
+        self.reference_dynamics = bool(self.reference_dynamics)
         self.intensity = str(self.intensity or "").lower()
         if self.intensity not in catalog.TONE_INTENSITIES:
             self.intensity = "med"
@@ -118,6 +121,18 @@ class Settings:
         self.tone_target = str(self.tone_target or "").lower()
         if self.tone_target not in catalog.TONE_TARGETS:
             self.tone_target = catalog.DEFAULT_TONE_TARGET
+        self.master_style = str(self.master_style or "").strip().lower()
+        if self.master_style not in catalog.MASTER_STYLE_KEYS:
+            self.master_style = catalog.DEFAULT_MASTER_STYLE
+        # Keep tone_target and master_style consistent when only one is given.
+        if self.master_style == "transparent" and self.tone_target == "standard":
+            self.tone_target = "builtin"
+        elif self.master_style == "reference" and self.tone_target == "standard":
+            self.tone_target = "reference"
+        elif self.master_style == "standard" and self.tone_target == "builtin":
+            self.master_style = "transparent"
+        elif self.master_style == "standard" and self.tone_target == "reference":
+            self.master_style = "reference"
         try:
             self.match_amount = _clamp(float(self.match_amount), 0.0, 1.0)
         except (TypeError, ValueError):
@@ -155,6 +170,8 @@ class Settings:
             "tilt": self.tilt,
             "match_amount": self.match_amount,
             "tone_target": self.tone_target,
+            "master_style": self.master_style,
+            "reference_dynamics": self.reference_dynamics,
             "fix_modes": dict(self.fix_modes),
         }
 
@@ -177,6 +194,8 @@ class Settings:
             tilt=d.get("tilt", "neutral"),
             match_amount=d.get("match_amount", catalog.MATCH_AMOUNT),
             tone_target=d.get("tone_target", catalog.DEFAULT_TONE_TARGET),
+            master_style=d.get("master_style", catalog.DEFAULT_MASTER_STYLE),
+            reference_dynamics=d.get("reference_dynamics", False),
             fix_modes=d.get("fix_modes") if isinstance(d.get("fix_modes"), Mapping) else {},
         )
 
@@ -190,9 +209,9 @@ LEGACY_PRESETS: Dict[str, Optional[str]] = {
     "generic": None,
     "cymbal_sheen": "tones", "laser_whistle": "tones", "air_brittle": "tones",
     "checkerboard_grid": "tones",
-    "suno_hash": "shimmer", "broadband_fizz": "shimmer", "presence_haze": "shimmer",
-    "echo_sheen": "shimmer", "cymbal_chatter": "shimmer", "phantom_cymbal": "shimmer",
-    "vocal_glaze_plus": "shimmer", "deep_scrub": "shimmer",
+    "suno_hash": "sheen", "broadband_fizz": "sheen", "presence_haze": "shimmer",
+    "echo_sheen": "sheen", "cymbal_chatter": "sheen", "phantom_cymbal": "sheen",
+    "vocal_glaze_plus": "sheen", "deep_scrub": "sheen",
     "sibilance_rattle": "sibilance", "vocal_glaze": "sibilance",
     "harsh_veil": "harshness",
     "muddy_boxy": "mud",
@@ -244,4 +263,6 @@ def migrate(old: Optional[Mapping[str, Any]]) -> Settings:
         intensity=master.get("intensity", "med"),
         tilt=master.get("tilt", "neutral"),
         tone_target=master.get("tone_target", catalog.DEFAULT_TONE_TARGET),
+        master_style=master.get("style", master.get("master_style", catalog.DEFAULT_MASTER_STYLE)),
+        reference_dynamics=bool(master.get("reference_dynamics", False)),
     )

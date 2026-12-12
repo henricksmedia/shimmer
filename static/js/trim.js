@@ -1,57 +1,74 @@
-// trim.js — Top & tail: see the head/tail of a track and choose where it
-// starts and ends.
+// trim.js — Precision Top & Tail Editor: zoomed dB envelope, draggable
+// IN/OUT & Fade handles, live WaveLab/REAPER-style curve tension diamond,
+// 4 real mastering curve shapes, mouse-wheel zoom, fine steppers, and
+// real-time looped audition with moving playhead.
 //
-// This exists because generators leave a short burst at the very top of a
-// render — typically 15-35 ms around -50 dBFS. That is ABOVE the -60 dBFS
-// silence gate (so "trim silence" keeps it) and invisible on a linear
-// waveform (so a normal waveform view shows nothing). Both problems are
-// solved the same way: draw the envelope in dB.
-//
-// Two rules the rest of this file follows:
-//   * Detection is reported, never applied. Shimmer says what it found and
-//     the user decides. Nothing here writes audio.
-//   * The armed edit is always visible — in the card header, in the notice,
-//     and on the done banner after export.
-//
-// Fades live here too, one per end: Head shows Fade in, Tail shows Fade
-// out. A fade ends at the cut (or starts at it, for a fade in), so moving
-// the cut moves the fade. The server puts them on after mastering
-// (core/analyze/edges.py apply_fades); the curves below match its.
-//
-// Above the zoomed view sits the whole song, for ending a song early: drag
-// OUT to where it should stop, drag the round knob to set the fade. Pins
-// mark level dips the server measured (core/analyze/dips.py): snap points,
-// not advice. The zoomed view follows the handle you moved.
+// Curves here match shimmer/core/analyze/edges.py bit-for-bit, so what you
+// see and audition is exactly what Shimmer exports.
 
 import { fetchEnvelope } from './api.js';
 
-const FLOOR_DB = -100;      // bottom of the dB scale
+const FLOOR_DB = -100;
 const TOP_DB = 0;
-const AUDITION_S = 2.5;     // how much to play from the marker
-const PREROLL_S = 0.4;      // lead-in when auditioning the tail
-const FADE_LEAD_S = 1.5;    // music before a fade out, when auditioning it
+const HANDLE_H = 20;            // dedicated handle track ABOVE the timing bar
+const RULER_H = 16;             // clickable time ruler right below handle track
+const PLOT_TOP = HANDLE_H + RULER_H;
+const AUDITION_S = 2.5;         // default audition length when no fade is set
+const PREROLL_S = 0.4;          // lead-in when auditioning an unfaded tail
+const FADE_LEAD_S = 1.5;        // music before a fade-out when auditioning
+const LOOP_GAP_MS = 350;        // brief silence between looped fade passes
 const FADE_OUT_RANGE_DB = 40;   // edges.py FADE_OUT_RANGE_DB
 const FADE_CLOSE = 0.1;         // edges.py FADE_CLOSE
 const FADE_MAX_S = 30;          // edges.py FADE_MAX_S
-const OV_FLOOR_DB = -48;        // the whole-song strip shows the music, not the floor
+const MIN_SPAN_S = 0.15;
+const MAX_SPAN_S = 30.0;
+const OV_FLOOR_DB = -48;
 const OV_POINTS = 1000;
-const SNAP_PX = 9;              // handles snap to a pin this close
-const GRAB_PX = 10;             // how close a press must be to grab a handle
+const SNAP_PX = 9;
+const GRAB_PX = 12;
 
-// Presets per end. Fade-ins are shorter: they smooth a hard start, while
-// a fade out closes the song.
 const FADE_PRESETS = {
-    head: [0, 0.5, 1, 2],
-    tail: [0, 2, 4, 8, 'custom'],
+    head: [0, 0.2, 0.5, 1, 2],
+    tail: [0, 2, 4, 6, 8],
 };
 
-// Gain at fraction t (0..1) through the fade. Same curves as the server.
-function fadeOutGain(t) {
-    const close = Math.max(0, Math.min(1, (1 - t) / FADE_CLOSE));
-    return 10 ** (-FADE_OUT_RANGE_DB * t / 20) * close;
+// Shared curve math — identical to shimmer/core/analyze/edges.py.
+function applyTension(g, tension) {
+    const t = Math.max(-1, Math.min(1, Number(tension) || 0));
+    if (Math.abs(t) < 1e-6) return g;
+    const exp = Math.pow(2, -t * 1.6);
+    return Math.pow(Math.max(0, Math.min(1, g)), exp);
 }
-function fadeInGain(t) {
-    return Math.sin(0.5 * Math.PI * Math.max(0, Math.min(1, t)));
+
+export function fadeOutGain(u, shape = 'scurve', tension = 0) {
+    const t = Math.max(0, Math.min(1, u));
+    let g;
+    if (shape === 'scurve') {
+        g = 0.5 * (1 + Math.cos(Math.PI * t));
+    } else if (shape === 'smooth') {
+        g = Math.cos(0.5 * Math.PI * t);
+    } else if (shape === 'linear') {
+        g = 1 - t;
+    } else { // 'fast' — linear in dB with linear close
+        const close = Math.max(0, Math.min(1, (1 - t) / FADE_CLOSE));
+        g = Math.pow(10, -FADE_OUT_RANGE_DB * t / 20) * close;
+    }
+    return applyTension(g, tension);
+}
+
+export function fadeInGain(u, shape = 'smooth', tension = 0) {
+    const t = Math.max(0, Math.min(1, u));
+    let g;
+    if (shape === 'scurve') {
+        g = 0.5 * (1 - Math.cos(Math.PI * t));
+    } else if (shape === 'fast') {
+        g = 1 - Math.cos(0.5 * Math.PI * t);
+    } else if (shape === 'linear') {
+        g = t;
+    } else { // 'smooth' — quarter sine
+        g = Math.sin(0.5 * Math.PI * t);
+    }
+    return applyTension(g, tension);
 }
 
 // m:ss.000, the way a DAW shows a position.
@@ -62,7 +79,6 @@ export function fmtClock(s) {
     return `${m}:${sec.toFixed(3).padStart(6, '0')}`;
 }
 
-// "1:58.4", "118.4" or "1:58" → seconds. null when it cannot be read.
 export function parseClock(text) {
     const t = String(text || '').trim();
     if (!t) return null;
@@ -72,7 +88,14 @@ export function parseClock(text) {
     return Number.isFinite(v) ? v : null;
 }
 
-export function initTrim({ onChange, getPlayhead } = {}) {
+export function initTrim({
+    onChange,
+    getPlayhead,
+    onSeek,
+    onAuditionProcessed = null,  // (fromS) => boolean: true if main player started Processed playback
+    onStopAudition = null,       // () => void: pause main player when stopping Processed audition
+    isPlayerPlaying = null,      // () => boolean
+} = {}) {
     const $ = (id) => document.getElementById(id);
 
     const card = $('trim-card');
@@ -88,20 +111,43 @@ export function initTrim({ onChange, getPlayhead } = {}) {
     const tailBtn = $('trim-edge-tail');
     const zoomSel = $('trim-zoom');
     const auditionBtn = $('trim-audition');
+    const loopChk = $('trim-loop');
+    const gainLiveEl = $('trim-gain-live');
     const clearBtn = $('trim-clear');
+    const undoBtn = $('trim-undo');
+    const resetEdgeBtn = $('trim-reset-edge');
+    const accWhole = $('trim-acc-whole');
     const canvas = $('trim-canvas');
     const inMs = $('trim-in-ms');
     const outMs = $('trim-out-ms');
     const fadeLabel = $('trim-fade-label');
     const fadePresets = $('trim-fade-presets');
-    const fadeCustom = $('trim-fade-custom');
     const fadeInput = $('trim-fade-s');
     const fadeNote = $('trim-fade-note');
+    const curveHost = $('trim-curve-shapes');
+    const tensionResetBtn = $('trim-tension-reset');
     const overview = $('trim-overview');
     const pinsRow = $('trim-pins');
     const pinList = $('trim-pin-list');
     const inHereBtn = $('trim-in-here');
+    const fadeHereBtn = $('trim-fade-here');
     const outHereBtn = $('trim-out-here');
+    const snapBoundBtn = $('trim-snap-bound');
+    const snapMusicBtn = $('trim-snap-music');
+    const autoEdgeBtn = $('trim-auto-edge');
+    const autoDropChk = $('trim-auto-on-drop');
+    const canvasWrap = $('trim-canvas-wrap');
+    const trsLenEl = $('trs-len');
+    const trsHeadEl = $('trs-head');
+    const trsTailEl = $('trs-tail');
+
+    const AUTO_TRIM_KEY = 'shimmer.autoTrimOnDrop';
+    if (autoDropChk) {
+        try { autoDropChk.checked = localStorage.getItem(AUTO_TRIM_KEY) === '1'; } catch (_) { autoDropChk.checked = false; }
+        autoDropChk.addEventListener('change', () => {
+            try { localStorage.setItem(AUTO_TRIM_KEY, autoDropChk.checked ? '1' : '0'); } catch (_) {}
+        });
+    }
 
     if (!card || !canvas) return null;
     const ctx = canvas.getContext('2d');
@@ -111,29 +157,91 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         sessionId: null,
         durationS: 0,
         edges: null,
-        edge: 'head',        // which end we are editing
+        edge: 'head',
         inS: 0,
-        outS: null,          // null = end of file
-        fadeInS: 0,          // 0 = no fade
+        outS: null,
+        fadeInS: 0,
         fadeOutS: 0,
-        customFade: false,   // Custom picked for the fade out
-        env: null,           // {start_s, end_s, db:[]}
+        fadeInShape: 'smooth',
+        fadeOutShape: 'scurve',
+        fadeInTension: 0,
+        fadeOutTension: 0,
+        spanS: 3,                 // zoomed window width in seconds (scroll wheel adjusts smoothly)
+        env: null,
         envKey: '',
-        win: null,           // the zoomed window, kept while the marker is inside it
-        holdWin: false,      // true while dragging in the zoomed view
-        ovEnv: null,         // whole-song envelope
-        dips: [],             // level dips [{at_s, level_db, dip_db, rise_db}] from the server
-        playheadS: null,
+        win: null,
+        holdWin: false,
+        ovEnv: null,
+        dips: [],
+        playheadS: null,          // main player playhead
+        auditionS: null,          // live audition playhead
+        auditionRaf: 0,
+        auditionLoopTimer: 0,
         blobUrl: null,
         audio: null,
-        pending: false,
+        hover: null,              // 'edge' | 'fade' | 'tension' | 'ruler' | null
+        dragTip: null,            // { x, y, text } floating tooltip during drag
+        activeSnap: null,         // { t, label } while magnetically snapped
+        wheelTimer: 0,
+        undoStack: [],            // up to 25 trim/fade snapshots for Ctrl+Z / Undo
+        smartTrim: null,          // opt-in server Smart Auto-Start / Auto-End plan
+        smartNote: '',            // 1-line explanation shown after clicking Auto-Start / Auto-End
     };
 
-    // ── Formatting ──────────────────────────────────────────────────
+    const UNDO_MAX = 25;
+    function takeSnapshot() {
+        return {
+            edge: state.edge,
+            inS: state.inS,
+            outS: state.outS,
+            fadeInS: state.fadeInS,
+            fadeOutS: state.fadeOutS,
+            fadeInShape: state.fadeInShape,
+            fadeOutShape: state.fadeOutShape,
+            fadeInTension: state.fadeInTension,
+            fadeOutTension: state.fadeOutTension,
+        };
+    }
+    function sameSnap(a, b) {
+        return a && b &&
+            a.inS === b.inS && a.outS === b.outS &&
+            a.fadeInS === b.fadeInS && a.fadeOutS === b.fadeOutS &&
+            a.fadeInShape === b.fadeInShape && a.fadeOutShape === b.fadeOutShape &&
+            a.fadeInTension === b.fadeInTension && a.fadeOutTension === b.fadeOutTension;
+    }
+    function syncUndoBtn() {
+        if (undoBtn) undoBtn.disabled = state.undoStack.length === 0;
+    }
+    function pushUndo() {
+        state.smartNote = '';
+        const snap = takeSnapshot();
+        const top = state.undoStack[state.undoStack.length - 1];
+        if (sameSnap(top, snap)) return;
+        state.undoStack.push(snap);
+        if (state.undoStack.length > UNDO_MAX) state.undoStack.shift();
+        syncUndoBtn();
+    }
+    function applyUndo() {
+        const snap = state.undoStack.pop();
+        if (!snap) return;
+        state.edge = snap.edge;
+        state.inS = snap.inS;
+        state.outS = snap.outS;
+        state.fadeInS = snap.fadeInS;
+        state.fadeOutS = snap.fadeOutS;
+        state.fadeInShape = snap.fadeInShape;
+        state.fadeOutShape = snap.fadeOutShape;
+        state.fadeInTension = snap.fadeInTension;
+        state.fadeOutTension = snap.fadeOutTension;
+        syncUndoBtn();
+        syncEdgeButtons();
+        fitZoom();
+        refreshState();
+        loadEnvelope();
+    }
 
-    const fmtMs = (s) => `${(s * 1000).toFixed(0)} ms`;
     const fmtS = (s) => `${s.toFixed(3)} s`;
-    const fmtFade = (s) => `${+s.toFixed(1)} s`;
+    const fmtFade = (s) => `${+(s.toFixed(2))} s`;
 
     function describe(edge, where) {
         return `${edge.artifact_ms.toFixed(0)} ms burst at ` +
@@ -142,24 +250,34 @@ export function initTrim({ onChange, getPlayhead } = {}) {
                (where === 'head' ? 'music starts' : 'music ends');
     }
 
-    // ── State readout ───────────────────────────────────────────────
-
     function armed() {
         return state.inS > 0 || (state.outS != null && state.outS < state.durationS)
             || state.fadeInS > 0 || state.fadeOutS > 0;
     }
 
-    // Where the kept song starts and ends, so a fade can follow the cut.
     const keptStart = () => state.inS;
     const keptEnd = () => (state.outS == null ? state.durationS : state.outS);
 
-    // The fades as the server will apply them: each held to half the kept
-    // song, so they never overlap.
     function fadeLen(which) {
         const half = Math.max(0, (keptEnd() - keptStart()) / 2);
         const s = which === 'in' ? state.fadeInS : state.fadeOutS;
         return Math.min(s, FADE_MAX_S, half);
     }
+
+    function curShape() {
+        return state.edge === 'head' ? state.fadeInShape : state.fadeOutShape;
+    }
+    function curTension() {
+        return state.edge === 'head' ? state.fadeInTension : state.fadeOutTension;
+    }
+
+    function gainAtU(u, out) {
+        return out
+            ? fadeOutGain(u, state.fadeOutShape, state.fadeOutTension)
+            : fadeInGain(u, state.fadeInShape, state.fadeInTension);
+    }
+
+    // ── State readout ───────────────────────────────────────────────
 
     function refreshState() {
         stateEl.classList.remove('armed', 'clean');
@@ -188,12 +306,36 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         }
         renderFade();
         renderPins();
+        if (headBtn) headBtn.dataset.armed = (state.inS > 0.001 || fadeLen('in') > 0) ? '1' : '0';
+        if (tailBtn) tailBtn.dataset.armed = ((state.outS != null && state.outS < state.durationS - 0.001) || fadeLen('out') > 0) ? '1' : '0';
+        if (trsLenEl) {
+            if (state.durationS > 0) {
+                const kept = Math.max(0, keptEnd() - keptStart());
+                const cutS = Math.max(0, state.durationS - kept);
+                const fmtShort = (s) => fmtClock(s).replace(/\d$/, '');
+                trsLenEl.textContent = cutS >= 0.01
+                    ? `${fmtShort(kept)} (−${cutS.toFixed(1)}s)`
+                    : `${fmtShort(state.durationS)} (full)`;
+            } else {
+                trsLenEl.textContent = '—';
+            }
+        }
+        if (trsHeadEl) {
+            const hParts = [];
+            if (state.inS > 0.001) hParts.push(`in ${fmtClock(state.inS).replace(/\d$/, '')}`);
+            if (fadeLen('in') > 0) hParts.push(`${fmtFade(fadeLen('in'))} ${state.fadeInShape}`);
+            trsHeadEl.textContent = hParts.length ? hParts.join(' · ') : 'Untouched';
+        }
+        if (trsTailEl) {
+            const tParts = [];
+            if (state.outS != null && state.outS < state.durationS - 0.001) {
+                tParts.push(`out ${fmtClock(state.outS).replace(/\d$/, '')}`);
+            }
+            if (fadeLen('out') > 0) tParts.push(`${fmtFade(fadeLen('out'))} ${state.fadeOutShape}`);
+            trsTailEl.textContent = tParts.length ? tParts.join(' · ') : 'Untouched';
+        }
         if (onChange) onChange(getTrim());
     }
-
-    // ── Fades ───────────────────────────────────────────────────────
-    //
-    // The row under the waveform shows the fade for the end in view.
 
     function renderFade() {
         const head = state.edge === 'head';
@@ -201,117 +343,215 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         fadeLabel.textContent = head ? 'Fade in' : 'Fade out';
         fadePresets.textContent = '';
         const presets = FADE_PRESETS[head ? 'head' : 'tail'];
-        const custom = !head && (state.customFade || (cur > 0 && !presets.includes(cur)));
         for (const p of presets) {
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'viz-mode-btn';
-            b.textContent = p === 'custom' ? 'Custom' : (p === 0 ? 'Off' : `${p} s`);
-            const on = p === 'custom' ? custom : (!custom && cur === p);
+            b.textContent = p === 0 ? 'Off' : `${p} s`;
+            const on = Math.abs(cur - p) < 1e-4;
             b.classList.toggle('active', on);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
             b.addEventListener('click', () => pickFade(p));
             fadePresets.appendChild(b);
         }
-        fadeCustom.hidden = !custom;
-        if (custom && document.activeElement !== fadeInput) {
-            fadeInput.value = cur > 0 ? +cur.toFixed(1) : '';
+        if (fadeInput && document.activeElement !== fadeInput) {
+            fadeInput.value = cur > 0 ? String(+cur.toFixed(2)) : '0';
         }
-        const len = fadeLen(head ? 'in' : 'out');
-        if (cur <= 0) {
-            fadeNote.textContent = head ? 'The song starts at full level.'
-                                        : 'The song stops at the cut.';
-        } else {
-            const held = len < cur - 1e-6 ? ` Held to ${fmtFade(len)}: half the song.` : '';
-            fadeNote.textContent = (head ? 'Starts at the in point.' : 'Ends at the cut.')
-                + ' Audition plays it.' + held;
+        if (curveHost) {
+            const sh = curShape();
+            curveHost.querySelectorAll('[data-shape]').forEach((b) => {
+                const on = b.dataset.shape === sh;
+                b.classList.toggle('active', on);
+                b.setAttribute('aria-pressed', on ? 'true' : 'false');
+            });
+            curveHost.style.opacity = cur > 0 ? '1' : '0.45';
         }
+        if (tensionResetBtn) {
+            const tn = curTension();
+            const show = cur > 0 && Math.abs(tn) >= 0.01;
+            tensionResetBtn.hidden = !show;
+            if (show) {
+                const pct = Math.round(tn * 100);
+                tensionResetBtn.textContent = `Bend ${pct > 0 ? '+' : ''}${pct}% ×`;
+            }
+        }
+        if (fadeNote) {
+            const len = fadeLen(head ? 'in' : 'out');
+            if (state.smartNote) {
+                fadeNote.textContent = state.smartNote;
+                fadeNote.title = state.smartNote;
+            } else if (cur <= 0) {
+                fadeNote.textContent = 'Pull +Fade or pick a length.';
+                fadeNote.title = '';
+            } else {
+                const at = head ? keptStart() + len : keptEnd() - len;
+                const held = len < cur - 1e-6 ? ` (capped to half song: ${fmtFade(len)})` : '';
+                fadeNote.textContent = head
+                    ? `Full level at ${fmtClock(at)}${held}`
+                    : `Fade starts at ${fmtClock(at)}${held}`;
+                fadeNote.title = fadeNote.textContent;
+            }
+        }
+    }
+
+    function setFade(which, len, roundStep = 0.01) {
+        const clamped = Math.max(0, Math.min(FADE_MAX_S, len));
+        const v = roundStep > 0 ? Math.round(clamped / roundStep) * roundStep : clamped;
+        const clean = Math.round(v * 1000) / 1000;
+        if (which === 'in') state.fadeInS = clean;
+        else state.fadeOutS = clean;
     }
 
     function pickFade(p) {
-        const head = state.edge === 'head';
-        if (p === 'custom') {
-            state.customFade = true;
-            if (!(state.fadeOutS > 0)) state.fadeOutS = 6;
-        } else {
-            if (!head) state.customFade = false;
-            if (head) state.fadeInS = p; else state.fadeOutS = p;
-        }
+        pushUndo();
+        setFade(state.edge === 'head' ? 'in' : 'out', p, 0.001);
         fitZoom();
         refreshState();
         loadEnvelope();
-        if (p === 'custom') fadeInput.focus();
     }
 
-    // Widen the view so the whole fade fits, with a little room before it.
     function fitZoom() {
         const len = state.edge === 'head' ? state.fadeInS : state.fadeOutS;
         if (!(len > 0)) return;
-        const need = len + 0.5;
-        if ((parseFloat(zoomSel.value) || 3) >= need) return;
-        const opt = [...zoomSel.options].find((o) => parseFloat(o.value) >= need)
-            || zoomSel.options[zoomSel.options.length - 1];
-        zoomSel.value = opt.value;
+        const need = Math.min(MAX_SPAN_S, len + Math.max(0.6, len * 0.25));
+        if (state.spanS >= need) return;
+        state.spanS = need;
+        syncZoomSelect();
     }
 
-    // ── The notice ──────────────────────────────────────────────────
-    //
-    // The point of the whole feature: a detection has to be impossible to
-    // walk past. A clean scan says so too, quietly, in the header chip.
+    function syncZoomSelect() {
+        if (!zoomSel) return;
+        // Pick nearest option so the dropdown reflects current zoom cleanly.
+        let best = zoomSel.options[0];
+        let bestDiff = Infinity;
+        for (const o of zoomSel.options) {
+            const d = Math.abs(parseFloat(o.value) - state.spanS);
+            if (d < bestDiff) { bestDiff = d; best = o; }
+        }
+        if (best) zoomSel.value = best.value;
+    }
+
+    // ── Edge Artifact Notice ────────────────────────────────────────
 
     function showNotice() {
         const e = state.edges || {};
         if (!e.found) { notice.hidden = true; return; }
-
         const head = e.head, tail = e.tail;
         const where = head ? 'head' : 'tail';
-        const found = head || tail;
-
         const both = head && tail;
         noticeTitle.textContent = both
             ? 'Artifacts found at both ends of this track'
             : `${where === 'head' ? 'Head' : 'Tail'} artifact found in this track`;
-
         const lines = [];
         if (head) lines.push(`Head — ${describe(head, 'head')}. Suggested in point ${fmtS(head.suggested_s)}.`);
         if (tail) lines.push(`Tail — ${describe(tail, 'tail')}. Suggested out point ${fmtS(tail.suggested_s)}.`);
         noticeDetail.textContent = lines.join('  ');
-
         state.edge = head ? 'head' : 'tail';
         syncEdgeButtons();
         notice.hidden = false;
-        // Not applied — the user has to choose. Say so on the button.
         fixBtn.textContent = both ? 'Use both suggested cuts' : 'Use suggested cut';
     }
 
-    // ── Drawing ─────────────────────────────────────────────────────
+    // ── Geometry & Drawing ──────────────────────────────────────────
 
-    // The zoomed window: around the marker for the end in view. It stays put
-    // while the marker is well inside it, so nudging and dragging do not
-    // scroll it; it moves when the marker leaves (a handle dragged on the
-    // whole song, a typed time, a pin).
     function windowFor() {
-        const span = Math.min(parseFloat(zoomSel.value) || 3, state.durationS || 3);
+        const span = Math.min(Math.max(MIN_SPAN_S, state.spanS || 3), state.durationS || 3);
         const dur = state.durationS;
         const t = state.edge === 'head' ? keptStart() : keptEnd();
         const w = state.win;
-        if (w && w.edge === state.edge && Math.abs((w.end - w.start) - span) < 1e-6) {
-            const margin = 0.1 * span;
+        if (w && w.edge === state.edge && Math.abs((w.end - w.start) - span) < 1e-4) {
+            const margin = 0.08 * span;
             const okLeft = t >= w.start + margin || w.start <= 0;
             const okRight = t <= w.end - margin || w.end >= dur;
             if (state.holdWin || (okLeft && okRight && t >= w.start && t <= w.end)) {
                 return { start: w.start, end: w.end };
             }
         }
-        // Head: most of the window after the in point. Tail: most before
-        // the out point. At the file's ends this matches the old views.
-        let start = state.edge === 'head' ? t - 0.3 * span : t - 0.7 * span;
+        const f = fadeLen(state.edge === 'head' ? 'in' : 'out');
+        let start;
+        if (state.edge === 'head') {
+            start = t - Math.min(0.25 * span, Math.max(0.05 * span, span - f - 0.3));
+        } else {
+            start = t - Math.max(0.75 * span, Math.min(0.92 * span, f + 0.15 * span));
+        }
         start = Math.max(0, Math.min(Math.max(0, dur - span), start));
-        state.win = { edge: state.edge, start, end: start + span };
-        return { start, end: start + span };
+        const end = dur > 0 ? Math.min(dur, start + span) : start + span;
+        state.win = { edge: state.edge, start, end };
+        return { start, end };
     }
 
-    // Where the fade for the end in view starts and ends, or null.
+    // Detect where the audible music starts/ends above the silence floor (-55 dBFS)
+    // using edge detection or the loaded dB envelope.
+    function musicEdge(which) {
+        if (!(state.durationS > 0)) return null;
+        const det = state.edges && state.edges[which];
+        if (det && Number.isFinite(det.program_s)) return det.program_s;
+        const env = (state.env && state.env.db && state.env.db.length
+            && ((which === 'head' && state.env.start_s <= 0.05)
+                || (which === 'tail' && state.env.end_s >= state.durationS - 0.05)))
+            ? state.env
+            : (state.ovEnv && state.ovEnv.db && state.ovEnv.db.length ? state.ovEnv : null);
+        if (!env) return null;
+        const db = env.db, n = db.length;
+        const e0 = env.start_s, e1 = env.end_s;
+        const tOf = (i) => e0 + (i / Math.max(1, n - 1)) * (e1 - e0);
+        const thr = env === state.ovEnv ? -44 : -55;
+        if (which === 'head') {
+            for (let i = 0; i < n; i++) {
+                if (db[i] > thr) return Math.max(0, tOf(i) - 0.01);
+            }
+        } else {
+            for (let i = n - 1; i >= 0; i--) {
+                if (db[i] > thr) return Math.min(state.durationS, tOf(i) + 0.025);
+            }
+        }
+        return null;
+    }
+
+    // Common magnetic snap targets for the current song.
+    function snapPoints() {
+        const dur = state.durationS;
+        if (!(dur > 0)) return [];
+        const pts = [
+            { t: 0, label: 'Start of song', kind: 'bound' },
+            { t: dur, label: 'End of song', kind: 'bound' },
+        ];
+        const ms = musicEdge('head');
+        if (ms != null && ms > 0.02 && ms < dur - 0.1) {
+            pts.push({ t: ms, label: 'Music starts', kind: 'music' });
+        }
+        const me = musicEdge('tail');
+        if (me != null && me < dur - 0.02 && me > 0.1) {
+            pts.push({ t: me, label: 'Music ends', kind: 'music' });
+        }
+        const e = state.edges || {};
+        if (e.head && Number.isFinite(e.head.suggested_s)) {
+            pts.push({ t: e.head.suggested_s, label: 'Suggested cut', kind: 'artifact' });
+        }
+        if (e.tail && Number.isFinite(e.tail.suggested_s)) {
+            pts.push({ t: e.tail.suggested_s, label: 'Suggested cut', kind: 'artifact' });
+        }
+        for (const p of state.dips) {
+            pts.push({ t: p.at_s, label: 'Level dip', kind: 'dip' });
+        }
+        if (state.playheadS != null && Number.isFinite(state.playheadS)) {
+            pts.push({ t: state.playheadS, label: 'Playhead', kind: 'playhead' });
+        }
+        return pts;
+    }
+
+    function snapDetailTime(rawT, xFor, free) {
+        const clamped = Math.max(0, Math.min(state.durationS, rawT));
+        if (free) return { t: clamped, label: null };
+        let best = null, bestPx = SNAP_PX + 1;
+        const rx = xFor(clamped);
+        for (const pt of snapPoints()) {
+            const d = Math.abs(xFor(pt.t) - rx);
+            if (d < bestPx) { best = pt; bestPx = d; }
+        }
+        return (best && bestPx <= SNAP_PX) ? { t: best.t, label: best.label } : { t: clamped, label: null };
+    }
+
     function fadeSpan() {
         if (state.edge === 'head') {
             const len = fadeLen('in');
@@ -321,8 +561,10 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         return len > 0 ? { a: keptEnd() - len, b: keptEnd(), out: true } : null;
     }
 
-    const yFor = (db, h) =>
-        h - ((Math.max(db, FLOOR_DB) - FLOOR_DB) / (TOP_DB - FLOOR_DB)) * h;
+    const yFor = (db, h) => {
+        const plotH = Math.max(1, h - PLOT_TOP);
+        return PLOT_TOP + plotH - ((Math.max(db, FLOOR_DB) - FLOOR_DB) / (TOP_DB - FLOOR_DB)) * plotH;
+    };
 
     function draw() {
         drawDetail();
@@ -333,22 +575,21 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         const dpr = window.devicePixelRatio || 1;
         const w = cv.clientWidth, h = cv.clientHeight;
         if (!w || !h) return null;
-        if (cv.width !== w * dpr || cv.height !== h * dpr) {
-            cv.width = w * dpr;
-            cv.height = h * dpr;
+        if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) {
+            cv.width = Math.round(w * dpr);
+            cv.height = Math.round(h * dpr);
         }
         cx.setTransform(dpr, 0, 0, dpr, 0, 0);
         cx.clearRect(0, 0, w, h);
         return { w, h };
     }
 
-    // ── The whole song ──────────────────────────────────────────────
+    // ── Whole-Song Overview Bar ─────────────────────────────────────
 
     const ovX = (t, w) => (state.durationS > 0 ? (t / state.durationS) * w : 0);
     const ovY = (db, h) =>
         h - ((Math.max(db, OV_FLOOR_DB) - OV_FLOOR_DB) / (TOP_DB - OV_FLOOR_DB)) * h;
 
-    // Where each handle sits on the strip, for drawing and for grabbing.
     function ovHandles(w) {
         const fin = fadeLen('in'), fout = fadeLen('out');
         return {
@@ -373,7 +614,6 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         const fg3 = css.getPropertyValue('--fg-3').trim() || '#566171';
         cx.font = '9px var(--font-mono), monospace';
 
-        // Minute grid with labels, so a time you heard is easy to find.
         const dur = state.durationS;
         const step = dur > 360 ? 60 : dur > 120 ? 30 : 15;
         cx.strokeStyle = line;
@@ -385,7 +625,6 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             cx.fillText(fmtClock(t).replace(/\.\d+$/, ''), x + 3, h - 3);
         }
 
-        // Level, mirrored like a waveform so the shape of the song reads.
         const env = state.ovEnv;
         if (env && env.db.length) {
             const db = env.db, n = db.length, mid = h / 2;
@@ -412,24 +651,32 @@ export function initTrim({ onChange, getPlayhead } = {}) {
 
         const hd = ovHandles(w);
 
-        // Fades: darken the song by how much the fade turns it down.
-        const shade = (a, b, gainAt) => {
+        // Highlight the region currently shown in the zoomed editor below.
+        const win = windowFor();
+        if (dur > 0) {
+            const wx0 = ovX(win.start, w), wx1 = ovX(win.end, w);
+            cx.fillStyle = 'rgba(255,255,255,0.06)';
+            cx.fillRect(wx0, 0, Math.max(2, wx1 - wx0), h);
+            cx.strokeStyle = 'rgba(255,255,255,0.22)';
+            cx.lineWidth = 1;
+            cx.strokeRect(wx0 + 0.5, 0.5, Math.max(2, wx1 - wx0) - 1, h - 1);
+        }
+
+        const shade = (a, b, out) => {
             const steps = Math.max(2, Math.round(b - a));
             for (let i = 0; i < steps; i++) {
                 const u = (i + 0.5) / steps;
-                cx.fillStyle = `rgba(11,13,16,${(0.72 * (1 - gainAt(u))).toFixed(3)})`;
+                cx.fillStyle = `rgba(11,13,16,${(0.75 * (1 - gainAtU(u, out))).toFixed(3)})`;
                 cx.fillRect(a + (i / steps) * (b - a), 0, (b - a) / steps + 0.5, h);
             }
         };
-        if (fadeLen('in') > 0) shade(hd.in, hd.fadeIn, (u) => fadeInGain(u));
-        if (fadeLen('out') > 0) shade(hd.fadeOut, hd.out, (u) => fadeOutGain(u));
+        if (fadeLen('in') > 0) shade(hd.in, hd.fadeIn, false);
+        if (fadeLen('out') > 0) shade(hd.fadeOut, hd.out, true);
 
-        // What gets cut.
         cx.fillStyle = 'rgba(11,13,16,.72)';
         cx.fillRect(0, 0, Math.max(0, hd.in), h);
         cx.fillRect(hd.out, 0, Math.max(0, w - hd.out), h);
 
-        // Pins: level dips (snap points).
         for (const p of state.dips) {
             const x = Math.round(ovX(p.at_s, w)) + 0.5;
             cx.strokeStyle = fg2;
@@ -443,15 +690,27 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             cx.closePath(); cx.fill();
         }
 
-        // Playhead.
-        if (state.playheadS != null && dur > 0) {
-            const x = Math.round(ovX(state.playheadS, w)) + 0.5;
-            cx.strokeStyle = 'rgba(255,255,255,.55)';
-            cx.lineWidth = 1;
+        // Cyan zoom viewport bracket showing which slice the bottom view is inspecting
+        if (dur > 0) {
+            const win = windowFor();
+            const vx0 = ovX(win.start, w);
+            const vx1 = ovX(win.end, w);
+            const vw = Math.max(4, vx1 - vx0);
+            cx.fillStyle = 'rgba(56, 189, 248, 0.15)';
+            cx.fillRect(vx0, 0, vw, h);
+            cx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+            cx.lineWidth = 1.25;
+            cx.strokeRect(vx0 + 0.5, 0.5, Math.max(3, vw - 1), h - 1);
+        }
+
+        const ph = state.auditionS != null ? state.auditionS : state.playheadS;
+        if (ph != null && dur > 0) {
+            const x = Math.round(ovX(ph, w)) + 0.5;
+            cx.strokeStyle = '#fff';
+            cx.lineWidth = 1.5;
             cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, h); cx.stroke();
         }
 
-        // Handles.
         cx.strokeStyle = amber;
         cx.fillStyle = amber;
         cx.lineWidth = 2;
@@ -459,75 +718,80 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             cx.beginPath(); cx.moveTo(x, 0); cx.lineTo(x, h); cx.stroke();
             const tw = label === 'IN' ? 18 : 26;
             const bx = right ? x : x - tw;
-            cx.fillRect(Math.max(0, Math.min(w - tw, bx)), 0, tw, 13);
+            cx.fillRect(Math.max(0, Math.min(w - tw, bx)), 0, tw, 12);
             cx.fillStyle = '#0b0d10';
-            cx.fillText(label, Math.max(0, Math.min(w - tw, bx)) + 4, 10);
+            cx.fillText(label, Math.max(0, Math.min(w - tw, bx)) + 4, 9);
             cx.fillStyle = amber;
-        }
-        // Fade knobs sit at full level (the top) where each fade begins.
-        for (const x of [hd.fadeIn, hd.fadeOut]) {
-            cx.beginPath();
-            cx.arc(Math.max(5, Math.min(w - 5, x)), 20, 4.5, 0, Math.PI * 2);
-            cx.fill();
         }
     }
 
-    // Drag on the whole song. A press grabs the nearest handle or knob;
-    // a press on open ground moves the nearer of IN and OUT there.
     function ovTime(clientX) {
         const r = overview.getBoundingClientRect();
         return Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * state.durationS;
     }
 
     function snapToPin(t, w, free) {
-        if (free || !state.dips.length) return t;
-        let best = t, bestPx = SNAP_PX + 1;
-        for (const p of state.dips) {
-            const d = Math.abs(ovX(p.at_s, w) - ovX(t, w));
-            if (d < bestPx) { best = p.at_s; bestPx = d; }
+        const clamped = Math.max(0, Math.min(state.durationS, t));
+        if (free) return clamped;
+        const pts = snapPoints();
+        let best = clamped, bestPx = SNAP_PX + 1;
+        for (const p of pts) {
+            const d = Math.abs(ovX(p.t, w) - ovX(clamped, w));
+            if (d < bestPx) { best = p.t; bestPx = d; }
         }
-        return bestPx <= SNAP_PX ? best : t;
+        return bestPx <= SNAP_PX ? best : clamped;
     }
 
-    function setFade(which, len) {
-        const v = Math.max(0, Math.min(FADE_MAX_S, Math.round(len * 10) / 10));
-        if (which === 'in') {
-            state.fadeInS = v;
-        } else {
-            state.fadeOutS = v;
-            state.customFade = v > 0 && !FADE_PRESETS.tail.includes(v);
-        }
+    function ovHit(px, py, w) {
+        const hd = ovHandles(w);
+        const inTab = py <= 14 && px >= Math.max(0, hd.in - 2) && px <= Math.min(w, hd.in + 22);
+        const outTab = py <= 14 && px >= Math.max(0, hd.out - 28) && px <= Math.min(w, hd.out + 2);
+        const nearIn = Math.abs(px - hd.in) <= GRAB_PX || inTab;
+        const nearOut = Math.abs(px - hd.out) <= GRAB_PX || outTab;
+        if (nearOut && (!nearIn || Math.abs(px - hd.out) <= Math.abs(px - hd.in))) return 'out';
+        if (nearIn) return 'in';
+        return 'seek';
     }
 
     if (overview) {
+        overview.addEventListener('pointermove', (e) => {
+            if (!(state.durationS > 0)) return;
+            const r = overview.getBoundingClientRect();
+            const hit = ovHit(e.clientX - r.left, e.clientY - r.top, r.width);
+            overview.style.cursor = hit === 'seek' ? 'pointer' : 'ew-resize';
+        });
+
         overview.addEventListener('pointerdown', (e) => {
             if (!(state.durationS > 0)) return;
             overview.setPointerCapture(e.pointerId);
             const r = overview.getBoundingClientRect();
-            const w = r.width, px = e.clientX - r.left;
-            const hd = ovHandles(w);
-            const near = (x) => Math.abs(px - x) <= GRAB_PX;
-            // The knob row (just under the IN / OUT tabs) grabs a fade knob,
-            // even when the fade is off and the knob sits on its handle.
-            const py = e.clientY - r.top;
-            const knobRow = py >= 13 && py <= 30;
-            let grab;
-            if (knobRow && near(hd.fadeOut)) grab = 'fadeOut';
-            else if (knobRow && near(hd.fadeIn)) grab = 'fadeIn';
-            if (!grab) {
-                if (near(hd.out) && (!near(hd.in) || px > hd.in)) grab = 'out';
-                else if (near(hd.in)) grab = 'in';
-                else grab = Math.abs(px - hd.in) < Math.abs(px - hd.out) ? 'in' : 'out';
+            const w = r.width, px = e.clientX - r.left, py = e.clientY - r.top;
+            const grab = ovHit(px, py, w);
+
+            if (grab === 'seek') {
+                const seekTo = (ev) => {
+                    const t = ovTime(ev.clientX);
+                    state.playheadS = t;
+                    if (onSeek) onSeek(t);
+                    drawOverview();
+                };
+                seekTo(e);
+                const up = () => {
+                    overview.removeEventListener('pointermove', seekTo);
+                    overview.removeEventListener('pointerup', up);
+                };
+                overview.addEventListener('pointermove', seekTo);
+                overview.addEventListener('pointerup', up);
+                return;
             }
-            if (grab === 'in' || grab === 'fadeIn') state.edge = 'head';
-            else state.edge = 'tail';
+
+            state.edge = grab === 'in' ? 'head' : 'tail';
             syncEdgeButtons();
+            pushUndo();
 
             const move = (ev) => {
                 const t = ovTime(ev.clientX);
-                if (grab === 'fadeOut') setFade('out', keptEnd() - t);
-                else if (grab === 'fadeIn') setFade('in', t - keptStart());
-                else setMarker(snapToPin(t, w, ev.altKey));
+                setMarker(snapToPin(t, w, ev.altKey));
                 fitZoom();
                 refreshState();
                 draw();
@@ -547,18 +811,17 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         if (!pinsRow || !pinList) return;
         pinsRow.hidden = !state.dips.length;
         pinList.textContent = '';
-        // In song order, like the pins on the strip.
         for (const p of [...state.dips].sort((a, b) => a.at_s - b.at_s)) {
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'btn btn-ghost btn-sm';
             b.textContent = fmtClock(p.at_s).replace(/(\.\d)\d\d$/, '$1');
-            b.title = `Set OUT here. The level drops ${p.dip_db} dB under the song, `
-                + `then rises ${p.rise_db} dB.`;
+            b.title = `Set OUT here. The level drops ${p.dip_db} dB under the song, then rises ${p.rise_db} dB.`;
             const on = state.outS != null && Math.abs(state.outS - p.at_s) < 0.005;
             b.classList.toggle('active', on);
             b.setAttribute('aria-pressed', on ? 'true' : 'false');
             b.addEventListener('click', () => {
+                pushUndo();
                 state.edge = 'tail';
                 syncEdgeButtons();
                 setMarker(p.at_s);
@@ -568,13 +831,25 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         }
     }
 
-    // Set a point where the player is. The out point snaps back to a pin
-    // just before the playhead: people press a moment after they hear it.
     function markAtPlayhead(which) {
         const t = getPlayhead ? getPlayhead() : null;
         if (t == null || !Number.isFinite(t) || !(state.durationS > 0)) return;
-        // A point that would leave almost nothing of the song is a stray
-        // press (the player still at 0:00), not an edit.
+        pushUndo();
+        if (which === 'fade') {
+            if (state.edge === 'head') {
+                const len = t - keptStart();
+                if (len <= 0.01) return;
+                setFade('in', len, 0.01);
+            } else {
+                const len = keptEnd() - t;
+                if (len <= 0.01) return;
+                setFade('out', len, 0.01);
+            }
+            fitZoom();
+            refreshState();
+            loadEnvelope();
+            return;
+        }
         if (which === 'out' && t < keptStart() + 1) return;
         if (which === 'in' && t > keptEnd() - 1) return;
         let at = t;
@@ -591,9 +866,9 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         loadEnvelope();
     }
     if (inHereBtn) inHereBtn.addEventListener('click', () => markAtPlayhead('in'));
+    if (fadeHereBtn) fadeHereBtn.addEventListener('click', () => markAtPlayhead('fade'));
     if (outHereBtn) outHereBtn.addEventListener('click', () => markAtPlayhead('out'));
 
-    // Follow the player while the card is open, a few times a second.
     setInterval(() => {
         if (body.hidden || !getPlayhead) return;
         const t = getPlayhead();
@@ -616,31 +891,117 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         drawOverview();
     }
 
-    // ── The zoomed view ─────────────────────────────────────────────
+    // ── Zoomed Precision Canvas ─────────────────────────────────────
+
+    function detailMetrics(w, h) {
+        const win = windowFor();
+        const span = Math.max(1e-6, win.end - win.start);
+        const xFor = (t) => ((t - win.start) / span) * w;
+        const tFor = (x) => win.start + (x / Math.max(1, w)) * span;
+        const marker = state.edge === 'head' ? keptStart() : keptEnd();
+        const mx = xFor(marker);
+        const f = fadeSpan();
+        const fx = f ? xFor(f.out ? f.a : f.b) : mx;
+
+        // Non-overlapping handle pill boxes inside the top handle track (y = 2..HANDLE_H-2).
+        // Both IN and OUT stay strictly inside the kept audio side so OUT never sticks past the song.
+        const head = state.edge === 'head';
+        const eW = head ? 26 : 32;
+        const fW = f ? 50 : 48;
+        let edgeBox, fadeBox;
+        if (head) {
+            const ex = Math.max(2, Math.min(w - eW - fW - 6, mx));
+            const rawFx = f ? fx : (ex + eW + 4);
+            const fxBox = Math.max(ex + eW + 4, Math.min(w - fW - 2, rawFx));
+            edgeBox = { x: ex, w: eW, label: 'IN' };
+            fadeBox = { x: fxBox, w: fW, label: f ? 'FADE ►' : '+ Fade' };
+        } else {
+            const ex = Math.max(fW + 6, Math.min(w - eW - 2, mx - eW));
+            const rawFx = f ? (fx - fW) : (ex - fW - 4);
+            const fxBox = Math.max(2, Math.min(ex - fW - 4, rawFx));
+            edgeBox = { x: ex, w: eW, label: 'OUT' };
+            fadeBox = { x: fxBox, w: fW, label: f ? '◄ FADE' : '+ Fade' };
+        }
+
+        let tensionPt = null;
+        if (f) {
+            const midT = 0.5 * (f.a + f.b);
+            const g = gainAtU(0.5, f.out);
+            const db = g > 0 ? 20 * Math.log10(g) : FLOOR_DB;
+            tensionPt = { x: xFor(midT), y: yFor(db, h) };
+        }
+        return { win, span, xFor, tFor, marker, mx, f, fx, edgeBox, fadeBox, tensionPt };
+    }
+
+    function hitTestDetail(px, py, w, h) {
+        const m = detailMetrics(w, h);
+        // 1. Handle track above the timing bar: exact pill hitboxes never collide
+        if (py <= HANDLE_H + 2) {
+            if (px >= m.fadeBox.x - 3 && px <= m.fadeBox.x + m.fadeBox.w + 3) return 'fade';
+            if (px >= m.edgeBox.x - 3 && px <= m.edgeBox.x + m.edgeBox.w + 3) return 'edge';
+            return null;
+        }
+        // 2. Timing bar right below the handle track → click to audition from here
+        if (py <= PLOT_TOP) return 'ruler';
+        // 3. Center tension diamond on the curve
+        if (m.tensionPt) {
+            const dx = px - m.tensionPt.x, dy = py - m.tensionPt.y;
+            if (Math.hypot(dx, dy) <= 13) return 'tension';
+        }
+        // 4. Vertical lines inside the waveform plot
+        if (m.f && Math.abs(px - m.fx) <= GRAB_PX && (! (Math.abs(px - m.mx) < Math.abs(px - m.fx)))) return 'fade';
+        if (Math.abs(px - m.mx) <= GRAB_PX) return 'edge';
+        if (m.f && Math.abs(px - m.fx) <= GRAB_PX) return 'fade';
+        return null;
+    }
 
     function drawDetail() {
-        const dpr = window.devicePixelRatio || 1;
-        const w = canvas.clientWidth, h = canvas.clientHeight;
-        if (!w || !h) return;
-        if (canvas.width !== w * dpr || canvas.height !== h * dpr) {
-            canvas.width = w * dpr;
-            canvas.height = h * dpr;
-        }
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        ctx.clearRect(0, 0, w, h);
+        const size = sizeCanvas(canvas, ctx);
+        if (!size) return;
+        const { w, h } = size;
 
         const css = getComputedStyle(document.documentElement);
         const line = css.getPropertyValue('--line').trim() || '#252c37';
         const amber = css.getPropertyValue('--amber').trim() || '#f5a524';
+        const teal = css.getPropertyValue('--teal').trim() || '#2dd4bf';
         const cyan = css.getPropertyValue('--cyan').trim() || '#38bdf8';
+        const fg2 = css.getPropertyValue('--fg-2').trim() || '#9aa5b4';
         const fg3 = css.getPropertyValue('--fg-3').trim() || '#566171';
 
-        const win = windowFor();
-        const span = win.end - win.start;
-        const xFor = (t) => ((t - win.start) / span) * w;
+        const m = detailMetrics(w, h);
+        const { win, span, xFor, mx, f, fx, edgeBox, fadeBox, tensionPt } = m;
 
-        // dB grid — the scale is the whole point, so label it.
+        // Row 1: Dedicated Handle Track above the timing bar
+        ctx.fillStyle = 'rgba(0,0,0,0.28)';
+        ctx.fillRect(0, 0, w, HANDLE_H);
+        ctx.strokeStyle = line;
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, HANDLE_H + 0.5); ctx.lineTo(w, HANDLE_H + 0.5); ctx.stroke();
+
+        // Row 2: Clickable Time Ruler right below the handle track
+        ctx.fillStyle = 'rgba(255,255,255,0.03)';
+        ctx.fillRect(0, HANDLE_H, w, RULER_H);
+        ctx.strokeStyle = line;
+        ctx.beginPath(); ctx.moveTo(0, PLOT_TOP + 0.5); ctx.lineTo(w, PLOT_TOP + 0.5); ctx.stroke();
+
+        // Nice time grid ticks
+        const rawStep = span / 8;
+        const niceSteps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
+        const tStep = niceSteps.find((s) => s >= rawStep) || 10;
+        const firstTick = Math.ceil(win.start / tStep) * tStep;
         ctx.font = '9px var(--font-mono), monospace';
+        for (let t = firstTick; t <= win.end + 1e-6; t += tStep) {
+            const x = Math.round(xFor(t)) + 0.5;
+            ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+            ctx.beginPath(); ctx.moveTo(x, PLOT_TOP); ctx.lineTo(x, h); ctx.stroke();
+            ctx.strokeStyle = line;
+            ctx.beginPath(); ctx.moveTo(x, PLOT_TOP - 4); ctx.lineTo(x, PLOT_TOP); ctx.stroke();
+            ctx.fillStyle = fg2;
+            const lbl = tStep < 1 ? fmtClock(t).replace(/0$/, '') : fmtClock(t).replace(/\.\d+$/, '');
+            if (x < w - 36) ctx.fillText(lbl, x + 3, HANDLE_H + 11);
+        }
+
+        // dB grid
         for (const db of [-20, -40, -60, -80]) {
             const y = yFor(db, h);
             ctx.strokeStyle = line;
@@ -664,7 +1025,7 @@ export function initTrim({ onChange, getPlayhead } = {}) {
                 ctx.lineTo(xFor(tOf(i)), yFor(db[i], h));
             }
             ctx.strokeStyle = cyan;
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = 1.25;
             ctx.stroke();
             ctx.lineTo(xFor(tOf(db.length - 1)), h);
             ctx.lineTo(xFor(tOf(0)), h);
@@ -673,63 +1034,172 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             ctx.fill();
         } else {
             ctx.fillStyle = fg3;
-            ctx.fillText('loading…', 8, h / 2);
+            ctx.fillText('loading…', 8, PLOT_TOP + (h - PLOT_TOP) / 2);
         }
 
-        // The detected artifact, so the user can see what Shimmer saw.
+        // Detected artifact highlight
         const det = state.edges && state.edges[state.edge];
         if (det) {
             const a = xFor(det.artifact_start_s), b = xFor(det.artifact_end_s);
-            ctx.fillStyle = 'rgba(240,82,107,.22)';
-            ctx.fillRect(a, 0, Math.max(2, b - a), h);
-            ctx.fillStyle = fg3;
-            ctx.fillText('detected', Math.min(a + 3, w - 52), 11);
+            ctx.fillStyle = 'rgba(240,82,107,.24)';
+            ctx.fillRect(a, PLOT_TOP, Math.max(2, b - a), h - PLOT_TOP);
+            ctx.fillStyle = '#fda4af';
+            ctx.fillText('detected', Math.min(a + 3, w - 52), PLOT_TOP + 11);
         }
 
-        // Discarded region + marker
-        const marker = state.edge === 'head'
-            ? state.inS
-            : (state.outS == null ? state.durationS : state.outS);
-        const mx = xFor(marker);
-        ctx.fillStyle = 'rgba(11,13,16,.72)';
-        if (state.edge === 'head') ctx.fillRect(0, 0, Math.max(0, mx), h);
-        else ctx.fillRect(mx, 0, Math.max(0, w - mx), h);
-
-        ctx.strokeStyle = amber;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.moveTo(mx + 0.5, 0);
-        ctx.lineTo(mx + 0.5, h);
-        ctx.stroke();
-        ctx.fillStyle = amber;
-        ctx.fillText(state.edge === 'head' ? 'IN' : 'OUT',
-                     Math.min(mx + 4, w - 26), 11);
-
-        // The fade, drawn on the same dB scale as the level: the gain it
-        // puts on the song, from full level (0 dB) to silence at the cut.
-        const f = fadeSpan();
+        // Fade shaded amplitude attenuation overlay + curve + tension diamond
+        const fadeHot = state.hover === 'fade';
         if (f) {
-            const fx = xFor(f.out ? f.a : f.b);
-            ctx.setLineDash([3, 3]);
-            ctx.lineWidth = 1;
+            const xa = xFor(f.a), xb = xFor(f.b);
+            const steps = 120;
             ctx.beginPath();
-            ctx.moveTo(fx + 0.5, 0);
+            ctx.moveTo(xa, PLOT_TOP);
+            for (let i = 0; i <= steps; i++) {
+                const u = i / steps;
+                const g = gainAtU(u, f.out);
+                const db = g > 0 ? 20 * Math.log10(g) : FLOOR_DB;
+                ctx.lineTo(xFor(f.a + u * (f.b - f.a)), yFor(db, h));
+            }
+            ctx.lineTo(xb, PLOT_TOP);
+            ctx.closePath();
+            ctx.fillStyle = 'rgba(11,13,16,0.44)';
+            ctx.fill();
+
+            // Vertical fade-start / full-level line through ruler & plot
+            ctx.strokeStyle = fadeHot ? '#fff' : teal;
+            ctx.setLineDash(fadeHot ? [] : [4, 3]);
+            ctx.lineWidth = fadeHot ? 2 : 1.5;
+            ctx.beginPath();
+            ctx.moveTo(fx + 0.5, HANDLE_H);
             ctx.lineTo(fx + 0.5, h);
             ctx.stroke();
             ctx.setLineDash([]);
-            ctx.lineWidth = 2;
+
+            // Orange fade curve
+            ctx.strokeStyle = state.hover === 'tension' ? '#ffd27d' : amber;
+            ctx.lineWidth = state.hover === 'tension' ? 2.6 : 2.2;
             ctx.beginPath();
-            const steps = 120;
             for (let i = 0; i <= steps; i++) {
                 const u = i / steps;
-                const g = f.out ? fadeOutGain(u) : fadeInGain(u);
+                const g = gainAtU(u, f.out);
                 const db = g > 0 ? 20 * Math.log10(g) : FLOOR_DB;
                 const px = xFor(f.a + u * (f.b - f.a)), py = yFor(db, h);
                 if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
             }
             ctx.stroke();
-            const label = f.out ? 'fade starts' : 'full level';
-            ctx.fillText(label, Math.max(2, Math.min(fx + 4, w - 64)), 23);
+
+            // Center Curve Tension Diamond Handle
+            if (tensionPt) {
+                const r = state.hover === 'tension' ? 7 : 5.5;
+                ctx.save();
+                ctx.translate(tensionPt.x, tensionPt.y);
+                ctx.rotate(Math.PI / 4);
+                ctx.fillStyle = state.hover === 'tension' ? '#fff' : amber;
+                ctx.strokeStyle = '#0b0d10';
+                ctx.lineWidth = 1.8;
+                ctx.fillRect(-r, -r, r * 2, r * 2);
+                ctx.strokeRect(-r, -r, r * 2, r * 2);
+                ctx.restore();
+            }
+        }
+
+        // Discarded region + IN/OUT vertical line
+        ctx.fillStyle = 'rgba(11,13,16,.76)';
+        if (state.edge === 'head') ctx.fillRect(0, PLOT_TOP, Math.max(0, mx), h - PLOT_TOP);
+        else ctx.fillRect(mx, PLOT_TOP, Math.max(0, w - mx), h - PLOT_TOP);
+
+        const edgeHot = state.hover === 'edge';
+        ctx.strokeStyle = edgeHot ? '#fff' : amber;
+        ctx.lineWidth = edgeHot ? 2.5 : 2;
+        ctx.beginPath();
+        ctx.moveTo(mx + 0.5, HANDLE_H);
+        ctx.lineTo(mx + 0.5, h);
+        ctx.stroke();
+
+        // Draw non-overlapping Handle Pills in the top Handle Track (ABOVE timing bar!)
+        // 1) Fade pill (◄ FADE / FADE ► / + Fade)
+        ctx.font = 'bold 9.5px var(--font-mono), monospace';
+        if (f) {
+            ctx.fillStyle = fadeHot ? '#fff' : teal;
+            ctx.fillRect(fadeBox.x, 2, fadeBox.w, HANDLE_H - 4);
+            // Stem connecting pill to its exact fx line when shifted for clearance
+            ctx.strokeStyle = fadeHot ? '#fff' : teal;
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(Math.max(fadeBox.x + 2, Math.min(fadeBox.x + fadeBox.w - 2, fx)), HANDLE_H - 2);
+            ctx.lineTo(fx + 0.5, HANDLE_H + 1);
+            ctx.stroke();
+            ctx.fillStyle = '#071418';
+            ctx.fillText(fadeBox.label, fadeBox.x + 6, 13);
+        } else {
+            ctx.fillStyle = fadeHot ? teal : 'rgba(45,212,191,0.16)';
+            ctx.strokeStyle = teal;
+            ctx.lineWidth = 1;
+            ctx.fillRect(fadeBox.x, 2, fadeBox.w, HANDLE_H - 4);
+            ctx.strokeRect(fadeBox.x + 0.5, 2.5, fadeBox.w - 1, HANDLE_H - 5);
+            ctx.fillStyle = fadeHot ? '#071418' : teal;
+            ctx.fillText(fadeBox.label, fadeBox.x + 6, 13);
+        }
+
+        // 2) Edge pill (IN / OUT)
+        ctx.fillStyle = edgeHot ? '#fff' : amber;
+        ctx.fillRect(edgeBox.x, 2, edgeBox.w, HANDLE_H - 4);
+        ctx.strokeStyle = edgeHot ? '#fff' : amber;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(Math.max(edgeBox.x + 2, Math.min(edgeBox.x + edgeBox.w - 2, mx)), HANDLE_H - 2);
+        ctx.lineTo(mx + 0.5, HANDLE_H + 1);
+        ctx.stroke();
+        ctx.fillStyle = '#0b0d10';
+        ctx.fillText(edgeBox.label, edgeBox.x + 6, 13);
+
+        // Subtle snap target markers along the bottom of the timing bar
+        for (const pt of snapPoints()) {
+            if (pt.kind === 'bound' || pt.t < win.start || pt.t > win.end) continue;
+            const sx = Math.round(xFor(pt.t)) + 0.5;
+            ctx.fillStyle = pt.kind === 'artifact' ? '#fda4af'
+                : pt.kind === 'music' ? teal
+                : pt.kind === 'playhead' ? 'rgba(255,255,255,0.65)' : fg2;
+            ctx.beginPath();
+            ctx.moveTo(sx - 3.5, PLOT_TOP - 5);
+            ctx.lineTo(sx + 3.5, PLOT_TOP - 5);
+            ctx.lineTo(sx, PLOT_TOP);
+            ctx.closePath();
+            ctx.fill();
+        }
+
+        // Active magnetic snap guide line while dragging
+        if (state.activeSnap && state.activeSnap.t >= win.start && state.activeSnap.t <= win.end) {
+            const sx = Math.round(xFor(state.activeSnap.t)) + 0.5;
+            ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+            ctx.setLineDash([3, 3]);
+            ctx.lineWidth = 1.25;
+            ctx.beginPath(); ctx.moveTo(sx, HANDLE_H); ctx.lineTo(sx, h); ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        // Live Playhead inside zoomed canvas (tracks both main Transport Play & Audition!)
+        const ph = state.auditionS != null ? state.auditionS : state.playheadS;
+        if (ph != null && ph >= win.start && ph <= win.end) {
+            const ax = xFor(ph);
+            ctx.strokeStyle = '#fff';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath(); ctx.moveTo(ax, HANDLE_H); ctx.lineTo(ax, h); ctx.stroke();
+        }
+
+        // Floating precision drag tooltip
+        if (state.dragTip) {
+            ctx.font = '600 10.5px var(--font-mono), monospace';
+            const tw = ctx.measureText(state.dragTip.text).width + 14;
+            const tx = Math.max(4, Math.min(w - tw - 4, state.dragTip.x - tw / 2));
+            const ty = Math.max(PLOT_TOP + 6, Math.min(h - 24, state.dragTip.y - 26));
+            ctx.fillStyle = 'rgba(11,13,16,0.92)';
+            ctx.strokeStyle = amber;
+            ctx.lineWidth = 1;
+            ctx.fillRect(tx, ty, tw, 19);
+            ctx.strokeRect(tx + 0.5, ty + 0.5, tw - 1, 18);
+            ctx.fillStyle = '#fff';
+            ctx.fillText(state.dragTip.text, tx + 7, ty + 13);
         }
     }
 
@@ -739,10 +1209,10 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         const key = `${state.edge}:${win.start.toFixed(3)}:${win.end.toFixed(3)}`;
         if (key === state.envKey) { draw(); return; }
         state.envKey = key;
-        draw();  // paint the frame immediately; envelope lands a moment later
+        draw();
         try {
             const env = await fetchEnvelope(state.sessionId, win.start, win.end, 700);
-            if (state.envKey !== key) return;   // zoom changed mid-flight
+            if (state.envKey !== key) return;
             state.env = env;
         } catch (_) {
             state.env = null;
@@ -750,12 +1220,11 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         draw();
     }
 
-    // ── Marker editing ──────────────────────────────────────────────
+    // ── Marker & Zoomed Canvas Interactions ─────────────────────────
 
     function setMarker(t) {
         const clamped = Math.max(0, Math.min(state.durationS, t));
         if (state.edge === 'head') {
-            // Never let the in point cross the out point.
             const limit = (state.outS == null ? state.durationS : state.outS) - 0.01;
             state.inS = Math.max(0, Math.min(limit, clamped));
         } else {
@@ -766,20 +1235,164 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         draw();
     }
 
+    // Hover cursor feedback
+    canvas.addEventListener('pointermove', (e) => {
+        if (state.holdWin) return;
+        const r = canvas.getBoundingClientRect();
+        const hit = hitTestDetail(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+        if (hit !== state.hover) {
+            state.hover = hit;
+            canvas.style.cursor = hit === 'tension' ? 'ns-resize'
+                : (hit === 'fade' || hit === 'edge') ? 'ew-resize'
+                : hit === 'ruler' ? 'pointer' : 'crosshair';
+            drawDetail();
+        }
+    });
+    canvas.addEventListener('pointerleave', () => {
+        if (!state.holdWin && state.hover) {
+            state.hover = null;
+            canvas.style.cursor = 'crosshair';
+            drawDetail();
+        }
+    });
+
+    // Double-click center tension diamond → reset bend; double-click IN/OUT → snap to Start/End
+    canvas.addEventListener('dblclick', (e) => {
+        const r = canvas.getBoundingClientRect();
+        const hit = hitTestDetail(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
+        if (hit === 'tension') {
+            if (state.edge === 'head') state.fadeInTension = 0;
+            else state.fadeOutTension = 0;
+            refreshState();
+            draw();
+        } else if (hit === 'edge') {
+            setMarker(state.edge === 'head' ? 0 : state.durationS);
+            loadEnvelope();
+        }
+    });
+
+    // Mouse-wheel smooth zoom centered on view
+    canvas.addEventListener('wheel', (e) => {
+        if (!(state.durationS > 0)) return;
+        e.preventDefault();
+        const factor = e.deltaY > 0 ? 1.25 : 0.8;
+        state.spanS = Math.max(MIN_SPAN_S, Math.min(Math.min(MAX_SPAN_S, state.durationS), state.spanS * factor));
+        syncZoomSelect();
+        state.win = null;
+        draw();
+        clearTimeout(state.wheelTimer);
+        state.wheelTimer = setTimeout(() => loadEnvelope(), 90);
+    }, { passive: false });
+
+    // Primary drag handler: IN/OUT, Fade Start/End, Center Curve Tension, or Click Ruler to Audition
     canvas.addEventListener('pointerdown', (e) => {
+        if (!(state.durationS > 0)) return;
+        const r = canvas.getBoundingClientRect();
+        const px0 = e.clientX - r.left, py0 = e.clientY - r.top;
+        const hit = hitTestDetail(px0, py0, r.width, r.height);
+
+        if (hit === 'ruler') {
+            const m = detailMetrics(r.width, r.height);
+            auditionFrom(m.tFor(px0));
+            return;
+        }
+
+        // Clicking empty waveform space (not on IN/OUT, FADE, or curve diamond)
+        // seeks the shared transport playhead right to that millisecond.
+        if (!hit) {
+            const m = detailMetrics(r.width, r.height);
+            const tSeek = Math.max(0, Math.min(state.durationS, m.tFor(px0)));
+            state.playheadS = tSeek;
+            if (onSeek) onSeek(tSeek);
+            draw();
+            return;
+        }
+
         canvas.setPointerCapture(e.pointerId);
-        const win = windowFor();
-        state.holdWin = true;   // the view stays still under the pointer
+        pushUndo();
+        const m0 = detailMetrics(r.width, r.height);
+        const mode = hit;
+        state.hover = mode;
+        state.holdWin = true;
+
+        const startX = e.clientX, startY = e.clientY;
+        const startMarker = state.edge === 'head' ? keptStart() : keptEnd();
+        const startFade = state.edge === 'head' ? state.fadeInS : state.fadeOutS;
+        const startTension = curTension();
+
         const move = (ev) => {
-            const r = canvas.getBoundingClientRect();
-            const frac = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width));
-            setMarker(win.start + frac * (win.end - win.start));
+            const fine = ev.shiftKey ? 0.1 : 1.0;
+            const dxPx = (ev.clientX - startX) * fine;
+            const dtS = (dxPx / Math.max(1, r.width)) * m0.span;
+            const curX = ev.clientX - r.left, curY = ev.clientY - r.top;
+
+            if (mode === 'tension') {
+                state.activeSnap = null;
+                // Drag UP = louder longer (+tension); drag DOWN = drops earlier (-tension)
+                const dyPx = (startY - ev.clientY) * (ev.shiftKey ? 0.25 : 1.0);
+                const next = Math.max(-1, Math.min(1, startTension + dyPx / Math.max(40, (r.height - PLOT_TOP) * 0.55)));
+                if (state.edge === 'head') state.fadeInTension = Math.round(next * 100) / 100;
+                else state.fadeOutTension = Math.round(next * 100) / 100;
+                const pct = Math.round(curTension() * 100);
+                state.dragTip = { x: curX, y: curY, text: `Curve bend ${pct > 0 ? '+' : ''}${pct}%` };
+                refreshState();
+                draw();
+            } else if (mode === 'fade') {
+                const free = ev.altKey || ev.shiftKey;
+                let rawLen;
+                if (hit === 'fade' && !m0.f) {
+                    const tNow = m0.tFor(curX);
+                    rawLen = state.edge === 'head' ? (tNow - keptStart()) : (keptEnd() - tNow);
+                } else {
+                    rawLen = state.edge === 'head' ? (startFade + dtS) : (startFade - dtS);
+                }
+                const rawAt = state.edge === 'head' ? (keptStart() + rawLen) : (keptEnd() - rawLen);
+                const sn = snapDetailTime(rawAt, m0.xFor, free);
+                let finalLen = state.edge === 'head' ? (sn.t - keptStart()) : (keptEnd() - sn.t);
+                let snapTag = sn.label;
+                if (!snapTag && !free && finalLen > 0) {
+                    // Soft snap to clean 0.5 s marks when nearby
+                    const nearestHalf = Math.round(finalLen * 2) / 2;
+                    const pxDiff = Math.abs(nearestHalf - finalLen) / Math.max(1e-6, m0.span) * r.width;
+                    if (nearestHalf >= 0 && pxDiff <= 6) {
+                        finalLen = nearestHalf;
+                        snapTag = nearestHalf === 0 ? 'Fade off' : `${nearestHalf.toFixed(1)} s`;
+                    }
+                }
+                state.activeSnap = sn.label ? { t: sn.t, label: sn.label } : null;
+                setFade(state.edge === 'head' ? 'in' : 'out', finalLen, ev.shiftKey ? 0.001 : 0.01);
+                const len = fadeLen(state.edge === 'head' ? 'in' : 'out');
+                const at = state.edge === 'head' ? keptStart() + len : keptEnd() - len;
+                state.dragTip = {
+                    x: curX, y: curY,
+                    text: `${state.edge === 'head' ? 'Full' : 'Start'} ${fmtClock(at)} · ${len.toFixed(ev.shiftKey ? 3 : 2)} s${snapTag ? ` · ${snapTag}` : ''}`,
+                };
+                refreshState();
+                draw();
+            } else {
+                // Edge IN / OUT — strictly clamped to [0, durationS] with magnetic snap
+                const free = ev.altKey || ev.shiftKey;
+                const rawT = hit === 'edge' ? (startMarker + dtS) : m0.tFor(curX);
+                const sn = snapDetailTime(rawT, m0.xFor, free);
+                state.activeSnap = sn.label ? { t: sn.t, label: sn.label } : null;
+                setMarker(sn.t);
+                const nowT = state.edge === 'head' ? keptStart() : keptEnd();
+                state.dragTip = {
+                    x: curX, y: curY,
+                    text: `${state.edge === 'head' ? 'IN' : 'OUT'} ${fmtClock(nowT)}${sn.label ? ` · ${sn.label}` : ''}`,
+                };
+                draw();
+            }
         };
-        move(e);
+
+        if (!hit) move(e);
         const up = () => {
             canvas.removeEventListener('pointermove', move);
             canvas.removeEventListener('pointerup', up);
             state.holdWin = false;
+            state.dragTip = null;
+            state.activeSnap = null;
+            fitZoom();
             loadEnvelope();
         };
         canvas.addEventListener('pointermove', move);
@@ -789,21 +1402,19 @@ export function initTrim({ onChange, getPlayhead } = {}) {
 
     canvas.addEventListener('keydown', (e) => {
         const step = (e.shiftKey ? 0.010 : 0.001);
-        const cur = state.edge === 'head'
-            ? state.inS : (state.outS == null ? state.durationS : state.outS);
+        const cur = state.edge === 'head' ? keptStart() : keptEnd();
         if (e.key === 'ArrowLeft') { setMarker(cur - step); e.preventDefault(); }
         else if (e.key === 'ArrowRight') { setMarker(cur + step); e.preventDefault(); }
         else return;
         loadEnvelope();
     });
 
-    // Times are typed as m:ss.000 (or plain seconds). A time that cannot
-    // be read puts the box back to the current point.
     inMs.addEventListener('change', () => {
         const v = parseClock(inMs.value);
         state.edge = 'head';
         syncEdgeButtons();
         if (v == null) { refreshState(); return; }
+        pushUndo();
         setMarker(v);
         loadEnvelope();
     });
@@ -813,6 +1424,7 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         state.edge = 'tail';
         syncEdgeButtons();
         if (v == null) { refreshState(); return; }
+        pushUndo();
         setMarker(v);
         loadEnvelope();
     });
@@ -820,19 +1432,24 @@ export function initTrim({ onChange, getPlayhead } = {}) {
         el.addEventListener('keydown', (e) => { if (e.key === 'Enter') el.blur(); });
     }
 
-    // ── Audition ────────────────────────────────────────────────────
-    //
-    // Plays the ORIGINAL file from the marker. That is exactly what the
-    // export will sound like at the edit point, without rendering anything.
-    // With a fade set, it plays the whole fade, with the fade's gain.
+    // ── Real-Time Audition (with Loop & Live Playhead + dB Readout) ──
 
-    function audition() {
-        if (!state.blobUrl) return;
-        if (!state.audio) state.audio = new Audio();
-        const a = state.audio;
-        if (!a.paused) { a.pause(); return; }
+    function stopAudition() {
+        clearTimeout(state.auditionLoopTimer);
+        cancelAnimationFrame(state.auditionRaf);
+        if (state.auditionViaPlayer) {
+            state.auditionViaPlayer = false;
+            if (onStopAudition) onStopAudition();
+        }
+        if (state.audio && !state.audio.paused) state.audio.pause();
+        if (state.audio) state.audio.volume = 1;
+        state.auditionS = null;
+        if (gainLiveEl) gainLiveEl.hidden = true;
+        if (auditionBtn) auditionBtn.textContent = 'Audition';
+        draw();
+    }
 
-        a.src = state.blobUrl;
+    function auditionRange(customFrom = null) {
         const f = fadeSpan();
         let from, until;
         if (state.edge === 'head') {
@@ -843,42 +1460,116 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             until = keptEnd();
         } else {
             from = Math.max(0, keptEnd() - PREROLL_S);
-            until = from + AUDITION_S;
+            until = keptEnd();
+        }
+        if (customFrom != null) {
+            from = Math.max(keptStart(), Math.min(until - 0.1, customFrom));
+        }
+        return { from, until };
+    }
+
+    function auditionFrom(customFrom = null) {
+        if (!state.blobUrl) return;
+        const alreadyRunning = state.auditionViaPlayer || (state.audio && !state.audio.paused);
+        if (alreadyRunning && customFrom == null) { stopAudition(); return; }
+        clearTimeout(state.auditionLoopTimer);
+        cancelAnimationFrame(state.auditionRaf);
+
+        const gainAt = (t) => {
+            const f = fadeSpan();
+            if (!f) return 1;
+            if (t < f.a) return f.out ? 1 : 0;
+            if (t >= f.b) return f.out ? 0 : 1;
+            const u = (t - f.a) / Math.max(1e-6, f.b - f.a);
+            return gainAtU(u, f.out);
+        };
+
+        // Prefer auditioning the real Processed + Mastered + Faded track through the
+        // main Web Audio player whenever Live Full-Song Stream is active!
+        if (onAuditionProcessed && getPlayhead) {
+            const runPlayerPass = (startAt) => {
+                const { from } = auditionRange(startAt);
+                if (!onAuditionProcessed(from)) return false;
+                state.auditionViaPlayer = true;
+                auditionBtn.textContent = 'Stop';
+                const frame = () => {
+                    if (!state.auditionViaPlayer) return;
+                    const now = Number(getPlayhead()) || 0;
+                    const { until: liveUntil } = auditionRange();
+                    const playing = isPlayerPlaying ? isPlayerPlaying() : true;
+                    if (now >= liveUntil - 0.015 || !playing) {
+                        if (loopChk && loopChk.checked && now >= liveUntil - 0.05) {
+                            if (onStopAudition) onStopAudition();
+                            state.auditionS = liveUntil;
+                            if (gainLiveEl) gainLiveEl.textContent = '−∞ dB';
+                            draw();
+                            state.auditionLoopTimer = setTimeout(() => {
+                                if (state.auditionViaPlayer) runPlayerPass(null);
+                            }, LOOP_GAP_MS);
+                        } else {
+                            stopAudition();
+                        }
+                        return;
+                    }
+                    const g = Math.max(0, Math.min(1, gainAt(now)));
+                    state.auditionS = now;
+                    if (gainLiveEl) {
+                        gainLiveEl.hidden = false;
+                        gainLiveEl.textContent = g < 1e-4 ? '−∞ dB' : `${(20 * Math.log10(g)).toFixed(1)} dB`;
+                    }
+                    draw();
+                    state.auditionRaf = requestAnimationFrame(frame);
+                };
+                state.auditionRaf = requestAnimationFrame(frame);
+                return true;
+            };
+            if (runPlayerPass(customFrom)) return;
         }
 
-        let raf = 0;
-        const gainAt = (t) => {
-            if (!f || t < f.a) return f && !f.out ? 0 : 1;
-            if (t >= f.b) return f.out ? 0 : 1;
-            const u = (t - f.a) / (f.b - f.a);
-            return f.out ? fadeOutGain(u) : fadeInGain(u);
-        };
-        const stop = () => {
-            cancelAnimationFrame(raf);
-            a.pause();
-            a.volume = 1;
-            a.removeEventListener('pause', stop);
-            auditionBtn.textContent = 'Audition';
-        };
-        // Frame by frame: the volume follows the fade, and play stops at
-        // the cut.
-        const frame = () => {
-            if (a.paused) return;
-            if (a.currentTime >= until) { stop(); return; }
-            a.volume = Math.max(0, Math.min(1, gainAt(a.currentTime)));
-            raf = requestAnimationFrame(frame);
+        if (!state.audio) state.audio = new Audio();
+        const a = state.audio;
+        if (a.src !== state.blobUrl) a.src = state.blobUrl;
+
+        const runPass = (startAt) => {
+            const { from, until } = auditionRange(startAt);
+            const frame = () => {
+                if (a.paused) return;
+                const now = a.currentTime;
+                const { until: liveUntil } = auditionRange();
+                if (now >= liveUntil) {
+                    if (loopChk && loopChk.checked) {
+                        a.pause();
+                        a.volume = 0;
+                        state.auditionS = liveUntil;
+                        if (gainLiveEl) gainLiveEl.textContent = '−∞ dB';
+                        draw();
+                        state.auditionLoopTimer = setTimeout(() => runPass(null), LOOP_GAP_MS);
+                    } else {
+                        stopAudition();
+                    }
+                    return;
+                }
+                const g = Math.max(0, Math.min(1, gainAt(now)));
+                a.volume = g;
+                state.auditionS = now;
+                if (gainLiveEl) {
+                    gainLiveEl.hidden = false;
+                    gainLiveEl.textContent = g < 1e-4 ? '−∞ dB' : `${(20 * Math.log10(g)).toFixed(1)} dB`;
+                }
+                draw();
+                state.auditionRaf = requestAnimationFrame(frame);
+            };
+            const begin = () => {
+                a.currentTime = from;
+                a.volume = Math.max(0, Math.min(1, gainAt(from)));
+                a.play().then(() => { state.auditionRaf = requestAnimationFrame(frame); }).catch(() => stopAudition());
+            };
+            if (a.readyState >= 1) begin();
+            else a.addEventListener('loadedmetadata', begin, { once: true });
         };
 
-        a.addEventListener('pause', stop);
-        a.addEventListener('ended', stop, { once: true });
-        const start = () => {
-            a.currentTime = from;
-            a.volume = Math.max(0, Math.min(1, gainAt(from)));
-            a.play().then(() => { raf = requestAnimationFrame(frame); }).catch(() => {});
-        };
-        if (a.readyState >= 1) start();
-        else a.addEventListener('loadedmetadata', start, { once: true });
         auditionBtn.textContent = 'Stop';
+        runPass(customFrom);
     }
 
     // ── Wiring ──────────────────────────────────────────────────────
@@ -886,7 +1577,123 @@ export function initTrim({ onChange, getPlayhead } = {}) {
     function syncEdgeButtons() {
         headBtn.classList.toggle('active', state.edge === 'head');
         tailBtn.classList.toggle('active', state.edge === 'tail');
+        if (snapBoundBtn) {
+            snapBoundBtn.textContent = state.edge === 'head' ? 'Snap 0:00' : 'Snap End';
+        }
+        if (snapMusicBtn) {
+            snapMusicBtn.textContent = state.edge === 'head' ? 'Music start' : 'Music end';
+        }
+        if (resetEdgeBtn) {
+            resetEdgeBtn.textContent = state.edge === 'head' ? 'Reset Head' : 'Reset Tail';
+            resetEdgeBtn.title = state.edge === 'head'
+                ? 'Reset only Head cut & Fade In (keeps Tail intact)'
+                : 'Reset only Tail cut & Fade Out (keeps Head intact)';
+        }
+        if (autoEdgeBtn) {
+            const head = state.edge === 'head';
+            autoEdgeBtn.textContent = head ? '✦ Auto-Start' : '✦ Auto-End';
+            const plan = state.smartTrim ? state.smartTrim[head ? 'head' : 'tail'] : null;
+            autoEdgeBtn.disabled = !plan;
+            autoEdgeBtn.title = plan && plan.reason
+                ? `${head ? 'Auto-Start' : 'Auto-End'}: ${plan.reason} (optional, 1-click undoable)`
+                : `Suggest & apply smart ${head ? 'start' : 'ending'} cut + fade (optional, undoable)`;
+        }
         renderFade();
+    }
+
+    function applySmartTrim(which = 'active') {
+        const st = state.smartTrim;
+        if (!st || !(state.durationS > 0)) return;
+        pushUndo();
+        const doHead = which === 'both' || (which === 'active' && state.edge === 'head') || which === 'head';
+        const doTail = which === 'both' || (which === 'active' && state.edge === 'tail') || which === 'tail';
+        let note = '';
+        if (doHead && st.head) {
+            const hp = st.head;
+            state.inS = Math.max(0, Math.min(state.durationS - 0.5, Number(hp.in_s) || 0));
+            state.fadeInS = Math.max(0, Number(hp.fade_in_s) || 0);
+            state.fadeInShape = hp.fade_in_shape || 'smooth';
+            state.fadeInTension = 0;
+            if (state.edge === 'head' || !doTail) note = hp.reason || '';
+        }
+        if (doTail && st.tail) {
+            const tp = st.tail;
+            state.outS = (tp.out_s != null && Number(tp.out_s) < state.durationS - 0.02)
+                ? Math.max(state.inS + 0.5, Number(tp.out_s)) : null;
+            state.fadeOutS = Math.max(0, Number(tp.fade_out_s) || 0);
+            state.fadeOutShape = tp.fade_out_shape || 'scurve';
+            state.fadeOutTension = 0;
+            if (state.edge === 'tail' || !doHead) note = tp.reason || '';
+        }
+        state.smartNote = note;
+        fitZoom();
+        refreshState();
+        loadEnvelope();
+    }
+
+    if (autoEdgeBtn) {
+        autoEdgeBtn.addEventListener('click', () => applySmartTrim('active'));
+    }
+
+    if (accWhole) {
+        accWhole.addEventListener('toggle', () => {
+            requestAnimationFrame(() => { if (!body.hidden) draw(); });
+        });
+    }
+
+    if (undoBtn) {
+        undoBtn.addEventListener('click', () => applyUndo());
+    }
+    document.addEventListener('keydown', (e) => {
+        if (body.hidden) return;
+        if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z') {
+            const tag = (e.target && e.target.tagName || '').toLowerCase();
+            if (tag === 'input' || tag === 'textarea') return;
+            if (state.undoStack.length > 0) {
+                e.preventDefault();
+                applyUndo();
+            }
+        }
+    });
+
+    if (resetEdgeBtn) {
+        resetEdgeBtn.addEventListener('click', () => {
+            pushUndo();
+            stopAudition();
+            if (state.edge === 'head') {
+                state.inS = 0;
+                state.fadeInS = 0;
+                state.fadeInShape = 'smooth';
+                state.fadeInTension = 0;
+            } else {
+                state.outS = null;
+                state.fadeOutS = 0;
+                state.fadeOutShape = 'scurve';
+                state.fadeOutTension = 0;
+            }
+            refreshState();
+            loadEnvelope();
+        });
+    }
+
+    if (snapBoundBtn) {
+        snapBoundBtn.addEventListener('click', () => {
+            if (!(state.durationS > 0)) return;
+            pushUndo();
+            setMarker(state.edge === 'head' ? 0 : state.durationS);
+            loadEnvelope();
+        });
+    }
+    if (snapMusicBtn) {
+        snapMusicBtn.addEventListener('click', () => {
+            if (!(state.durationS > 0)) return;
+            const t = musicEdge(state.edge);
+            if (t != null) {
+                pushUndo();
+                setMarker(t);
+                loadEnvelope();
+            }
+        });
     }
 
     function setOpen(open) {
@@ -897,6 +1704,8 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             if (!state.ovEnv) loadOverview();
             loadEnvelope();
             drawOverview();
+        } else {
+            stopAudition();
         }
     }
 
@@ -907,28 +1716,95 @@ export function initTrim({ onChange, getPlayhead } = {}) {
     tailBtn.addEventListener('click', () => {
         state.edge = 'tail'; syncEdgeButtons(); fitZoom(); loadEnvelope();
     });
-    zoomSel.addEventListener('change', loadEnvelope);
-    auditionBtn.addEventListener('click', audition);
+    zoomSel.addEventListener('change', () => {
+        state.spanS = parseFloat(zoomSel.value) || 3;
+        state.win = null;
+        loadEnvelope();
+    });
+    auditionBtn.addEventListener('click', () => auditionFrom(null));
     clearBtn.addEventListener('click', () => {
+        pushUndo();
+        stopAudition();
         state.inS = 0;
         state.outS = null;
         state.fadeInS = 0;
         state.fadeOutS = 0;
-        state.customFade = false;
-        refreshState();
-        draw();
-    });
-    fadeInput.addEventListener('change', () => {
-        const v = parseFloat(fadeInput.value);
-        state.fadeOutS = Number.isFinite(v) && v > 0
-            ? Math.min(FADE_MAX_S, Math.round(v * 10) / 10) : 0;
-        if (!(state.fadeOutS > 0)) state.customFade = false;
-        fitZoom();
+        state.fadeInShape = 'smooth';
+        state.fadeOutShape = 'scurve';
+        state.fadeInTension = 0;
+        state.fadeOutTension = 0;
         refreshState();
         loadEnvelope();
     });
 
+    if (fadeInput) {
+        fadeInput.addEventListener('change', () => {
+            pushUndo();
+            const v = parseFloat(fadeInput.value);
+            setFade(state.edge === 'head' ? 'in' : 'out', Number.isFinite(v) && v > 0 ? v : 0, 0.001);
+            fitZoom();
+            refreshState();
+            loadEnvelope();
+        });
+    }
+
+    // Curve shape buttons
+    if (curveHost) {
+        curveHost.querySelectorAll('[data-shape]').forEach((b) => {
+            b.addEventListener('click', () => {
+                pushUndo();
+                if (state.edge === 'head') state.fadeInShape = b.dataset.shape;
+                else state.fadeOutShape = b.dataset.shape;
+                // If fade was off when user clicked a shape, arm a sensible default length!
+                const cur = state.edge === 'head' ? state.fadeInS : state.fadeOutS;
+                if (!(cur > 0)) setFade(state.edge === 'head' ? 'in' : 'out', state.edge === 'head' ? 0.5 : 4, 0.01);
+                fitZoom();
+                refreshState();
+                draw();
+            });
+        });
+    }
+
+    if (tensionResetBtn) {
+        tensionResetBtn.addEventListener('click', () => {
+            pushUndo();
+            if (state.edge === 'head') state.fadeInTension = 0;
+            else state.fadeOutTension = 0;
+            refreshState();
+            draw();
+        });
+    }
+
+    // Fine fade length nudgers (-100ms, -10ms, +10ms, +100ms)
+    card.querySelectorAll('[data-nudge-fade]').forEach((b) => {
+        b.addEventListener('click', () => {
+            pushUndo();
+            const d = parseFloat(b.dataset.nudgeFade) || 0;
+            const which = state.edge === 'head' ? 'in' : 'out';
+            const cur = which === 'in' ? state.fadeInS : state.fadeOutS;
+            setFade(which, cur + d, 0.001);
+            fitZoom();
+            refreshState();
+            loadEnvelope();
+        });
+    });
+
+    // Fine IN/OUT timecode nudgers (-10ms, +10ms)
+    card.querySelectorAll('[data-nudge-edge]').forEach((b) => {
+        b.addEventListener('click', () => {
+            pushUndo();
+            const edge = b.dataset.nudgeEdge === 'tail' ? 'tail' : 'head';
+            const d = parseFloat(b.dataset.nudgeS) || 0;
+            state.edge = edge;
+            syncEdgeButtons();
+            const cur = edge === 'head' ? keptStart() : keptEnd();
+            setMarker(cur + d);
+            loadEnvelope();
+        });
+    });
+
     fixBtn.addEventListener('click', () => {
+        pushUndo();
         const e = state.edges || {};
         if (e.head) state.inS = e.head.suggested_s;
         if (e.tail) state.outS = e.tail.suggested_s;
@@ -942,24 +1818,32 @@ export function initTrim({ onChange, getPlayhead } = {}) {
     });
 
     window.addEventListener('resize', () => { if (!body.hidden) draw(); });
+    if (typeof ResizeObserver !== 'undefined' && (canvasWrap || overview)) {
+        const ro = new ResizeObserver(() => { if (!body.hidden) draw(); });
+        if (canvasWrap) ro.observe(canvasWrap);
+        if (overview) ro.observe(overview);
+    }
 
     // ── Public surface ──────────────────────────────────────────────
 
     function getTrim() {
         return {
             inS: state.inS > 0 ? state.inS : 0,
-            outS: (state.outS != null && state.outS < state.durationS)
-                ? state.outS : null,
+            outS: (state.outS != null && state.outS < state.durationS) ? state.outS : null,
             fadeInS: state.fadeInS > 0 ? state.fadeInS : 0,
             fadeOutS: state.fadeOutS > 0 ? state.fadeOutS : 0,
+            fadeInShape: state.fadeInShape,
+            fadeOutShape: state.fadeOutShape,
+            fadeInTension: state.fadeInTension,
+            fadeOutTension: state.fadeOutTension,
         };
     }
 
     return {
         getTrim,
 
-        /** New file picked: reset everything and show "scanning". */
         reset(blobUrl) {
+            stopAudition();
             state.sessionId = null;
             state.durationS = 0;
             state.edges = null;
@@ -968,7 +1852,16 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             state.outS = null;
             state.fadeInS = 0;
             state.fadeOutS = 0;
-            state.customFade = false;
+            state.fadeInShape = 'smooth';
+            state.fadeOutShape = 'scurve';
+            state.fadeInTension = 0;
+            state.fadeOutTension = 0;
+            state.undoStack = [];
+            state.smartTrim = null;
+            state.smartNote = '';
+            syncUndoBtn();
+            state.spanS = 3;
+            syncZoomSelect();
             state.env = null;
             state.envKey = '';
             state.win = null;
@@ -976,7 +1869,6 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             state.dips = [];
             state.playheadS = null;
             state.blobUrl = blobUrl || null;
-            if (state.audio) { try { state.audio.pause(); } catch (_) {} }
             notice.hidden = true;
             setOpen(false);
             syncEdgeButtons();
@@ -986,19 +1878,24 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             stateEl.title = 'Checking both ends for render artifacts.';
         },
 
-        /** Scan finished: report what the server found. */
-        setSession(sessionId, durationS, edges, dips) {
+        setSession(sessionId, durationS, edges, dips, smartTrim = null) {
             state.sessionId = sessionId;
             state.durationS = durationS || 0;
             state.edges = edges || { found: false, head: null, tail: null };
             state.dips = Array.isArray(dips) ? dips : [];
+            state.smartTrim = smartTrim || null;
+            state.smartNote = '';
             showNotice();
+            syncEdgeButtons();
             refreshState();
+            // Strictly opt-in: only auto-apply when the user explicitly ticked "Auto-end on drop".
+            if (autoDropChk && autoDropChk.checked && state.smartTrim) {
+                applySmartTrim('both');
+            }
             if (state.edges.found) setOpen(true);
             else if (!body.hidden) { loadOverview(); loadEnvelope(); }
         },
 
-        /** Scan could not run — say so rather than implying "clean". */
         setScanFailed() {
             state.edges = null;
             stateEl.className = 'trim-state';
@@ -1006,6 +1903,53 @@ export function initTrim({ onChange, getPlayhead } = {}) {
             stateEl.title = 'Shimmer could not scan the edges of this file.';
         },
 
-        hide() { card.hidden = true; },
+        setPlayhead(t) {
+            const v = Number.isFinite(t) ? t : null;
+            if (v === state.playheadS) return;
+            state.playheadS = v;
+            if (body.hidden) return;
+            drawOverview();
+            drawDetail();
+            // Update live -dB attenuation badge when main transport sweeps through the fade
+            if (gainLiveEl && state.auditionS == null) {
+                const f = fadeSpan();
+                const playing = isPlayerPlaying ? isPlayerPlaying() : false;
+                if (playing && f && v != null && v >= f.a && v <= f.b) {
+                    const u = (v - f.a) / Math.max(1e-6, f.b - f.a);
+                    const g = Math.max(0, Math.min(1, gainAtU(u, f.out)));
+                    gainLiveEl.hidden = false;
+                    gainLiveEl.textContent = g < 1e-4 ? '−∞ dB' : `${(20 * Math.log10(g)).toFixed(1)} dB`;
+                } else {
+                    gainLiveEl.hidden = true;
+                }
+            }
+        },
+
+        setTrim(t) {
+            if (!t || typeof t !== 'object') return;
+            const dur = state.durationS || 0;
+            const clampT = (v) => (dur > 0 ? Math.max(0, Math.min(dur, v)) : Math.max(0, v));
+            state.inS = Number.isFinite(Number(t.in_s)) ? clampT(Number(t.in_s)) : 0;
+            state.outS = (t.out_s != null && Number.isFinite(Number(t.out_s)))
+                ? clampT(Number(t.out_s)) : null;
+            if (state.outS != null && state.outS <= state.inS + 0.05) state.outS = null;
+            state.fadeInS = Number.isFinite(Number(t.fade_in_s)) ? Math.max(0, Number(t.fade_in_s)) : 0;
+            state.fadeOutS = Number.isFinite(Number(t.fade_out_s)) ? Math.max(0, Number(t.fade_out_s)) : 0;
+            if (typeof t.fade_in_shape === 'string' && t.fade_in_shape) state.fadeInShape = t.fade_in_shape;
+            if (typeof t.fade_out_shape === 'string' && t.fade_out_shape) state.fadeOutShape = t.fade_out_shape;
+            if (Number.isFinite(Number(t.fade_in_tension))) {
+                state.fadeInTension = Math.max(-1, Math.min(1, Number(t.fade_in_tension)));
+            }
+            if (Number.isFinite(Number(t.fade_out_tension))) {
+                state.fadeOutTension = Math.max(-1, Math.min(1, Number(t.fade_out_tension)));
+            }
+            state.smartNote = '';
+            syncEdgeButtons();
+            refreshState();
+            if (!body.hidden) { drawOverview(); drawDetail(); }
+            onChange();
+        },
+
+        hide() { stopAudition(); card.hidden = true; },
     };
 }

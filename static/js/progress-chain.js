@@ -62,6 +62,7 @@ function createProcessModal() {
         track: $('process-modal-track'),
         pct: $('process-modal-pct'), error: $('process-modal-error'),
         close: $('process-modal-close'),
+        cancel: $('process-modal-cancel'),
         // The count between passes.
         countdown: $('process-modal-countdown'), cdKicker: $('process-modal-cd-kicker'),
         cdNum: $('process-modal-cd-num'), cdDigit: $('process-modal-cd-digit'),
@@ -78,9 +79,38 @@ function createProcessModal() {
         closeTimer: null,     // a pending closeSoon
         abortCountdown: null, // ends a running countdown as "stopped"
         dlCleanup: null,      // unwires the Download step's buttons and Escape
+        onCancel: null,       // active run's cancel handler (button + Esc)
+        cancelling: false,
     };
 
+    function setCancel(fn) {
+        st.onCancel = typeof fn === 'function' ? fn : null;
+        st.cancelling = false;
+        if (!els.cancel) return;
+        els.cancel.hidden = !st.onCancel;
+        els.cancel.disabled = false;
+        els.cancel.textContent = 'Cancel (Esc)';
+    }
+
+    function triggerCancel() {
+        if (!st.onCancel || st.cancelling) return;
+        st.cancelling = true;
+        if (els.cancel) {
+            els.cancel.disabled = true;
+            els.cancel.textContent = 'Cancelling…';
+        }
+        if (els.detail) els.detail.textContent = 'Stopping cleanly…';
+        try { st.onCancel(); } catch (_) { /* caller handles state */ }
+    }
+
     if (els.close) els.close.addEventListener('click', () => close());
+    if (els.cancel) els.cancel.addEventListener('click', () => triggerCancel());
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && isOpen() && st.onCancel && !st.cancelling) {
+            e.preventDefault();
+            triggerCancel();
+        }
+    });
     window.addEventListener('resize', () => {
         if (!els.modal || els.modal.hidden || !st.nodes.size) return;
         syncDensity();
@@ -192,7 +222,7 @@ function createProcessModal() {
         if (els.track) els.track.classList.remove('busy');
     }
 
-    function open({ title, phases, planned, stage, detail, outLabel } = {}) {
+    function open({ title, phases, planned, stage, detail, outLabel, onCancel = null } = {}) {
         if (!els.modal) return;
         cancelClose();
         abortCountdown();
@@ -201,6 +231,7 @@ function createProcessModal() {
         if (els.title && title) els.title.textContent = title;
         if (els.error) { els.error.hidden = true; els.error.textContent = ''; }
         if (els.close) els.close.hidden = true;
+        setCancel(onCancel);
         if (els.fill) els.fill.style.width = '0%';
         if (els.pct) els.pct.textContent = '0%';
         if (els.stage) els.stage.textContent = stage || 'Preparing…';
@@ -227,6 +258,7 @@ function createProcessModal() {
     }
 
     function finish() {
+        setCancel(null);
         st.nodes.forEach((node) => {
             if (node.classList.contains('skipped')) return;
             node.classList.remove('pending', 'active');
@@ -252,6 +284,7 @@ function createProcessModal() {
         cancelClose();
         abortCountdown();
         clearHold();
+        setCancel(null);
         showLines(true);
         if (els.stage) els.stage.textContent = 'Processing failed';
         if (els.detail) els.detail.textContent = '';
@@ -263,6 +296,7 @@ function createProcessModal() {
         cancelClose();
         abortCountdown();
         hideDownload();
+        setCancel(null);
         if (els.modal) els.modal.hidden = true;
     }
 
@@ -280,6 +314,7 @@ function createProcessModal() {
         abortCountdown();
         clearHold();
         hideDownload();
+        setCancel(null);
         if (els.error) { els.error.hidden = true; els.error.textContent = ''; }
         if (els.close) els.close.hidden = true;
         els.modal.hidden = false;
@@ -349,6 +384,7 @@ function createProcessModal() {
         if (!els.modal) return;
         cancelClose();
         abortCountdown();
+        setCancel(null);
         if (els.title && title) els.title.textContent = title;
         if (els.error) { els.error.hidden = true; els.error.textContent = ''; }
         if (els.close) els.close.hidden = true;
@@ -380,6 +416,7 @@ function createProcessModal() {
             cancelClose();
             abortCountdown();
             clearHold();
+            setCancel(null);
             if (els.title && modalTitle) els.title.textContent = modalTitle;
             if (els.error) { els.error.hidden = true; els.error.textContent = ''; }
             if (els.close) els.close.hidden = true;
@@ -458,7 +495,7 @@ function createProcessModal() {
     }
 
     return { open, stage: setStage, progress, finish, fail, close, closeSoon, isOpen,
-             hold, detail: setDetail, countdown, offerDownload };
+             hold, detail: setDetail, countdown, offerDownload, setCancel };
 }
 
 export const processModal = createProcessModal();

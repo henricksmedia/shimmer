@@ -384,6 +384,68 @@ def phasiness(n: int, sr: int, host: np.ndarray, seed: int = 11, lo: float = 100
     return out.astype(np.float32)
 
 
+def metallic_sheen(n: int, sr: int, host: np.ndarray, seed: int = 14,
+                   lo: float = 2000.0, hi: float = 10000.0,
+                   q: float = 16.0, clusters: int = 5) -> np.ndarray:
+    """Metallic sheen: host-driven quasi-stationary narrowband comb resonances
+    across 2-10 kHz that shift every 50-300 ms, stronger in the Side channel
+    than Mid, following the host's upper-mid/high envelope.
+
+    Models the glassy, tinny comb-filter coloration left by neural audio codecs
+    and vocoders across 2-10 kHz without requiring rapid frame-to-frame
+    flicker. Built in the time domain with shifting IIR resonant clusters so
+    it does not share STFT grids or parameters with any spectral repair tool.
+
+    Not modelled: harmonic distortion correlated with pitch fundamentals below
+    2 kHz, or nonlinear waveform rewriting of the host."""
+    rng = np.random.default_rng(seed)
+    h = _host_2d(host, n)
+    hi = min(hi, 0.45 * sr)
+    gate = _envelope(h, sr, 1500.0, hi, 0.025)
+
+    # Pre-render `clusters` distinct narrowband comb banks from the host.
+    # Each bank uses 5 narrowband resonances in 2-10 kHz, with L and R offset
+    # slightly in centre frequency so comb error concentrates more in Side
+    # than Mid (as measured on neural-codec pairs in docs/STEP6-FIXES.md).
+    mid_h = 0.5 * (h[:, 0] + h[:, 1])
+    side_h = 0.5 * (h[:, 0] - h[:, 1])
+    # Drive both Mid and Side from the host's own upper-band excitation so the
+    # sheen stays present even on narrow hosts, weighted heavier on Side.
+    src_mid = np.stack([mid_h, mid_h], axis=1)
+    src_side = np.stack([mid_h + side_h, -(mid_h - side_h)], axis=1) * 0.5
+
+    banks = []
+    for _ in range(int(clusters)):
+        f_centers = np.exp(rng.uniform(np.log(lo), np.log(hi), 5))
+        bank_m = np.zeros_like(h)
+        bank_s = np.zeros_like(h)
+        for fc in f_centers:
+            fc_m = float(np.clip(fc, lo, hi))
+            fc_s = float(np.clip(fc * rng.uniform(0.95, 1.05), lo, hi))
+            bank_m += _resonance(src_mid, sr, fc_m, q)
+            bank_s += _resonance(src_side, sr, fc_s, q)
+        # Stronger Side comb energy (~1.7x Side vs Mid) matches codec bias.
+        bank = 0.55 * bank_m + 0.95 * bank_s
+        banks.append(bank)
+
+    # Stitch quasi-stationary 50-300 ms overlapping segments across banks.
+    out = np.zeros_like(h)
+    pos = 0
+    while pos < n:
+        seg_len = min(int(rng.uniform(0.05, 0.30) * sr), n - pos)
+        if seg_len < 16:
+            break
+        win = np.hanning(seg_len)[:, None]
+        b_idx = int(rng.integers(0, len(banks)))
+        out[pos:pos + seg_len] += banks[b_idx][pos:pos + seg_len] * win
+        step = max(1, seg_len // 2)
+        pos += step
+
+    out *= (0.25 + 0.75 * gate)[:, None]
+    peak = float(np.max(np.abs(out)))
+    return (out / max(peak, 1e-9)).astype(np.float32)
+
+
 # Name -> generator. The NEEDS_HOST ones are built from the host; the harness
 # passes it.
 GENERATORS: Dict[str, Callable[..., np.ndarray]] = {
@@ -401,10 +463,11 @@ GENERATORS: Dict[str, Callable[..., np.ndarray]] = {
     "harshness": harshness,
     "mud": mud,
     "phasiness": phasiness,
+    "metallic_sheen": metallic_sheen,
 }
 
 # Models that are built from the host's own content or envelope.
-NEEDS_HOST: tuple = ("shadow", "crackle", "harshness", "mud", "phasiness")
+NEEDS_HOST: tuple = ("shadow", "crackle", "harshness", "mud", "phasiness", "metallic_sheen")
 
 # Which presets are aimed at which model. A preset absent from every list is
 # "not covered": its target has no honest model here, and its efficacy is
@@ -427,6 +490,7 @@ TARGETS: Dict[str, tuple] = {
     "harshness": ("harsh_veil",),
     "mud": ("muddy_boxy",),
     "phasiness": ("reverb_flutter",),
+    "metallic_sheen": ("cymbal_sheen", "echo_sheen"),
 }
 NOT_COVERED: tuple = ("cymbal_chatter",)
 
@@ -434,7 +498,8 @@ NOT_COVERED: tuple = ("cymbal_chatter",)
 # model, for the new engine's fixes (scripts/efficacy_harness.py --cards).
 CARD_TARGETS: Dict[str, str] = {
     "line": "tones", "whistle": "tones", "comb": "tones",
-    "hash": "shimmer", "hash_wide": "shimmer", "fizz": "shimmer", "shadow": "shimmer",
+    "hash": "sheen", "hash_wide": "sheen", "fizz": "sheen", "shadow": "sheen",
+    "metallic_sheen": "sheen",
     "sibilance": "sibilance", "consonants": "sibilance",
     "clicks": "clicks", "crackle": "clicks",
     "harshness": "harshness", "mud": "mud", "phasiness": "phasiness",

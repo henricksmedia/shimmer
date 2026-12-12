@@ -107,8 +107,9 @@ def pusher(job: Job, loop: asyncio.AbstractEventLoop) -> Progress:
     """A Progress for a worker thread: stages and fractions become events on
     the job, and job.cancel() reaches the worker."""
     def on_fraction(f: float) -> None:
-        job.progress = f
-        asyncio.run_coroutine_threadsafe(job.queue.put({"fraction": f}), loop)
+        val = max(float(job.progress), min(0.99, float(f)))
+        job.progress = val
+        asyncio.run_coroutine_threadsafe(job.queue.put({"fraction": val}), loop)
 
     def on_stage(key: str, label: str, detail: str) -> None:
         asyncio.run_coroutine_threadsafe(

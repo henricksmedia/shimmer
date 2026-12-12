@@ -21,8 +21,8 @@ from _contract import needs
 catalog_ = needs("shimmer.core.catalog")
 settings_ = needs("shimmer.core.settings")
 
-CARD_KEYS = {"shimmer", "grain", "tones", "sibilance", "clicks", "harshness", "phasiness",
-             "mud", "air", "loudness"}
+CARD_KEYS = {"shimmer", "sheen", "grain", "tones", "sibilance", "clicks", "harshness",
+             "phasiness", "mud", "air", "loudness"}
 # STYLE.md: never name a third-party service in anything the user reads.
 SERVICE_NAMES = ("suno", "udio", "spotify", "distrokid", "landr", "apple music",
                  "youtube", "tidal", "soundcloud", "deezer")
@@ -33,9 +33,9 @@ SERVICE_NAMES = ("suno", "udio", "spotify", "distrokid", "landr", "apple music",
 OLD_PRESETS = {
     "cymbal_sheen": "tones", "laser_whistle": "tones", "air_brittle": "tones",
     "checkerboard_grid": "tones",
-    "suno_hash": "shimmer", "broadband_fizz": "shimmer", "presence_haze": "shimmer",
-    "echo_sheen": "shimmer", "cymbal_chatter": "shimmer", "phantom_cymbal": "shimmer",
-    "vocal_glaze_plus": "shimmer", "deep_scrub": "shimmer",
+    "suno_hash": "sheen", "broadband_fizz": "sheen", "presence_haze": "shimmer",
+    "echo_sheen": "sheen", "cymbal_chatter": "sheen", "phantom_cymbal": "sheen",
+    "vocal_glaze_plus": "sheen", "deep_scrub": "sheen",
     "sibilance_rattle": "sibilance", "vocal_glaze": "sibilance",
     "harsh_veil": "harshness",
     "muddy_boxy": "mud",
@@ -43,8 +43,8 @@ OLD_PRESETS = {
     "reverb_flutter": "phasiness",
 }
 OLD_ALIASES = {
-    "suno_v3": "tones", "suno_v3.5": "tones", "suno_v4": "shimmer",
-    "suno_v4.5": "shimmer", "suno_v5": "tones", "suno_v5_pro": "tones",
+    "suno_v3": "tones", "suno_v3.5": "tones", "suno_v4": "sheen",
+    "suno_v4.5": "sheen", "suno_v5": "tones", "suno_v5_pro": "tones",
     "suno_v5.5": "phasiness", "suno_cymbal": "tones",
 }
 

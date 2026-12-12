@@ -95,6 +95,7 @@ function scheduleRefresh() {
 // A detail's button: open the Master tab at the matching section.
 function openTarget(key) {
     document.querySelector('.tab[data-tab="single"]')?.click();
+    if (typeof window.shimmerOpenTarget === 'function' && window.shimmerOpenTarget(key)) return;
     let el = document.querySelector(TARGETS[key] || '');
     if (!el) return;
     const sec = el.closest('details');

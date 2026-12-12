@@ -54,6 +54,9 @@ soon as the song is loaded; Analyze waits for them.
 
 | Card | Measure | Some | A lot | Core set | Finished masters |
 |---|---|---|---|---|---|
+| Shimmer (1-4.5 kHz) | Midrange narrowband comb roughness (6.8 dB Mid / 5.5 dB Side) or transient-rejected rapid flicker in 1.0-4.5 kHz; starts at 40 % (Gentle) / 70 % (Strong) | 18 % | 32 % | Catches metallic midrange wash without touching clean studio mixes | 1.7 % and 4.6 % |
+| High Sheen (5-12.5 kHz) | Rapid 5-12 kHz flicker, 2-12 kHz comb roughness, or sustained glassy 6.5-12 kHz shelf; starts at 40 % (Gentle) / 70 % (Strong) | 18 % | 32 % | Catches glassy cymbal fizz & high-band haze | 0.6 % and 1.9 % |
+| Phasiness (3-12 kHz) | Side-channel phase-coherence collapse and narrowband comb chatter on decaying tails | 16 % | 28 % | Catches watery, phasey reverb tails | 4 % and 5 % |
 | Sibilance | Share of the song the de-esser, at full strength, cuts more than 1 dB of 4.5-10 kHz (50 ms frames with sound) | 8 % | 14 % | Typical 2.7 %; top tenth 12 % or more; 9 of 31 never | 5 % and 1 % |
 | Harshness | The same for the dynamic EQ in 2-5 kHz | 6 % | 15 % | Typical 3.3 %; top tenth 18 % or more | 0 % and 1.5 % |
 
@@ -91,12 +94,19 @@ sound. The whole fix's share scored the masters in the top third of the
 library, so it could not tell grain apart. The grain step alone put them
 in its bottom 20 % and 3 %.
 
+## Shimmer and Phasiness (added 2026-12-10)
+
+Both run inside `POST /api/detect` (`detectors.SLOW`) and auto-arm
+conservatively at **40 %** (`some`) / **70 %** (`a lot`), while milder or
+chorus-only detections surface as plain-English `listen_hints` with
+1-click **Jump & Try Fix** (`at_s` = start of worst 15 s window):
+
+| Card | Measure | Some | A lot | Hint (whole / 15 s peak) | Finished masters (`assets/reference/`) |
+|---|---|---|---|---|---|
+| Shimmer | Dominant of (a) rapid 5–12 kHz narrowband flicker (`>= 9 dB` excess & `>= 5 dB` hop swing) or (b) sustained 2–10 kHz Mid+Side metallic comb roughness above critical-band power floor | 18 % | 32 % | 6 % / 10 % | `0.6–1.9 %` whole, `4.6–9.8 %` peak (below hint line) |
+| Phasiness | High-band (3–12 kHz) falling-vs-rising Side-share collapse (`>= 0.155`) or severe narrowband Side comb chatter in decaying tails; mono reads `0 %` | 16 % | 28 % | 9 % / 14 % | `4.4–4.5 %` whole, `8.6–8.7 %` peak (below hint line) |
+
 ## Not yet
 
-- **Shimmer.** On the core set its fix acts on a typical song 1.4 % of the
-  time, and it takes about 100 s a song. The fix itself is still waiting on
-  its blind round. The author's "shimmer" was vocal grain, which has a
-  detector.
 - **Clicks and crackle.** The de-click still finds too few pops in dense
   music (docs/STEP6-FIXES.md). Its detector comes with that work.
-- **Phasiness** has no fix, and so no detector.

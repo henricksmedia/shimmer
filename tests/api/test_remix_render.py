@@ -75,12 +75,12 @@ def test_the_cleanup_report_says_what_the_engine_did(sess):
     assert job.metrics["mastering"] == {"enabled": False}
 
 
-def test_a_preset_whose_card_has_no_tool_says_so(sess):
-    # Reverb Flutter maps to Phasiness, which has no fix yet (Step 6).
+def test_reverb_flutter_preset_runs_phasiness_fix(sess):
+    # Reverb Flutter maps to Phasiness, which the phase stabilizer now fixes.
     job = _run({"session_id": sess.id, "stems": {}, "output_format": "wav",
                 "mastering": {"enabled": False}, "cleaning": {"preset": "reverb_flutter"}})
     assert job.status == "done", job.error
-    assert "not built yet" in job.metrics["cleaning"]["label"]
+    assert "Phasiness" in job.metrics["cleaning"]["label"]
 
 
 def test_a_preset_whose_card_has_a_fix_names_it(sess):

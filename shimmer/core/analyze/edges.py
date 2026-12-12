@@ -343,15 +343,16 @@ def detect_edge_artifacts(x: np.ndarray, sr: int) -> Dict[str, Any]:
     }
 
 
-# Fade applied at an explicit cut. Long enough to guarantee no click even
-# when the cut misses a zero crossing, short enough to be inaudible.
-TRIM_FADE_MS = 5.0
+# Raised-cosine micro-fade applied at an explicit hard cut. Long enough to
+# guarantee zero click/pop on stereo channels (where L/R rarely share zero
+# crossings), short enough to be completely transparent.
+TRIM_FADE_MS = 10.0
 
 
 def apply_trim(x: np.ndarray, sr: int,
                in_s: float = 0.0, out_s: Optional[float] = None,
                fade_ms: float = TRIM_FADE_MS) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """Cut audio to [in_s, out_s] with short edge fades.
+    """Cut audio to [in_s, out_s] with smooth raised-cosine edge micro-fades.
 
     Unlike trim_silence this makes no judgement about content — it cuts
     exactly where asked. Returns (audio, report). Out-of-range or inverted
@@ -374,7 +375,8 @@ def apply_trim(x: np.ndarray, sr: int,
     y = x[start:end].copy()
     fade = min(int(sr * max(0.0, fade_ms) / 1000.0), y.shape[0] // 2)
     if fade > 1:
-        ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)[:, None]
+        t = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+        ramp = (0.5 * (1.0 - np.cos(np.pi * t)))[:, None]
         if start > 0:
             y[:fade] *= ramp
         if end < n:
@@ -404,22 +406,81 @@ def apply_trim(x: np.ndarray, sr: int,
 FADE_OUT_RANGE_DB = 40.0
 FADE_CLOSE = 0.1
 FADE_MAX_S = 30.0
+FADE_SHAPES = ("scurve", "smooth", "fast", "linear")
+DEFAULT_FADE_IN_SHAPE = "smooth"
+DEFAULT_FADE_OUT_SHAPE = "scurve"
 
 
-def fade_out_curve(n: int) -> np.ndarray:
+def _norm_shape(shape: Optional[str], default: str) -> str:
+    s = str(shape or "").strip().lower()
+    return s if s in FADE_SHAPES else default
+
+
+def _norm_tension(tension: Any) -> float:
+    try:
+        v = float(tension or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if not np.isfinite(v):
+        return 0.0
+    return float(np.clip(v, -1.0, 1.0))
+
+
+def _apply_tension(g: np.ndarray, tension: float) -> np.ndarray:
+    """Monotonic power warp in [-1, 1] keeping endpoints 0 and 1 exact.
+    Positive tension bows upward (louder longer); negative bows downward."""
+    t = _norm_tension(tension)
+    if abs(t) < 1e-6:
+        return g
+    exp = 2.0 ** (-t * 1.6)
+    return np.power(np.clip(g, 0.0, 1.0), exp)
+
+
+def fade_out_curve(n: int, shape: str = DEFAULT_FADE_OUT_SHAPE,
+                   tension: float = 0.0) -> np.ndarray:
     """Gain for an n-sample fade-out: 1 at the start, 0 on the last sample."""
     t = np.linspace(0.0, 1.0, max(int(n), 0))
-    close = np.clip((1.0 - t) / FADE_CLOSE, 0.0, 1.0)
-    return (10.0 ** (-FADE_OUT_RANGE_DB * t / 20.0) * close).astype(np.float32)
+    sh = _norm_shape(shape, DEFAULT_FADE_OUT_SHAPE)
+    if sh == "scurve":
+        g = 0.5 * (1.0 + np.cos(np.pi * t))
+    elif sh == "smooth":
+        g = np.cos(0.5 * np.pi * t)
+    elif sh == "linear":
+        g = 1.0 - t
+    else:  # "fast" — original linear-in-dB taper with linear close
+        close = np.clip((1.0 - t) / FADE_CLOSE, 0.0, 1.0)
+        g = 10.0 ** (-FADE_OUT_RANGE_DB * t / 20.0) * close
+    out = _apply_tension(g, tension).astype(np.float32)
+    if out.size:
+        out[-1] = 0.0
+    return out
 
 
-def fade_in_curve(n: int) -> np.ndarray:
+def fade_in_curve(n: int, shape: str = DEFAULT_FADE_IN_SHAPE,
+                  tension: float = 0.0) -> np.ndarray:
     """Gain for an n-sample fade-in: 0 on the first sample, 1 at the end."""
-    return np.sin(0.5 * np.pi * np.linspace(0.0, 1.0, max(int(n), 0))).astype(np.float32)
+    t = np.linspace(0.0, 1.0, max(int(n), 0))
+    sh = _norm_shape(shape, DEFAULT_FADE_IN_SHAPE)
+    if sh == "scurve":
+        g = 0.5 * (1.0 - np.cos(np.pi * t))
+    elif sh == "fast":
+        g = 1.0 - np.cos(0.5 * np.pi * t)
+    elif sh == "linear":
+        g = t
+    else:  # "smooth" — original quarter-sine rise
+        g = np.sin(0.5 * np.pi * t)
+    out = _apply_tension(g, tension).astype(np.float32)
+    if out.size:
+        out[0] = 0.0
+    return out
 
 
 def apply_fades(x: np.ndarray, sr: int, fade_in_s: float = 0.0,
-                fade_out_s: float = 0.0) -> Tuple[np.ndarray, Dict[str, Any]]:
+                fade_out_s: float = 0.0, *,
+                fade_in_shape: str = DEFAULT_FADE_IN_SHAPE,
+                fade_out_shape: str = DEFAULT_FADE_OUT_SHAPE,
+                fade_in_tension: float = 0.0,
+                fade_out_tension: float = 0.0) -> Tuple[np.ndarray, Dict[str, Any]]:
     """Fade the start and end of `x`. Returns (audio, report).
 
     Each fade is held to FADE_MAX_S and to half the song, so the two never
@@ -439,14 +500,22 @@ def apply_fades(x: np.ndarray, sr: int, fade_in_s: float = 0.0,
     n_in, n_out = samples(fade_in_s), samples(fade_out_s)
     if n_in < 2 and n_out < 2:
         return x, {"applied": False, "fade_in_s": 0.0, "fade_out_s": 0.0}
+    in_sh = _norm_shape(fade_in_shape, DEFAULT_FADE_IN_SHAPE)
+    out_sh = _norm_shape(fade_out_shape, DEFAULT_FADE_OUT_SHAPE)
+    in_tn = _norm_tension(fade_in_tension)
+    out_tn = _norm_tension(fade_out_tension)
     y = x.copy()
     if n_in >= 2:
-        y[:n_in] *= fade_in_curve(n_in)[:, None]
+        y[:n_in] *= fade_in_curve(n_in, shape=in_sh, tension=in_tn)[:, None]
     if n_out >= 2:
-        y[-n_out:] *= fade_out_curve(n_out)[:, None]
+        y[-n_out:] *= fade_out_curve(n_out, shape=out_sh, tension=out_tn)[:, None]
     return y, {"applied": True,
                "fade_in_s": round(n_in / sr, 3) if n_in >= 2 else 0.0,
                "fade_out_s": round(n_out / sr, 3) if n_out >= 2 else 0.0,
+               "fade_in_shape": in_sh,
+               "fade_out_shape": out_sh,
+               "fade_in_tension": round(in_tn, 3),
+               "fade_out_tension": round(out_tn, 3),
                "fade_out_range_db": FADE_OUT_RANGE_DB}
 
 
@@ -460,3 +529,205 @@ def describe_edge(edge: Optional[Dict[str, Any]], where: str = "head") -> str:
     return (f"{edge['artifact_ms']:.0f} ms burst at "
             f"{edge['artifact_peak_db']:.0f} dBFS{extra}, "
             f"{edge['gap_ms']:.0f} ms before program")
+
+
+def _estimate_tail_bpm(mono: np.ndarray, sr: int) -> Optional[float]:
+    """Lightweight onset-flux autocorrelation BPM estimate on the last 24 s.
+
+    Returns BPM in [70, 165] when rhythm is confident, or None for ambient/free
+    material so callers fall back to a neutral musical fade length."""
+    if mono.size < sr * 4:
+        return None
+    tail = mono[-int(min(mono.size, sr * 24)):]
+    hop = max(1, int(round(sr * 0.01)))  # 10 ms -> 100 Hz envelope
+    n_frames = tail.size // hop
+    if n_frames < 220:
+        return None
+    frames = tail[:n_frames * hop].astype(np.float64).reshape(n_frames, hop)
+    rms = np.sqrt(np.mean(frames ** 2, axis=1))
+    flux = np.maximum(0.0, np.diff(rms))
+    flux = flux - float(np.mean(flux))
+    norm = float(np.dot(flux, flux))
+    if norm <= 1e-12:
+        return None
+    # Lags for 165 BPM (~36 frames) .. 70 BPM (~86 frames) at 100 Hz
+    lag_lo = max(1, int(round(60.0 * 100.0 / 165.0)))
+    lag_hi = min(flux.size // 2, int(round(60.0 * 100.0 / 70.0)))
+    if lag_hi <= lag_lo:
+        return None
+    best_lag = lag_lo
+    best_score = -1.0
+    for lag in range(lag_lo, lag_hi + 1):
+        c = float(np.dot(flux[:-lag], flux[lag:])) / norm
+        if c > best_score:
+            best_score = c
+            best_lag = lag
+    if best_score < 0.16:
+        return None
+    return round(60.0 * 100.0 / best_lag, 1)
+
+
+def smart_trim_plan(x: np.ndarray, sr: int,
+                    edges: Optional[Dict[str, Any]] = None,
+                    dips: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """Opt-in Smart Auto-Start & Auto-End recommendation (measurement only).
+
+    Classifies the start (clean / head_silence / head_blip) and the ending
+    into 4 mastering archetypes:
+      1. natural_tail  — smooth decay below -62 dBFS (+300 ms reverb pad, 0.5 s S-Curve)
+      2. abrupt_wall   — energy stays high right to the end (tempo-aligned 2-bar S-Curve)
+      3. false_ending  — deep resolution dip in final 35% followed by weaker/wandering tail
+      4. tail_glitch   — detached end artifact detected by edges.py (+250 ms pad, 0.4 s S-Curve)
+
+    Never alters audio — only returns suggested markers + human-readable reasons.
+    """
+    arr = as_2d(np.asarray(x, dtype=np.float32))
+    n = arr.shape[0]
+    dur = float(n / sr) if sr > 0 else 0.0
+    if n < sr or dur <= 0.5:
+        return {
+            "bpm": None,
+            "head": {"in_s": 0.0, "fade_in_s": 0.0, "fade_in_shape": "smooth",
+                     "kind": "clean", "reason": "Track starts cleanly at 0:00"},
+            "tail": {"out_s": None, "fade_out_s": 0.0, "fade_out_shape": "scurve",
+                     "kind": "clean", "reason": "Track too short for auto-end"},
+        }
+
+    mono = np.mean(arr, axis=1).astype(np.float64)
+    abs_max = np.max(np.abs(arr), axis=1).astype(np.float64)
+
+    # 10 ms frames for precise head attack + 50 ms RMS frames for tail contour
+    hop10 = max(1, int(round(sr * 0.01)))
+    k10 = n // hop10
+    p10 = abs_max[:k10 * hop10].reshape(k10, hop10).max(axis=1)
+    p10_db = 20.0 * np.log10(p10 + 1e-9)
+
+    hop50 = max(1, int(round(sr * 0.05)))
+    k50 = n // hop50
+    f50 = mono[:k50 * hop50].reshape(k50, hop50)
+    rms50_db = 20.0 * np.log10(np.sqrt(np.mean(f50 ** 2, axis=1)) + 1e-9)
+    p50_db = 20.0 * np.log10(abs_max[:k50 * hop50].reshape(k50, hop50).max(axis=1) + 1e-9)
+
+    active_rms = rms50_db[rms50_db > -55.0]
+    program_db = float(np.median(active_rms)) if active_rms.size else -18.0
+
+    # ── Smart Head (Auto-Start) ─────────────────────────────────────────
+    head_edge = (edges or {}).get("head")
+    min_head_s = float(head_edge["suggested_s"]) if head_edge else 0.0
+    start_idx = min(k10 - 1, max(0, int(round(min_head_s / 0.01))))
+    above_head = np.flatnonzero(p10_db[start_idx:] > -60.0)
+    if above_head.size:
+        music_start_s = (start_idx + int(above_head[0])) * 0.01
+    else:
+        music_start_s = min_head_s
+
+    in_s = max(min_head_s, music_start_s - 0.08)  # 80 ms pre-transient breath pad
+    in_s = round(max(0.0, min(dur * 0.4, in_s)), 3)
+    if in_s >= 0.03:
+        head_kind = "head_blip" if head_edge else "head_silence"
+        head_reason = (
+            f"Head glitch skipped + 80 ms attack pad · 20 ms rise"
+            if head_edge else
+            f"Leading silence trimmed (−60 dBFS + 80 ms pad) · 20 ms rise"
+        )
+        head_plan = {
+            "in_s": in_s,
+            "fade_in_s": 0.02,
+            "fade_in_shape": "smooth",
+            "kind": head_kind,
+            "reason": head_reason,
+        }
+    else:
+        head_plan = {
+            "in_s": 0.0,
+            "fade_in_s": 0.0,
+            "fade_in_shape": "smooth",
+            "kind": "clean",
+            "reason": "Music starts immediately at 0:00",
+        }
+
+    # ── Smart Tail (Auto-End) ───────────────────────────────────────────
+    tail_edge = (edges or {}).get("tail")
+    eff_end_s = float(tail_edge["suggested_s"]) if tail_edge else dur
+    eff_end_s = max(min(dur, eff_end_s), min(dur, in_s + 1.0))
+    eff_k50 = max(1, min(k50, int(round(eff_end_s / 0.05))))
+
+    bpm = _estimate_tail_bpm(mono[:int(round(eff_end_s * sr))], sr)
+    bar_s = (4.0 * 60.0 / bpm) if bpm else 2.0
+    two_bar_s = float(np.clip(2.0 * bar_s, 2.5, 5.5)) if bpm else 4.0
+
+    # Type 3: False ending dip + weaker / wandering tail in final 35% of track
+    false_dip = None
+    for d in sorted((dips or []), key=lambda item: -float(item.get("dip_db") or 0.0)):
+        at_s = float(d.get("at_s") or 0.0)
+        dip_db = float(d.get("dip_db") or 0.0)
+        if at_s < 0.62 * dur or at_s > eff_end_s - 3.5 or dip_db < 14.0:
+            continue
+        post_i0 = min(eff_k50, int(round((at_s + 0.5) / 0.05)))
+        pre_i0 = max(0, int(round((at_s - 20.0) / 0.05)))
+        pre_i1 = max(pre_i0 + 1, int(round((at_s - 1.0) / 0.05)))
+        post_seg = rms50_db[post_i0:eff_k50]
+        pre_seg = rms50_db[pre_i0:pre_i1]
+        if post_seg.size and pre_seg.size:
+            post_db = float(np.mean(post_seg))
+            pre_db = float(np.median(pre_seg))
+            if post_db <= pre_db - 3.5 or dip_db >= 20.0:
+                false_dip = d
+                break
+
+    # Check energy right at effective end (last 0.5 s)
+    end_win = rms50_db[max(0, eff_k50 - 10):eff_k50]
+    tail_end_db = float(np.mean(end_win)) if end_win.size else -90.0
+
+    if false_dip is not None:
+        cut_s = round(min(eff_end_s, float(false_dip["at_s"]) + 0.25), 3)
+        f_out = round(float(np.clip(bar_s, 1.2, 2.5)), 2)
+        tail_plan = {
+            "out_s": cut_s,
+            "fade_out_s": f_out,
+            "fade_out_shape": "scurve",
+            "kind": "false_ending",
+            "reason": f"False ending dip at {float(false_dip['at_s']):.1f}s · {f_out:g}s S-Curve",
+        }
+    elif tail_end_db > max(-26.0, program_db - 16.0):
+        # Type 2: Abrupt / brick-wall ending — song stays loud right to the edge
+        f_out = round(min(two_bar_s, max(0.5, (eff_end_s - in_s) * 0.4)), 2)
+        out_s = None if eff_end_s >= dur - 0.02 else round(eff_end_s, 3)
+        reason = (f"Abrupt ending · 2-bar S-Curve ({f_out:g}s @ {bpm:.0f} BPM)"
+                  if bpm else f"Abrupt ending · {f_out:g}s S-Curve fade-out")
+        tail_plan = {
+            "out_s": out_s,
+            "fade_out_s": f_out,
+            "fade_out_shape": "scurve",
+            "kind": "abrupt_wall",
+            "reason": reason,
+        }
+    else:
+        # Type 1 / Type 4: Natural decay / reverb tail (or tail glitch trimmed)
+        above_tail = np.flatnonzero((rms50_db[:eff_k50] > -62.0) | (p50_db[:eff_k50] > -58.0))
+        if above_tail.size:
+            music_end_s = (int(above_tail[-1]) + 1) * 0.05
+        else:
+            music_end_s = eff_end_s
+        pad_s = 0.25 if tail_edge else 0.30
+        out_raw = min(eff_end_s, music_end_s + pad_s)
+        out_s = None if out_raw >= dur - 0.05 else round(out_raw, 3)
+        f_out = 0.4 if tail_edge else 0.5
+        if tail_edge:
+            tail_plan = {
+                "out_s": out_s,
+                "fade_out_s": f_out,
+                "fade_out_shape": "scurve",
+                "kind": "tail_glitch",
+                "reason": "Tail glitch cut + 250ms pad · 0.4s S-Curve",
+            }
+        else:
+            tail_plan = {
+                "out_s": out_s,
+                "fade_out_s": f_out,
+                "fade_out_shape": "scurve",
+                "kind": "natural_tail",
+                "reason": "Natural reverb tail · −62 dBFS + 300ms pad · 0.5s S-Curve",
+            }
+
+    return {"bpm": bpm, "head": head_plan, "tail": tail_plan}

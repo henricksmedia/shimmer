@@ -128,11 +128,15 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
     };
     const api = {
         payload: () => ({}), isOn: () => false, mode: () => 'standard', setMode() {},
+        style: () => 'standard', setStyle() {}, setReferenceDynamics() {},
         refresh() {}, reset() {}, setAmount() {},
     };
     if (!els.standard || !els.builtin || !els.reference) return api;
-    // mode: the choice when no reference is in use, 'standard' or 'builtin'.
-    const st = { on: false, mode: 'standard', info: null, view: null, timer: null, seq: 0, note: '' };
+    // mode: 'standard' or 'builtin'; style: any catalog master_styles key.
+    const st = {
+        on: false, mode: 'standard', style: 'standard', refDynamics: false,
+        info: null, view: null, timer: null, seq: 0, note: '',
+    };
 
     const amount = () => Math.max(0, Math.min(100, Number(els.amount.value) || 0));
 
@@ -241,9 +245,10 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
     }
 
     function pick(mode) {
-        if (!st.on && !st.note && st.mode === mode) return;
+        if (!st.on && !st.note && st.mode === mode && st.style === (mode === 'builtin' ? 'transparent' : 'standard')) return;
         st.on = false;
         st.mode = mode;
+        st.style = mode === 'builtin' ? 'transparent' : 'standard';
         st.note = '';
         sync();
         onChange();
@@ -282,14 +287,35 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
     els.amount.addEventListener('change', () => onChange());
 
     api.payload = () => (st.on && st.info
-        ? { tone_target: 'reference', match_amount: amount() / 100 } : { tone_target: st.mode });
+        ? { tone_target: 'reference', style: 'reference', match_amount: amount() / 100,
+            reference_dynamics: !!st.refDynamics }
+        : { tone_target: st.mode, style: st.style, reference_dynamics: !!st.refDynamics });
     api.isOn = () => !!(st.on && st.info);
     api.mode = () => (st.on && st.info ? 'reference' : st.mode);
+    api.style = () => (st.on && st.info ? 'reference' : st.style);
     // Saved settings: Standard or Built-in (a reference needs its file again).
     api.setMode = (m) => {
         if (m !== 'standard' && m !== 'builtin') return;
         st.mode = m;
+        if (m === 'builtin') st.style = 'transparent';
+        else if (st.style === 'transparent' || st.style === 'reference') st.style = 'standard';
         sync();
+    };
+    api.setStyle = (key, { notify = false } = {}) => {
+        const k = String(key || 'standard').toLowerCase();
+        if (k === 'reference') return;
+        st.on = false;
+        st.note = '';
+        st.style = k;
+        st.mode = k === 'transparent' ? 'builtin' : 'standard';
+        sync();
+        if (notify) onChange();
+    };
+    api.setReferenceDynamics = (on, { notify = true } = {}) => {
+        st.refDynamics = !!on;
+        const chk = document.getElementById('ref-dynamics-chk');
+        if (chk) chk.checked = st.refDynamics;
+        if (notify) onChange();
     };
     api.refresh = () => refresh();
     // A new song: the reference lived in the old song's session.
@@ -298,6 +324,14 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
         st.info = null;
         st.view = null;
         st.note = '';
+        st.refDynamics = false;
+        if (els.amount) {
+            els.amount.value = '50';
+            if (els.amountVal) els.amountVal.textContent = '50%';
+            if (els.hint) els.hint.classList.remove('over');
+        }
+        const chk = document.getElementById('ref-dynamics-chk');
+        if (chk) chk.checked = false;
         sync();
     };
     api.setAmount = (pct) => {

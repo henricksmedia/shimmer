@@ -7,52 +7,110 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- **Standard mastering, the new default.** Tone target has a third choice,
-  **Standard**, and it is now the default. It masters the way online
-  mastering services such as DistroKid's Mixea, LANDR and eMastered do:
-  a gentle tone EQ toward finished masters, a three-band multiband
-  compressor, a glue compressor that listens above 100 Hz (so the kick
-  does not pump the mix), soft tape saturation above 120 Hz, mono bass below
-  120 Hz and a little width for narrow mixes, then the usual loudness
-  target and true-peak limiter. Built-in (Shimmer's own tone, no
-  compression) and Reference track work as before. The Signal Chain view
-  lists each new step. On the command line: `--tone standard|builtin`.
-- **End a song early, by eye or by ear.** The Trim card now shows the whole
-  song as a strip above the zoomed view. Drag **OUT** to where the song
-  should stop and drag the round knob to set the fade out; the faded part
-  is shaded so you can see what gets quieter. **Out at playhead** sets the
-  end where the player is. In and out points can be typed as
-  minutes:seconds, like `1:58.4`.
-- **Level dips.** Pins mark up to three places where the level drops well
-  under the rest of the song, then comes back. They are a measurement, not
-  advice: the handles snap to them so a cut lands on the exact low point.
-- **Help for the start and end of a song.** Troubleshoot in Help now covers
-  a bad ending and a click at the very start or end.
-- **See who picked each card, and reset to Analyze.** In **What do you
-  hear?**, a card Analyze turned on lights up blue with an **Analyze** tag,
-  and a card you turned on lights up orange with a **You** tag. A card
-  Analyze picked that you turned off keeps a dashed blue
-  outline and says **Off**. The line above the cards says it plainly, for
-  example "Analyze picked 3 · you added 1 · you turned off 1". The round
-  arrow next to **?** puts the cards back to Analyze's picks.
+- **Midrange Shimmer (`1–4.5 kHz`) & High Sheen (`5–12.5 kHz`) split.**
+  Cleanup now separates the two distinct AI shimmer artifacts into two
+  non-overlapping cards: **Shimmer** (`1–4.5 kHz`) strips sustained
+  phase-incoherent metallic `"shhh"` wash and out-of-phase metallic swirl
+  riding on vocals, guitars, and synths while protecting singing (including
+  vibrato) and drum attacks; **High Sheen** (`5–12.5 kHz`) tames glassy
+  top-end cymbal fizz, narrowband comb ridges, and optional neural flicker.
+- **One-click `Gentle` / `Strong` / `Heavy` strength buttons.** Every active
+  Cleanup fix card (except Fixed tones) now offers calibrated **Gentle (40%)**,
+  **Strong (70%)**, and **Heavy (100%)** buttons alongside the fine-tune
+  Amount slider.
+- **Phasiness (`2.5–12 kHz`) phase stabilizer.** Calms watery, warbly
+  Side-channel phase chatter on decaying reverb tails while leaving the centre
+  of the mix untouched, paired with an AI Sweep detector.
+- **Review Queue (`.json`) workflow in the Master tab.** Click **Import Queue
+  (.json)** (or drop a queue file) to step through a folder or album one track
+  at a time with per-track pre-armed fixes, hotspot jump buttons, progress
+  checkmarks, and optional direct export to a chosen folder.
+- **Interactive Guided Tour & Simple A/B Compare.** Click **Tour** (or press
+  `Ctrl+K`) for a click-through studio walkthrough, and use `/static/ab/simple.html`
+  for fast, loudness-matched A/B listening rounds.
+- **3-Zone Master Studio & resizable Hero Stage.** The Master tab now opens
+  into a full-canvas studio layout: a collapsible, drag-resizable Hero Stage
+  (Waveform, AI Sweep, Trim & Fades, Spectrogram, Both, What Changed) above
+  three signal-order zones (**1. Cleanup**, **2. How should it sound?**,
+  **3. Loudness & Export**), with a mirrored **Clean & Master** / **Download**
+  button always reachable in the top bar.
+- **Full-song progressive live streaming + 0 ms live edits.** Live audition
+  now defaults to **Full song** streaming (a fast 5 s slice at your playhead
+  first, then 15 s chunks across the entire track, with buffer progress right
+  on the transport bar) while keeping 10 / 20 / 30 s loop windows available.
+  Trim & Fades, Tone Tilt, and 12-Band Parametric EQ edits audition at 0 ms
+  in Web Audio while the server renders matching full-quality chunks.
+- **8 Mastering Styles ("How should it sound?").** Choose between **Standard
+  Polish**, **Warm Analog**, **Crisp & Punchy**, **Vocal Clarity** (mid-only
+  presence lift), **Wide Cinematic** (safe correlation-guarded stereo width),
+  **Transparent** (tone + limiter only, zero compression or tape), **Match
+  Reference** (with optional glue/tape dynamics), and **No Mastering**.
+  Standard mastering runs multiband & glue compression (150 Hz sidechain
+  high-pass and 3 dB max GR cap to prevent bass pumping), oversampled tape
+  saturation above 120 Hz, mono bass, and stereo polish.
+- **Upgraded AI Sweep: Shimmer, High Sheen & Phasiness auto-detectors +
+  plain-English "Worth a quick listen".** AI Sweep now measures midrange
+  **Shimmer** (`1–4.5 kHz`), **High Sheen** (`5–12.5 kHz`), and **Phasiness**
+  (`3–12 kHz`) alongside Vocal grain, Sibilance, Harshness, Fixed tones, and
+  Low-mid build-up, scans the worst 15-second peak section of each track, and
+  surfaces mild spots in a jargon-free **Worth a quick listen** bar with exact
+  timestamps and 1-click **Jump & Try Fix** (never auto-armed on export).
+- **Centered 12-Band Parametric EQ studio modal.** Clicking **12-Band
+  Parametric EQ** opens a wide centered modal with an interactive response
+  curve, live spectrum overlay, 0 dB gain reset, and 0 ms drag auditioning.
+- **Trim & Fades Studio overhaul + opt-in Smart Auto-Start / Auto-End.**
+  Color-coded **Head · Fade In** (teal) and **Tail · Fade Out** (amber)
+  controls, collapsible Whole Song navigator with live playheads on both
+  canvases, click-to-seek zoomed waveform, 25-step Undo (`Ctrl+Z`), level-dip
+  snap pins, 10 ms raised-cosine micro-fades on hard cuts, and strictly
+  opt-in **Auto-Start** / **Auto-End** silence/glitch detection.
+- **Recipe Seeds (`#a3f9c21b`) & automatic previous-master detection.** Every
+  export saves its complete mastering recipe under the 8-character seed in
+  its filename (and embeds `seed #<id>` in the file's comment tag) and links
+  it to the source file's SHA-1 hash. Re-dropping the original file offers a
+  1-click **Restore Settings** banner; dropping an exported file warns before
+  double-mastering and lets you copy its seed; the top-bar **Seed** button
+  lets you paste any seed (or pick a recent export) to apply to any track.
+- **Cancelable Clean & Master modal with truthful stage progress.** Live
+  percentage bar across every stage, dynamic per-style / EQ / fix subtitles,
+  and a **Cancel (Esc)** button wired to `POST /api/cancel/{job_id}` so long
+  exports stop cleanly without writing partial files.
+- **See who picked each card, and reset to AI Sweep.** Cards AI Sweep turned
+  on light up cyan; cards you added light up amber; the reset button puts all
+  cleanup cards back to AI Sweep's picks.
 
 ### Changed
 
-- **Mastering now defaults to Standard.** Songs mastered with default
-  settings, in the Master, Batch and Remix tabs and on the command line,
-  now get compression, saturation and mono bass. Pick **Built-in** under
-  Tone target to master as before.
-- **Times in Trim are minutes:seconds.** The in and out boxes take and show
-  times like `1:58.4` (plain seconds work too). They used to take
-  milliseconds.
-- **Each section says what it is for.** Trim, Whole song, the close-up,
-  the player and What changed each have a short line under the name, and
-  the player now has a **Player** heading.
+- **Every new track starts completely neutral.** Dropping or changing a track
+  now resets every sound-shaping control (AI Cleanup fixes, Mastering Style,
+  Tone Tilt, Tone Match, 12-Band EQ, Suggested EQ genre family, Reference
+  track, and Trim & Fades). **Remember delivery defaults** only preserves
+  non-sound-shaping workflow & delivery settings (Loudness target, Export
+  format, Save folder, Identity tags).
+- **Loudness-matched A/B is now opt-in (off by default)** so **2 Processed**
+  plays at its true mastered loudness out of the box (still 1 click away for
+  level-matched comparisons).
+- **Anti-pumping mastering dynamics.** Raised the glue compressor's sidechain
+  high-pass from 100 Hz to 150 Hz, capped per-stage gain reduction at 3.0 dB,
+  and smoothed low-band and glue release times so bass-heavy sections stay
+  solid instead of dipping and swelling.
+- **Times in Trim use minutes:seconds** (e.g. `1:58.4`), and the AI Sweep bar
+  uses Shimmer's aurora sweep animation and standard AI sparkle icons.
 
 ### Fixed
 
-- **Trim showed the wrong end.** When Shimmer found a glitch at the end of
-  a song, the close-up showed the end but the **Head** button stayed lit.
+- **Trim showed the wrong end** when a tail glitch was detected while Head
+  remained highlighted.
+- **Clean & Master progress modal no longer sits at 0%** during slow fix
+  plans or mastering stages.
+- **Rapid Mastering Style switching no longer stalls full-song streaming** or
+  leaves the playhead stranded on an aborted chunk epoch.
+- **Previous track's Suggested EQ and Cleanup picks no longer leak** onto the
+  next song.
+- **A/B residual ("What Was Removed") no longer leaks untouched song audio**
+  when comparing loudness-matched arms.
+- **Smooth fade-out curve now ends on exact silence (`0.0`)** at the final
+  sample.
 
 ## [2.3.5] — 2026-09-25
 

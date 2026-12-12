@@ -58,12 +58,38 @@ SIBILANCE_SOME, SIBILANCE_A_LOT = 0.08, 0.14
 # Harshness: the dynamic EQ acts on a typical song 3.3 % of the time, the
 # top tenth 18 % or more; the finished masters read 0 and 1.5 %.
 HARSHNESS_SOME, HARSHNESS_A_LOT = 0.06, 0.15
+# Shimmer (midrange 1-4.5 kHz): sustained narrowband comb roughness or rapid
+# metallic flicker inside 1-4.5 kHz (Mid + Side). Clean pink noise reads 0 %,
+# commercial reference masters stay under 5 % whole; strong mid-band metallic
+# shimmer climbs past 18 %.
+SHIMMER_SOME, SHIMMER_A_LOT = 0.18, 0.32
+SHIMMER_BAND_HZ = (1000.0, 4500.0)
+# High Sheen (5-12.5 kHz): rapid metallic flicker (5-12 kHz), sustained
+# narrowband comb roughness (2-12 kHz, Mid + Side), OR sustained glassy
+# 6.5-12 kHz metallic sheen shelf (tilt >= +3 dB above 1.8-4.2 kHz core with
+# high flatness). Clean pink noise and commercial reference masters sit under
+# 3 %; strong AI metallic sheen or flicker climbs past 18 %. Mild/chorus-only
+# sheen surfaces in listen_hints() instead of auto-arming.
+SHEEN_SOME, SHEEN_A_LOT = 0.18, 0.32
+SHEEN_BAND_HZ = (5000.0, 12000.0)
+SHEEN_COMB_BAND_HZ = (2000.0, 12000.0)
+# Phasiness: high-band (3-12 kHz) Side-channel coherence collapse on decaying
+# tails or severe narrowband Side comb chatter in decays. Commercial reference
+# masters sit around 4-5 %; planted phase scrambling climbs past 23 %.
+PHASINESS_SOME, PHASINESS_A_LOT = 0.16, 0.28
+PHASINESS_BAND_HZ = (3000.0, 12000.0)
 # The Amount Analyze recommends for a fix, by level. Every fix's 100 % was
 # set under its damage limit (docs/STEP6-FIXES.md), except Vocal grain's:
 # its 100 % is the author's "extra strong", so it starts at 40 % for some
-# and at his "strong", 75 %, for a lot.
+# and at his "strong", 75 %, for a lot. Shimmer, High Sheen and Phasiness also
+# auto-arm conservatively (40 % Gentle / 70 % Strong) so the user stays in control.
 AMOUNT = {"some": 0.5, "a lot": 1.0}
-AMOUNTS = {"grain": {"some": 0.4, "a lot": 0.75}}
+AMOUNTS = {
+    "grain": {"some": 0.4, "a lot": 0.75},
+    "shimmer": {"some": 0.4, "a lot": 0.7},
+    "sheen": {"some": 0.4, "a lot": 0.7},
+    "phasiness": {"some": 0.4, "a lot": 0.7},
+}
 
 
 def amount(card: str, level: str) -> float:
@@ -136,10 +162,29 @@ def _band(x: np.ndarray, sr: int, lo: float, hi: Optional[float]) -> np.ndarray:
     return ss.sosfiltfilt(sos, np.asarray(x, dtype=np.float64), axis=0)
 
 
-def acting_share(source, card: str) -> float:
-    """The share of the song (50 ms frames with sound) where the card's fix,
-    at full strength, cuts more than 1 dB of its band. Worked out once."""
-    def make() -> float:
+def _worst_window(flags: np.ndarray, live: np.ndarray, hop_s: float,
+                  win_s: float = 15.0) -> tuple[float, float]:
+    """(peak_share, start_s) over the worst `win_s`-second active stretch."""
+    n = flags.size
+    if n == 0 or not live.any():
+        return 0.0, 0.0
+    w = min(n, max(1, int(round(win_s / hop_s))))
+    cs_f = np.concatenate([[0.0], np.cumsum(flags.astype(np.float64))])
+    cs_l = np.concatenate([[0.0], np.cumsum(live.astype(np.float64))])
+    active_in_w = cs_l[w:] - cs_l[:-w]
+    flagged_in_w = cs_f[w:] - cs_f[:-w]
+    min_active = max(1.0, 0.35 * w)
+    valid = active_in_w >= min_active
+    if not valid.any():
+        return float(np.mean(flags[live])), 0.0
+    shares = np.where(valid, flagged_in_w / np.maximum(active_in_w, 1.0), -1.0)
+    idx = int(np.argmax(shares))
+    return float(shares[idx]), round(idx * hop_s, 1)
+
+
+def _acting_profile(source, card: str) -> tuple[float, float, float]:
+    """(whole_share, peak_15s_share, peak_at_s) where the card's fix cuts >1 dB."""
+    def make() -> tuple[float, float, float]:
         from .. import catalog
         from ..render import render
         from ..settings import Settings
@@ -151,15 +196,404 @@ def acting_share(source, card: str) -> float:
         n = int(_ACT_FRAME_S * r.sr)
         k = xb.shape[0] // n
         if k == 0:
-            return 0.0
+            return 0.0, 0.0, 0.0
         fx = np.mean(xb[:k * n].reshape(k, n, -1) ** 2, axis=(1, 2))
         fk = np.mean((xb - rb)[:k * n].reshape(k, n, -1) ** 2, axis=(1, 2))
         live = fx > np.max(fx) * 1e-5
         if not live.any():
-            return 0.0
-        cut = 10.0 * np.log10((fx[live] + 1e-30) / (fk[live] + 1e-30))
-        return float(np.mean(cut > _ACT_DB))
-    return source._remember(("detect", "acting", card), make)
+            return 0.0, 0.0, 0.0
+        cut = 10.0 * np.log10((fx + 1e-30) / (fk + 1e-30))
+        hit = (cut > _ACT_DB) & live
+        whole = float(np.mean(hit[live]))
+        peak, at_s = _worst_window(hit, live, _ACT_FRAME_S, win_s=15.0)
+        return whole, peak, at_s
+    return source._remember(("detect", "acting_profile", card), make)
+
+
+def acting_share(source, card: str) -> float:
+    """The share of the song (50 ms frames with sound) where the card's fix,
+    at full strength, cuts more than 1 dB of its band. Worked out once."""
+    return _acting_profile(source, card)[0]
+
+
+def acting_peak(source, card: str) -> tuple[float, float]:
+    """(peak_15s_share, peak_at_s) for the worst 15-second section."""
+    _, peak, at_s = _acting_profile(source, card)
+    return peak, at_s
+
+
+def _mid_shimmer_flicker_profile(x: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Rapid 1.0-4.5 kHz narrowband metallic flicker branch (transient-rejected)."""
+    from scipy import signal as ss
+    from scipy.ndimage import median_filter
+
+    hi = min(SHIMMER_BAND_HZ[1], 0.45 * sr)
+    if hi <= SHIMMER_BAND_HZ[0] + 500.0:
+        return 0.0, 0.0, 0.0
+    nper, hop = 1024, 512
+    if x.shape[0] < nper * 4:
+        return 0.0, 0.0, 0.0
+    P: Optional[np.ndarray] = None
+    f = None
+    for ch in range(x.shape[1]):
+        f, _, Z = ss.stft(np.ascontiguousarray(x[:, ch]), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        p = (np.abs(Z) ** 2).astype(np.float64)
+        P = p if P is None else np.maximum(P, p)
+    assert f is not None and P is not None
+    band = (f >= SHIMMER_BAND_HZ[0]) & (f <= hi)
+    if int(band.sum()) < 16 or P.shape[1] < 4:
+        return 0.0, 0.0, 0.0
+    Pb = P[band]
+    band_e = Pb.mean(axis=0)
+    ref_e = float(np.percentile(band_e, 90))
+    if ref_e <= 1e-16:
+        return 0.0, 0.0, 0.0
+    live = band_e > (ref_e * 10.0 ** (-35.0 / 10.0))
+    if not live.any():
+        return 0.0, 0.0, 0.0
+    P_db = 10.0 * np.log10(Pb + 1e-20)
+    loc = median_filter(P_db, size=(11, 1), mode="nearest")
+    excess = P_db[:, 1:] - loc[:, 1:]
+    flicker = np.abs(np.diff(P_db, axis=1))
+    med_flk = np.median(flicker, axis=0)
+    cells = (excess >= 9.0) & (flicker >= 5.0) & (med_flk[None, :] < 4.0)
+    cell_frac = cells.mean(axis=0)
+    live1 = live[1:]
+    hit = (cell_frac >= 0.045) & live1
+    if not live1.any():
+        return 0.0, 0.0, 0.0
+    whole = float(np.mean(hit[live1]))
+    peak, at_s = _worst_window(hit, live1, hop / float(sr), win_s=15.0)
+    return whole, peak, at_s
+
+
+def _mid_shimmer_comb_profile(x: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Sustained 1.0-4.5 kHz narrowband metallic comb roughness branch (Mid + Side)."""
+    from scipy import signal as ss
+
+    from ..repair.sheen import _log_power_floor_db
+
+    hi = min(SHIMMER_BAND_HZ[1], 0.45 * sr)
+    if hi <= SHIMMER_BAND_HZ[0] + 500.0:
+        return 0.0, 0.0, 0.0
+    nper, hop = 2048, 512
+    if x.shape[0] < nper * 4:
+        return 0.0, 0.0, 0.0
+    f = np.fft.rfftfreq(nper, 1.0 / sr)
+    band = (f >= SHIMMER_BAND_HZ[0]) & (f <= hi)
+    fb = f[band]
+    if fb.size < 32:
+        return 0.0, 0.0, 0.0
+    dt = hop / float(sr)
+    a_p = float(np.exp(-dt / 0.030))
+
+    def _chan_rough(sig: np.ndarray, thr_db: float,
+                    ref_e: Optional[float] = None) -> tuple[np.ndarray, np.ndarray, float]:
+        _, _, Z = ss.stft(np.ascontiguousarray(sig), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        P = (Z.real[band] ** 2 + Z.imag[band] ** 2).astype(np.float32)
+        band_e = P.mean(axis=0)
+        own_ref = float(np.percentile(band_e, 90))
+        peak_ref = own_ref if ref_e is None else max(own_ref, ref_e)
+        if peak_ref <= 1e-18:
+            return np.zeros(P.shape[1], dtype=np.float32), np.zeros(P.shape[1], dtype=bool), own_ref
+        live = band_e > (peak_ref * 10.0 ** (-35.0 / 10.0))
+        P_sm = ss.lfilter([1.0 - a_p], [1.0, -a_p], P, axis=1).astype(np.float32)
+        P_db = 10.0 * np.log10(np.maximum(P_sm, 1e-20))
+        floor_db = _log_power_floor_db(P_sm, fb, half_oct_exp=0.32)
+        ex = P_db - floor_db
+        rough = np.maximum(0.0, ex - thr_db).mean(axis=0)
+        return rough, live, own_ref
+
+    x64 = x.astype(np.float64, copy=False)
+    if x64.shape[1] >= 2:
+        mid = 0.5 * (x64[:, 0] + x64[:, 1])
+        side = 0.5 * (x64[:, 0] - x64[:, 1])
+        rm, lm, me = _chan_rough(mid, 6.8)
+        rs, ls, _ = _chan_rough(side, 5.5, ref_e=me * 0.04)
+        rough = np.maximum(rm * 0.85, np.where(ls, rs, 0.0))
+        live = lm
+    else:
+        rough, live, _ = _chan_rough(x64[:, 0], 6.8)
+
+    if not live.any():
+        return 0.0, 0.0, 0.0
+    hit = (rough >= 0.22) & live
+    whole = float(np.mean(hit[live]))
+    peak, at_s = _worst_window(hit, live, dt, win_s=15.0)
+    return whole, peak, at_s
+
+
+def shimmer_profile(source) -> tuple[float, float, float]:
+    """(whole_share, peak_15s_share, peak_at_s) of midrange (1.0-4.5 kHz)
+    metallic shimmer comb roughness or flicker, reporting whichever dominates."""
+    def make() -> tuple[float, float, float]:
+        x = np.asarray(source.audio, dtype=np.float32)
+        x = x[:, None] if x.ndim == 1 else x
+        flk = _mid_shimmer_flicker_profile(x, source.sr)
+        cmb = _mid_shimmer_comb_profile(x, source.sr)
+        return max((flk, cmb), key=lambda t: (t[0], t[1]))
+    return source._remember(("detect", "shimmer_profile"), make)
+
+
+def _sheen_flicker_profile(x: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Rapid 5-12 kHz narrowband flicker branch (excess >= 9 dB & flicker >= 5 dB)."""
+    from scipy import signal as ss
+    from scipy.ndimage import median_filter
+
+    hi = min(SHEEN_BAND_HZ[1], 0.45 * sr)
+    if hi <= SHEEN_BAND_HZ[0] + 500.0:
+        return 0.0, 0.0, 0.0
+    nper, hop = 1024, 512
+    if x.shape[0] < nper * 4:
+        return 0.0, 0.0, 0.0
+    P: Optional[np.ndarray] = None
+    f = None
+    for ch in range(x.shape[1]):
+        f, _, Z = ss.stft(np.ascontiguousarray(x[:, ch]), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        p = (np.abs(Z) ** 2).astype(np.float64)
+        P = p if P is None else np.maximum(P, p)
+    assert f is not None and P is not None
+    band = (f >= SHEEN_BAND_HZ[0]) & (f <= hi)
+    if int(band.sum()) < 16 or P.shape[1] < 4:
+        return 0.0, 0.0, 0.0
+    Pb = P[band]
+    band_e = Pb.mean(axis=0)
+    ref_e = float(np.percentile(band_e, 90))
+    if ref_e <= 1e-16:
+        return 0.0, 0.0, 0.0
+    live = band_e > (ref_e * 10.0 ** (-35.0 / 10.0))
+    if not live.any():
+        return 0.0, 0.0, 0.0
+    P_db = 10.0 * np.log10(Pb + 1e-20)
+    loc = median_filter(P_db, size=(11, 1), mode="nearest")
+    excess = P_db[:, 1:] - loc[:, 1:]
+    flicker = np.abs(np.diff(P_db, axis=1))
+    cells = (excess >= 9.0) & (flicker >= 5.0)
+    cell_frac = cells.mean(axis=0)
+    live1 = live[1:]
+    hit = (cell_frac >= 0.045) & live1
+    if not live1.any():
+        return 0.0, 0.0, 0.0
+    whole = float(np.mean(hit[live1]))
+    peak, at_s = _worst_window(hit, live1, hop / float(sr), win_s=15.0)
+    return whole, peak, at_s
+
+
+def _sheen_roughness_profile(x: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Sustained 2-12 kHz metallic comb roughness branch (Mid + Side).
+
+    Catches codec-smoothed and vocoder metallic sheen where narrowband comb
+    peaks persist above the local critical-band floor without rapid 10 ms
+    frame-to-frame flicker. Calibrated on assets/reference/ clean masters
+    (< 2 % whole, < 7 % peak) vs metallic AI renders and planted combs."""
+    from scipy import signal as ss
+
+    from ..repair.sheen import _log_power_floor_db
+
+    hi = min(SHEEN_COMB_BAND_HZ[1], 0.45 * sr)
+    if hi <= SHEEN_COMB_BAND_HZ[0] + 1000.0:
+        return 0.0, 0.0, 0.0
+    nper, hop = 2048, 512
+    if x.shape[0] < nper * 4:
+        return 0.0, 0.0, 0.0
+    f = np.fft.rfftfreq(nper, 1.0 / sr)
+    band = (f >= SHEEN_COMB_BAND_HZ[0]) & (f <= hi)
+    fb = f[band]
+    if fb.size < 32:
+        return 0.0, 0.0, 0.0
+    dt = hop / float(sr)
+    a_p = float(np.exp(-dt / 0.030))
+    hi_sub = fb >= 3500.0
+    if int(hi_sub.sum()) < 16:
+        hi_sub = np.ones(fb.size, dtype=bool)
+
+    def _chan_rough(sig: np.ndarray, thr_db: float,
+                    ref_e: Optional[float] = None) -> tuple[np.ndarray, np.ndarray, float]:
+        _, _, Z = ss.stft(np.ascontiguousarray(sig), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        P = (Z.real[band] ** 2 + Z.imag[band] ** 2).astype(np.float32)
+        band_e = P.mean(axis=0)
+        own_ref = float(np.percentile(band_e, 90))
+        peak_ref = own_ref if ref_e is None else max(own_ref, ref_e)
+        if peak_ref <= 1e-18:
+            return np.zeros(P.shape[1], dtype=np.float32), np.zeros(P.shape[1], dtype=bool), own_ref
+        live = band_e > (peak_ref * 10.0 ** (-35.0 / 10.0))
+        P_sm = ss.lfilter([1.0 - a_p], [1.0, -a_p], P, axis=1).astype(np.float32)
+        P_db = 10.0 * np.log10(np.maximum(P_sm, 1e-20))
+        floor_db = _log_power_floor_db(P_sm, fb, half_oct_exp=0.32)
+        ex = P_db - floor_db
+        rough = np.maximum(0.0, ex[hi_sub] - thr_db).mean(axis=0)
+        return rough, live, own_ref
+
+    x64 = x.astype(np.float64, copy=False)
+    if x64.shape[1] >= 2:
+        mid = 0.5 * (x64[:, 0] + x64[:, 1])
+        side = 0.5 * (x64[:, 0] - x64[:, 1])
+        rm, lm, me = _chan_rough(mid, 5.5)
+        rs, ls, _ = _chan_rough(side, 4.5, ref_e=me * 0.04)
+        rough = np.maximum(rm * 0.75, np.where(ls, rs, 0.0))
+        live = lm
+    else:
+        rough, live, _ = _chan_rough(x64[:, 0], 5.5)
+
+    if not live.any():
+        return 0.0, 0.0, 0.0
+    hit = (rough >= 0.20) & live
+    whole = float(np.mean(hit[live]))
+    peak, at_s = _worst_window(hit, live, dt, win_s=15.0)
+    return whole, peak, at_s
+
+
+def _sheen_shelf_profile(x: np.ndarray, sr: int) -> tuple[float, float, float]:
+    """Sustained glassy/metallic 6.5-12 kHz sheen shelf branch.
+
+    Catches broadband glassy AI sheen shelves where sustained 6.5-12 kHz PSD
+    sits >= +3 dB above the 1.8-4.2 kHz musical core while staying spectrally
+    dense (flatness >= 0.36). Calibrated on commercial reference masters
+    (< 2 % whole, <= 7 % peak) and bright clean drums (< 2 %) while flagging
+    heavy real-world metallic sheen shelves (> 20 % whole, 40-80 % peak).
+    """
+    from scipy import signal as ss
+
+    nper, hop = 2048, 512
+    hi = min(12200.0, 0.47 * sr)
+    if x.shape[0] < nper * 4 or hi < 9000.0:
+        return 0.0, 0.0, 0.0
+    f = np.fft.rfftfreq(nper, 1.0 / sr)
+    x64 = x.astype(np.float64, copy=False)
+    mid = 0.5 * (x64[:, 0] + x64[:, 1]) if x64.shape[1] >= 2 else x64[:, 0]
+    _, _, Z = ss.stft(np.ascontiguousarray(mid), fs=sr,
+                      window="hann", nperseg=nper, noverlap=nper - hop)
+    P = (Z.real ** 2 + Z.imag ** 2).astype(np.float32)
+
+    m_core = (f >= 1800.0) & (f < 4200.0)
+    m_sheen = (f >= 6500.0) & (f <= hi)
+    m_band = (f >= 1500.0) & (f <= hi)
+    if int(m_core.sum()) < 8 or int(m_sheen.sum()) < 8:
+        return 0.0, 0.0, 0.0
+
+    band_e = P[m_band].mean(axis=0)
+    peak_ref = float(np.percentile(band_e, 90))
+    if peak_ref <= 1e-18:
+        return 0.0, 0.0, 0.0
+    live = band_e > (peak_ref * 10.0 ** (-35.0 / 10.0))
+    if not live.any():
+        return 0.0, 0.0, 0.0
+
+    dt = hop / float(sr)
+    a_sh = float(np.exp(-dt / 0.080))
+    e_core = ss.lfilter([1.0 - a_sh], [1.0, -a_sh], P[m_core].mean(axis=0)).astype(np.float32)
+    e_sheen = ss.lfilter([1.0 - a_sh], [1.0, -a_sh], P[m_sheen].mean(axis=0)).astype(np.float32)
+
+    P_sh = np.maximum(P[m_sheen], 1e-20)
+    flat_raw = np.exp(np.mean(np.log(P_sh), axis=0)) / np.maximum(np.mean(P_sh, axis=0), 1e-20)
+    flat_s = ss.lfilter([1.0 - a_sh], [1.0, -a_sh], flat_raw).astype(np.float32)
+
+    tilt_db = 10.0 * np.log10((e_sheen + 1e-20) / (e_core + 1e-20))
+    sheen_ref = float(np.percentile(e_sheen, 95))
+    sheen_live = live & (e_sheen > max(sheen_ref * 1e-3, peak_ref * 1e-4))
+    hit = sheen_live & (tilt_db >= 3.0) & (flat_s >= 0.36)
+    whole = float(np.mean(hit[live]))
+    peak, at_s = _worst_window(hit, live, dt, win_s=15.0)
+    return whole, peak, at_s
+
+
+def sheen_profile(source) -> tuple[float, float, float]:
+    """(whole_share, peak_15s_share, peak_at_s) of high-band (5-12.5 kHz)
+    metallic sheen or flicker, reporting whichever signal dominates."""
+    def make() -> tuple[float, float, float]:
+        x = np.asarray(source.audio, dtype=np.float32)
+        x = x[:, None] if x.ndim == 1 else x
+        flk = _sheen_flicker_profile(x, source.sr)
+        rgh = _sheen_roughness_profile(x, source.sr)
+        shf = _sheen_shelf_profile(x, source.sr)
+        return max((flk, rgh, shf), key=lambda t: (t[0], t[1]))
+    return source._remember(("detect", "sheen_profile"), make)
+
+
+def phasiness_profile(source) -> tuple[float, float, float]:
+    """(whole_share, peak_15s_share, peak_at_s) of high-band (3-12 kHz)
+    Side-channel phase-coherence collapse and comb chatter on decaying frames.
+
+    Measures single-frame Side-share jump on falling vs rising bins (so clean
+    wide stereo mixes keep contrast near zero, while phase-scrambled tails dump
+    Mid energy into Side during decays) alongside severe Side narrowband comb
+    spikes in decaying tails. Mono input returns (0, 0, 0)."""
+    def make() -> tuple[float, float, float]:
+        from scipy import signal as ss
+
+        from ..repair.sheen import _log_power_floor_db
+
+        sr = source.sr
+        x = np.asarray(source.audio, dtype=np.float64)
+        if x.ndim < 2 or x.shape[1] < 2:
+            return 0.0, 0.0, 0.0
+        hi = min(PHASINESS_BAND_HZ[1], 0.45 * sr)
+        if hi <= PHASINESS_BAND_HZ[0] + 1000.0:
+            return 0.0, 0.0, 0.0
+        nper, hop = 2048, 512
+        if x.shape[0] < nper * 4:
+            return 0.0, 0.0, 0.0
+        f = np.fft.rfftfreq(nper, 1.0 / sr)
+        band = (f >= PHASINESS_BAND_HZ[0]) & (f <= hi)
+        fb = f[band]
+        if fb.size < 32:
+            return 0.0, 0.0, 0.0
+        dt = hop / float(sr)
+
+        _, _, L = ss.stft(np.ascontiguousarray(x[:, 0]), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        _, _, R = ss.stft(np.ascontiguousarray(x[:, 1]), fs=sr,
+                          window="hann", nperseg=nper, noverlap=nper - hop)
+        L, R = L[band], R[band]
+        if L.shape[1] < 4:
+            return 0.0, 0.0, 0.0
+        pL = (L.real ** 2 + L.imag ** 2).astype(np.float32)
+        pR = (R.real ** 2 + R.imag ** 2).astype(np.float32)
+        pTot = pL + pR
+        S = L - R
+        pS = (S.real ** 2 + S.imag ** 2).astype(np.float32)
+        s_share = pS / np.maximum(2.0 * pTot, 1e-20)
+
+        band_e = pTot.mean(axis=0)
+        peak_ref = float(np.percentile(band_e, 90))
+        if peak_ref <= 1e-18:
+            return 0.0, 0.0, 0.0
+        live = band_e > (peak_ref * 10.0 ** (-35.0 / 10.0))
+
+        mag = np.sqrt(pTot)
+        falling = mag[:, 1:] < mag[:, :-1] * (10.0 ** (-0.5 / 20.0))
+        rising = mag[:, 1:] >= mag[:, :-1] * (10.0 ** (0.2 / 20.0))
+        s1 = s_share[:, 1:]
+        fc = falling.sum(axis=0)
+        rc = rising.sum(axis=0)
+        valid = live[1:] & (fc >= 16) & (rc >= 16)
+        if not valid.any():
+            return 0.0, 0.0, 0.0
+
+        m_fall = np.where(fc > 0, (s1 * falling).sum(axis=0) / np.maximum(fc, 1), 0.0)
+        m_rise = np.where(rc > 0, (s1 * rising).sum(axis=0) / np.maximum(rc, 1), 0.0)
+        jump = np.maximum(0.0, m_fall - m_rise)
+
+        a_p = float(np.exp(-dt / 0.025))
+        pS_sm = ss.lfilter([1.0 - a_p], [1.0, -a_p], pS, axis=1).astype(np.float32)
+        pS_db = 10.0 * np.log10(np.maximum(pS_sm, 1e-20))
+        s_floor = _log_power_floor_db(pS_sm, fb, half_oct_exp=0.30)
+        s_ex = np.maximum(0.0, pS_db[:, 1:] - s_floor[:, 1:] - 5.5)
+        tail_comb = np.where(
+            fc > 0,
+            (s_ex * falling * (s1 > 0.15)).sum(axis=0) / np.maximum(fc, 1),
+            0.0,
+        )
+
+        hit = ((jump >= 0.155) | (tail_comb >= 0.22)) & valid
+        whole = float(np.mean(hit[valid]))
+        peak, at_s = _worst_window(hit, valid, dt, win_s=15.0)
+        return whole, peak, at_s
+    return source._remember(("detect", "phasiness_profile"), make)
 
 
 def grain_windows(source):
@@ -223,6 +657,23 @@ def grain_db(windows) -> Optional[float]:
     return -10.0 * float(np.log10(max(1e-6, 1.0 - share)))
 
 
+def grain_peak(source) -> tuple[float, float]:
+    """(worst_db, at_s) across loud centre-vocal 15 s stretches."""
+    wins = grain_windows(source)
+    if not wins:
+        return 0.0, 0.0
+    indexed = [(i, x) for i, x in enumerate(wins) if x[1] >= GRAIN_LOUD_DB]
+    if not indexed:
+        return 0.0, 0.0
+    mid = float(np.median([x[0] for _, x in indexed]))
+    vocal_wins = [(i, x) for i, x in indexed if x[0] >= mid]
+    if not vocal_wins:
+        vocal_wins = indexed
+    best_i, best_x = max(vocal_wins, key=lambda pair: pair[1][2])
+    db = -10.0 * float(np.log10(max(1e-6, 1.0 - best_x[2])))
+    return round(db, 1), round(best_i * GRAIN_WINDOW_S, 1)
+
+
 def grain(source) -> Reading:
     v = grain_db(grain_windows(source))
     if v is None or GRAIN_SOME_DB is None:
@@ -240,9 +691,27 @@ def harshness(source) -> Reading:
     return Reading(round(100 * share, 1), "%", _level(share, HARSHNESS_SOME, HARSHNESS_A_LOT))
 
 
+def shimmer(source) -> Reading:
+    share = shimmer_profile(source)[0]
+    return Reading(round(100 * share, 1), "%", _level(share, SHIMMER_SOME, SHIMMER_A_LOT))
+
+
+def sheen(source) -> Reading:
+    share = sheen_profile(source)[0]
+    return Reading(round(100 * share, 1), "%", _level(share, SHEEN_SOME, SHEEN_A_LOT))
+
+
+def phasiness(source) -> Reading:
+    share = phasiness_profile(source)[0]
+    return Reading(round(100 * share, 1), "%", _level(share, PHASINESS_SOME, PHASINESS_A_LOT))
+
+
 # The slow detectors, in the order the job runs them, with what each
 # finding says.
 SLOW = (
+    ("shimmer", shimmer, "Metallic shimmer wash rides in the mids ({v:.0f} % of the song)"),
+    ("sheen", sheen, "Glassy sheen or fizz rides on the highs ({v:.0f} % of the song)"),
+    ("phasiness", phasiness, "Swirly, phasey tails appear in the highs ({v:.0f} % of the song)"),
     ("grain", grain, "Sharp grain rides on the voice ({v:.1f} dB in 4-8 kHz)"),
     ("sibilance", sibilance, "Harsh \u201cs\u201d sounds stick out {v:.0f} % of the song"),
     ("harshness", harshness, "The 2-5 kHz range sticks out {v:.0f} % of the song"),

@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Shimmer — Simple A/B Compare</title>
+<style>
+  :root {
+    --bg: #0c0e13;
+    --panel: #141821;
+    --panel-2: #1a202c;
+    --border: #262e3f;
+    --text: #eef1f6;
+    --muted: #8b95a7;
+    --accent: #f5a524;
+    --accent-dim: rgba(245, 165, 36, 0.14);
+    --removed: #f0526b;
+    --removed-dim: rgba(240, 82, 107, 0.14);
+    --orig: #8ea3c1;
+    --orig-dim: rgba(142, 163, 193, 0.14);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 28px 18px 48px;
+  }
+  .wrap { width: 100%; max-width: 820px; }
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 20px;
+  }
+  .brand {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 18px;
+    letter-spacing: 0.08em;
+    font-weight: 700;
+    color: var(--accent);
+  }
+  .brand span {
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .hdr-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 13px;
+    color: var(--muted);
+  }
+  .hdr-actions label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .hdr-actions select {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 4px 8px;
+    font-size: 12px;
+    cursor: pointer;
+  }
+  .hdr-actions a {
+    color: var(--muted);
+    text-decoration: none;
+    border-bottom: 1px dotted var(--border);
+  }
+  .hdr-actions a:hover { color: var(--text); }
+
+  .tracks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .track-btn {
+    text-align: left;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 13px;
+    color: var(--text);
+    cursor: pointer;
+    transition: border-color 0.15s, background 0.15s;
+  }
+  .track-btn:hover { border-color: #3d4861; background: var(--panel-2); }
+  .track-btn.active {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .track-num {
+    font-size: 11px;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+  .track-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 22px;
+  }
+  .now-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 6px;
+  }
+  .now-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 700;
+  }
+  .meta-pill {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .now-note {
+    margin: 0 0 18px;
+    font-size: 13px;
+    color: var(--muted);
+    line-height: 1.45;
+  }
+
+  .switcher {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+  .arm-btn {
+    position: relative;
+    background: var(--panel-2);
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 14px;
+    color: var(--text);
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.12s, background 0.12s, transform 0.08s;
+  }
+  .arm-btn:hover { border-color: #465370; }
+  .arm-btn:active { transform: scale(0.99); }
+  .arm-btn .kbd {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    font-size: 11px;
+    color: var(--muted);
+    background: rgba(255, 255, 255, 0.05);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: ui-monospace, monospace;
+  }
+  .arm-btn .arm-name {
+    font-size: 16px;
+    font-weight: 700;
+    display: block;
+    margin-top: 2px;
+  }
+  .arm-btn .arm-sub {
+    font-size: 12px;
+    color: var(--muted);
+    display: block;
+    margin-top: 4px;
+  }
+  .arm-btn.active.kind-orig {
+    border-color: var(--orig);
+    background: var(--orig-dim);
+  }
+  .arm-btn.active.kind-fix {
+    border-color: var(--accent);
+    background: var(--accent-dim);
+  }
+  .arm-btn.active.kind-fix .arm-name { color: var(--accent); }
+  .arm-btn.active.kind-rem {
+    border-color: var(--removed);
+    background: var(--removed-dim);
+  }
+  .arm-btn.active.kind-rem .arm-name { color: var(--removed); }
+
+  .wave-wrap {
+    position: relative;
+    height: 76px;
+    background: #0b0e14;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+    margin-bottom: 14px;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  .transport {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .t-left, .t-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .btn-play {
+    background: var(--accent);
+    color: #111;
+    border: none;
+    border-radius: 9px;
+    padding: 10px 20px;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 112px;
+  }
+  .btn-play:hover { filter: brightness(1.08); }
+  .btn-play:disabled { opacity: 0.45; cursor: default; }
+  .btn-sec {
+    background: var(--panel-2);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 9px 13px;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  .btn-sec:hover { border-color: #465370; }
+  .btn-sec.on { border-color: var(--accent); color: var(--accent); }
+  .time {
+    font-family: ui-monospace, monospace;
+    font-size: 13px;
+    color: var(--muted);
+    min-width: 96px;
+  }
+  .status {
+    margin-top: 12px;
+    font-size: 12px;
+    color: var(--muted);
+    min-height: 16px;
+  }
+  .hints {
+    margin-top: 14px;
+    font-size: 12px;
+    color: var(--muted);
+    text-align: center;
+  }
+  .hints code {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: var(--text);
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>SHIMMER</h1>
+      <span>Simple A/B Compare</span>
+    </div>
+    <div class="hdr-actions">
+      <select id="groupFilter" title="Filter comparison sets"></select>
+      <label title="Hide labels until you want to peek">
+        <input type="checkbox" id="blindToggle" />
+        Blind labels
+      </label>
+      <a href="/static/ab/">Full dev bench</a>
+    </div>
+  </header>
+
+  <div id="tracks" class="tracks"></div>
+
+  <div class="card">
+    <div class="now-head">
+      <h2 id="nowTitle" class="now-title">Loading…</h2>
+      <span id="metaPill" class="meta-pill"></span>
+    </div>
+    <p id="nowNote" class="now-note"></p>
+
+    <div id="switcher" class="switcher"></div>
+
+    <div id="waveWrap" class="wave-wrap" title="Click anywhere to jump">
+      <canvas id="wave"></canvas>
+    </div>
+
+    <div class="transport">
+      <div class="t-left">
+        <button id="playBtn" class="btn-play" disabled>▶ Play</button>
+        <span id="timeLabel" class="time">0:00 / 0:00</span>
+      </div>
+      <div class="t-right">
+        <button id="loopBtn" class="btn-sec on" title="Loop clip">Loop: On</button>
+        <button id="prevBtn" class="btn-sec">← Prev</button>
+        <button id="nextBtn" class="btn-sec">Next →</button>
+      </div>
+    </div>
+    <div id="status" class="status"></div>
+  </div>
+
+  <div class="hints">
+    Shortcuts: <code>Space</code> Play / Pause · <code>1</code>–<code>6</code> Instant switch (zero gap)
+  </div>
+</div>
+
+<script>
+(() => {
+  const qs = new URLSearchParams(location.search);
+  const prefix = qs.get('prefix') || '';
+
+  const tracksEl = document.getElementById('tracks');
+  const nowTitle = document.getElementById('nowTitle');
+  const metaPill = document.getElementById('metaPill');
+  const nowNote = document.getElementById('nowNote');
+  const switcherEl = document.getElementById('switcher');
+  const playBtn = document.getElementById('playBtn');
+  const timeLabel = document.getElementById('timeLabel');
+  const loopBtn = document.getElementById('loopBtn');
+  const prevBtn = document.getElementById('prevBtn');
+  const nextBtn = document.getElementById('nextBtn');
+  const statusEl = document.getElementById('status');
+  const blindToggle = document.getElementById('blindToggle');
+  const groupFilter = document.getElementById('groupFilter');
+  const waveWrap = document.getElementById('waveWrap');
+  const canvas = document.getElementById('wave');
+  const ctx2d = canvas.getContext('2d');
+
+  let allSets = [];
+  let sets = [];
+  let currentIdx = 0;
+  let audioCtx = null;
+  let arms = []; // { id, label, sub, kind, buffer, gainNode, sourceNode }
+  let activeArmIdx = 0;
+  let duration = 0;
+  let isPlaying = false;
+  let loopOn = true;
+  let startTimeCtx = 0;
+  let offsetSec = 0;
+  let rafId = null;
+  let loadToken = 0;
+  let wavePeaks = [];
+
+  function fmt(sec) {
+    if (!Number.isFinite(sec) || sec < 0) return '0:00';
+    const m = Math.floor(sec / 60);
+    const s = Math.floor(sec % 60);
+    return `${m}:${String(s).padStart(2, '0')}`;
+  }
+
+  function prettyLabel(raw) {
+    const k = String(raw || '').toLowerCase();
+    if (k === 'original') return { label: 'Original Mix', sub: 'Full track', kind: 'orig', order: 0 };
+    if (k === 'stem-vocals') return { label: 'Vocals', sub: 'Isolated vocal stem', kind: 'fix', order: 10 };
+    if (k === 'stem-drums') return { label: 'Drums', sub: 'Isolated drum stem', kind: 'fix', order: 20 };
+    if (k === 'stem-other') return { label: 'Other', sub: 'Guitars & synths', kind: 'fix', order: 30 };
+    if (k === 'stem-bass') return { label: 'Bass', sub: 'Isolated bass stem', kind: 'fix', order: 40 };
+    if (k === 'stem-residual') return { label: 'Residual', sub: 'Leftover mix − stems', kind: 'rem', order: 50 };
+    if (k === 'band-low') return { label: 'Low (<1 kHz)', sub: 'Kick, bass, warmth', kind: 'fix', order: 10 };
+    if (k === 'band-mid') return { label: 'Mid (1–2.5 kHz)', sub: 'Body & main melody', kind: 'fix', order: 20 };
+    if (k === 'band-pres') return { label: 'Upper Mid (2.5–4.5k)', sub: 'Presence & bite', kind: 'fix', order: 30 };
+    if (k === 'band-hi') return { label: 'High (4.5–8 kHz)', sub: 'Sibilance & sheen', kind: 'fix', order: 40 };
+    if (k === 'band-air') return { label: 'Top (8–16 kHz)', sub: 'Glassy sheen & air', kind: 'fix', order: 50 };
+    if (k === 'heavy-mix') return { label: 'Current Heavy', sub: 'Full-mix sheen (-3.5 dB)', kind: 'fix', order: 10 };
+    if (k === 'stem-clean') return { label: 'Stem Clean', sub: 'Vocal shhh + drum wash', kind: 'fix', order: 20 };
+    if (k === 'stem-deep') return { label: 'Stem Wipe', sub: 'Max vocal + drum wipe', kind: 'fix', order: 30 };
+    if (k === 'deep-mix') return { label: 'Deep Full-Mix', sub: '2× full-mix sheen', kind: 'fix', order: 25 };
+    if (k === 'gentle') return { label: 'Gentle', sub: 'Subtle sheen cut', kind: 'fix', order: 10 };
+    if (k === 'strong') return { label: 'Strong', sub: 'Clear sheen cut', kind: 'fix', order: 20 };
+    if (k === 'heavy') return { label: 'Heavy', sub: 'Max sheen cut', kind: 'fix', order: 30 };
+    const m = k.match(/(sheen|amount|shimmer|phasiness)[-_]?(\d+)/);
+    if (m) {
+      const pct = Number(m[2]);
+      return {
+        label: `Cleaned ${pct}%`,
+        sub: pct >= 90 ? 'Full fix' : 'Medium fix',
+        kind: 'fix',
+        order: 10 + pct,
+      };
+    }
+    if (k === 'removed') return { label: 'What Was Removed', sub: 'Isolated sheen · 2× (+6 dB)', kind: 'rem', order: 999 };
+    return { label: raw, sub: '', kind: 'fix', order: 50 };
+  }
+
+  function ensureAudioCtx() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    return audioCtx;
+  }
+
+  function currentPos() {
+    if (!isPlaying || !audioCtx) return offsetSec;
+    let t = offsetSec + (audioCtx.currentTime - startTimeCtx);
+    if (duration > 0) {
+      if (loopOn) t = t % duration;
+      else t = Math.min(t, duration);
+    }
+    return t;
+  }
+
+  function stopNodes() {
+    for (const a of arms) {
+      if (a.sourceNode) {
+        try { a.sourceNode.onended = null; a.sourceNode.stop(); } catch (_) {}
+        try { a.sourceNode.disconnect(); } catch (_) {}
+        a.sourceNode = null;
+      }
+      if (a.gainNode) {
+        try { a.gainNode.disconnect(); } catch (_) {}
+        a.gainNode = null;
+      }
+    }
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
+  }
+
+  function applyGains(immediate = false) {
+    if (!audioCtx) return;
+    const now = audioCtx.currentTime;
+    arms.forEach((a, i) => {
+      if (!a.gainNode) return;
+      const target = i === activeArmIdx ? 1.0 : 0.0;
+      a.gainNode.gain.cancelScheduledValues(now);
+      if (immediate) a.gainNode.gain.setValueAtTime(target, now);
+      else a.gainNode.gain.setTargetAtTime(target, now, 0.006);
+    });
+  }
+
+  async function startPlay(fromSec = offsetSec) {
+    if (!arms.length || !duration) return;
+    const ctx = ensureAudioCtx();
+    if (ctx.state === 'suspended') await ctx.resume();
+    stopNodes();
+    offsetSec = Math.max(0, Math.min(duration - 0.02, fromSec));
+    const at = ctx.currentTime + 0.02;
+    startTimeCtx = at;
+    arms.forEach((a, i) => {
+      const src = ctx.createBufferSource();
+      src.buffer = a.buffer;
+      src.loop = loopOn;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(i === activeArmIdx ? 1.0 : 0.0, at);
+      src.connect(g);
+      g.connect(ctx.destination);
+      src.start(at, offsetSec);
+      a.sourceNode = src;
+      a.gainNode = g;
+      if (i === 0 && !loopOn) {
+        src.onended = () => {
+          if (isPlaying && !loopOn) {
+            isPlaying = false;
+            offsetSec = 0;
+            playBtn.textContent = '▶ Play';
+            drawWave();
+          }
+        };
+      }
+    });
+    isPlaying = true;
+    playBtn.textContent = '⏸ Pause';
+    tick();
+  }
+
+  function pausePlay() {
+    if (!isPlaying) return;
+    offsetSec = currentPos();
+    isPlaying = false;
+    stopNodes();
+    playBtn.textContent = '▶ Play';
+    drawWave();
+  }
+
+  function selectArm(idx) {
+    if (idx < 0 || idx >= arms.length) return;
+    activeArmIdx = idx;
+    renderSwitcher();
+    applyGains(false);
+    drawWave();
+    if (!isPlaying && arms.length) startPlay(offsetSec);
+  }
+
+  function computePeaks(buf, bars = 260) {
+    const ch0 = buf.getChannelData(0);
+    const step = Math.max(1, Math.floor(ch0.length / bars));
+    const out = [];
+    for (let i = 0; i < bars; i++) {
+      let mx = 0;
+      const start = i * step;
+      const end = Math.min(ch0.length, start + step);
+      for (let j = start; j < end; j += 4) {
+        const v = Math.abs(ch0[j]);
+        if (v > mx) mx = v;
+      }
+      out.push(mx);
+    }
+    return out;
+  }
+
+  function drawWave() {
+    const rect = waveWrap.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.max(100, Math.floor(rect.width * dpr));
+    const h = Math.max(40, Math.floor(rect.height * dpr));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    ctx2d.clearRect(0, 0, w, h);
+    const pos = currentPos();
+    const frac = duration > 0 ? Math.max(0, Math.min(1, pos / duration)) : 0;
+    const arm = arms[activeArmIdx];
+    const activeColor = !arm ? '#f5a524'
+      : arm.kind === 'orig' ? '#8ea3c1'
+      : arm.kind === 'rem' ? '#f0526b' : '#f5a524';
+
+    if (wavePeaks.length) {
+      const barW = w / wavePeaks.length;
+      const mid = h / 2;
+      for (let i = 0; i < wavePeaks.length; i++) {
+        const x = i * barW;
+        const bh = Math.max(2 * dpr, wavePeaks[i] * (h * 0.84));
+        const past = (i / wavePeaks.length) <= frac;
+        ctx2d.fillStyle = past ? activeColor : 'rgba(139, 149, 167, 0.28)';
+        ctx2d.fillRect(x, mid - bh / 2, Math.max(1, barW - 1 * dpr), bh);
+      }
+    }
+    const px = frac * w;
+    ctx2d.fillStyle = '#ffffff';
+    ctx2d.fillRect(px - 1 * dpr, 0, 2 * dpr, h);
+    timeLabel.textContent = `${fmt(pos)} / ${fmt(duration)}`;
+  }
+
+  function tick() {
+    drawWave();
+    if (isPlaying) rafId = requestAnimationFrame(tick);
+  }
+
+  function renderTracks() {
+    tracksEl.innerHTML = '';
+    sets.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.className = 'track-btn' + (i === currentIdx ? ' active' : '');
+      b.innerHTML = `<div class="track-num">Track ${i + 1} of ${sets.length}</div>
+                     <div class="track-title"></div>`;
+      b.querySelector('.track-title').textContent = s.title || s.id;
+      b.addEventListener('click', () => loadSet(i));
+      tracksEl.appendChild(b);
+    });
+  }
+
+  function renderSwitcher() {
+    const blind = blindToggle.checked;
+    switcherEl.innerHTML = '';
+    arms.forEach((a, i) => {
+      const b = document.createElement('button');
+      const kindCls = blind && a.kind !== 'rem' ? 'kind-fix' : `kind-${a.kind}`;
+      b.className = `arm-btn ${kindCls}` + (i === activeArmIdx ? ' active' : '');
+      const shownLabel = blind && a.kind !== 'rem' ? `Version ${String.fromCharCode(65 + i)}` : a.label;
+      const shownSub = blind && a.kind !== 'rem' ? 'Blind mode' : a.sub;
+      b.innerHTML = `<span class="kbd">${i + 1}</span>
+                     <span class="arm-name"></span>
+                     <span class="arm-sub"></span>`;
+      b.querySelector('.arm-name').textContent = shownLabel;
+      b.querySelector('.arm-sub').textContent = shownSub;
+      b.addEventListener('click', () => selectArm(i));
+      switcherEl.appendChild(b);
+    });
+  }
+
+  async function loadSet(idx) {
+    if (idx < 0 || idx >= sets.length) return;
+    const token = ++loadToken;
+    pausePlay();
+    currentIdx = idx;
+    offsetSec = 0;
+    duration = 0;
+    arms = [];
+    wavePeaks = [];
+    renderTracks();
+    switcherEl.innerHTML = '';
+    playBtn.disabled = true;
+    const s = sets[idx];
+    nowTitle.textContent = s.title || s.id;
+    metaPill.textContent = '';
+    nowNote.textContent = '';
+    statusEl.textContent = 'Loading audio…';
+    drawWave();
+
+    try {
+      const [mRes, rRes] = await Promise.all([
+        fetch(`/api/dev/ab/set/${encodeURIComponent(s.id)}`, { cache: 'no-store' }),
+        fetch(`/api/dev/ab/reveal/${encodeURIComponent(s.id)}`, { cache: 'no-store' }),
+      ]);
+      const manifest = await mRes.json();
+      const reveal = await rRes.json();
+      if (token !== loadToken) return;
+
+      nowTitle.textContent = manifest.title || s.id;
+      metaPill.textContent = manifest.level_matched
+        ? `Level-matched (${Number(manifest.matched_lufs).toFixed(1)} LUFS) · ${Math.round(manifest.seconds)} s`
+        : `${Math.round(manifest.seconds)} s`;
+      const tip = 'Click any button (or press 1–6) while playing to switch instantly at the exact same spot.';
+      nowNote.textContent = manifest.note ? `${manifest.note} ${tip}` : tip;
+
+      const answer = reveal.answer || {};
+      const toFetch = (manifest.arms || []).map((a) => {
+        const raw = answer[a.letter] || a.letter;
+        const meta = prettyLabel(raw);
+        return { ...meta, file: a.file, raw };
+      });
+      if (manifest.residual && manifest.residual.file) {
+        const rm = prettyLabel('removed');
+        toFetch.push({ ...rm, file: manifest.residual.file, raw: 'removed' });
+      }
+      toFetch.sort((a, b) => a.order - b.order);
+
+      const ctx = ensureAudioCtx();
+      const decoded = await Promise.all(toFetch.map(async (item) => {
+        const res = await fetch(`/api/dev/ab/audio/${encodeURIComponent(s.id)}/${encodeURIComponent(item.file)}`, { cache: 'no-store' });
+        const ab = await res.arrayBuffer();
+        const buf = await ctx.decodeAudioData(ab);
+        return { ...item, buffer: buf, gainNode: null, sourceNode: null };
+      }));
+      if (token !== loadToken) return;
+
+      arms = decoded;
+      activeArmIdx = 0;
+      duration = arms[0] ? arms[0].buffer.duration : 0;
+      wavePeaks = arms[0] ? computePeaks(arms[0].buffer) : [];
+      playBtn.disabled = false;
+      statusEl.textContent = 'Ready — press Play (or Space), then click any button to compare live.';
+      renderSwitcher();
+      drawWave();
+    } catch (e) {
+      if (token !== loadToken) return;
+      statusEl.textContent = `Could not load set: ${e.message}`;
+    }
+  }
+
+  playBtn.addEventListener('click', () => {
+    if (isPlaying) pausePlay();
+    else startPlay(offsetSec);
+  });
+  loopBtn.addEventListener('click', () => {
+    loopOn = !loopOn;
+    loopBtn.textContent = loopOn ? 'Loop: On' : 'Loop: Off';
+    loopBtn.classList.toggle('on', loopOn);
+    if (isPlaying) startPlay(currentPos());
+  });
+  prevBtn.addEventListener('click', () => loadSet((currentIdx - 1 + sets.length) % sets.length));
+  nextBtn.addEventListener('click', () => loadSet((currentIdx + 1) % sets.length));
+  blindToggle.addEventListener('change', () => renderSwitcher());
+
+  waveWrap.addEventListener('click', (ev) => {
+    if (!duration) return;
+    const rect = waveWrap.getBoundingClientRect();
+    const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
+    const target = frac * duration;
+    if (isPlaying) startPlay(target);
+    else { offsetSec = target; drawWave(); }
+  });
+
+  window.addEventListener('keydown', (ev) => {
+    if (ev.target && (ev.target.tagName === 'INPUT' || ev.target.tagName === 'TEXTAREA')) return;
+    if (ev.code === 'Space') {
+      ev.preventDefault();
+      if (isPlaying) pausePlay();
+      else startPlay(offsetSec);
+    } else if (ev.key >= '1' && ev.key <= '9') {
+      const idx = Number(ev.key) - 1;
+      if (idx < arms.length) selectArm(idx);
+    }
+  });
+  window.addEventListener('resize', drawWave);
+
+  function applyFilter(selectedPrefix) {
+    let list = selectedPrefix
+      ? allSets.filter((s) => String(s.id || '').startsWith(selectedPrefix))
+      : allSets.slice();
+    list.sort((a, b) => String(a.id).localeCompare(String(b.id)));
+    sets = list;
+    if (!sets.length) {
+      tracksEl.innerHTML = '';
+      nowTitle.textContent = 'No comparison sets found';
+      statusEl.textContent = 'Build a comparison set first or switch the filter to All sets.';
+      return;
+    }
+    renderTracks();
+    loadSet(0);
+  }
+
+  groupFilter.addEventListener('change', () => applyFilter(groupFilter.value));
+
+  async function init() {
+    try {
+      const res = await fetch('/api/dev/ab/sets');
+      const data = await res.json();
+      allSets = (data.sets || []).slice();
+
+      // Detect versioned comparison batches (e.g. "sheen-v3-", "sheen-v2-")
+      const counts = new Map();
+      for (const s of allSets) {
+        const m = String(s.id || '').match(/^([a-z]+-v\d+-)/i);
+        if (m) counts.set(m[1], (counts.get(m[1]) || 0) + 1);
+      }
+      const batches = Array.from(counts.keys()).sort((a, b) => b.localeCompare(a));
+
+      groupFilter.innerHTML = '';
+      if (prefix) {
+        const opt = document.createElement('option');
+        opt.value = prefix;
+        opt.textContent = `Filtered: ${prefix}`;
+        groupFilter.appendChild(opt);
+      }
+      batches.forEach((p, idx) => {
+        if (p === prefix) return;
+        const opt = document.createElement('option');
+        opt.value = p;
+        const cleanName = p.replace(/-$/, '').toUpperCase();
+        opt.textContent = idx === 0
+          ? `Latest: ${cleanName} (${counts.get(p)})`
+          : `${cleanName} (${counts.get(p)})`;
+        groupFilter.appendChild(opt);
+      });
+      const allOpt = document.createElement('option');
+      allOpt.value = '';
+      allOpt.textContent = `All sets (${allSets.length})`;
+      groupFilter.appendChild(allOpt);
+
+      const initial = prefix || (batches.length ? batches[0] : '');
+      groupFilter.value = initial;
+      applyFilter(initial);
+    } catch (e) {
+      nowTitle.textContent = 'Could not reach Shimmer server';
+      statusEl.textContent = e.message;
+    }
+  }
+  init();
+})();
+</script>
+</body>
+</html>

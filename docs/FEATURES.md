@@ -62,12 +62,14 @@ flowchart TD
   B --> C["Resample: only for the 16-bit release copies, to 44.1 kHz"]
   C --> D["De-click: Clicks and crackle (command line only in 2.0.0)"]
   D --> E["Notch filter: Fixed tones"]
-  E --> F["Spectral de-noise: Shimmer"]
+  E --> F0["Mid-shimmer cleaner: Shimmer (1-4.5 kHz)"]
+  F0 --> F["Spectral de-noise: High Sheen (5-12.5 kHz)"]
   F --> F2["Voice de-noise: Vocal grain"]
   F2 --> G["De-esser: Sibilance"]
   G --> H["Dynamic EQ, 2-5 kHz: Harshness"]
   H --> I["Dynamic EQ, 200-500 Hz: Low-mid build-up"]
-  I --> J{"Mastering on?"}
+  I --> I2["Phase stabilizer: Phasiness (2.5-12 kHz)"]
+  I2 --> J{"Mastering on?"}
   J -- yes --> K["Tone curve: Standard tone EQ, Built-in target, or reference-track match"]
   J -- no --> L
   K --> L["Parametric EQ: your bands and Suggested EQ moves"]

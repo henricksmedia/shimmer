@@ -478,6 +478,29 @@ def build(set_id: str, title: str, arms: List[Any], sr: int,
                 f"the residual asks for {la!r} minus {lb!r}, but the arms are "
                 + ", ".join(repr(r["true_label"]) for r in rows)) from None
         a, b = matched[ia][1], matched[ib][1]
+        # Level-matching turns down the louder arm by a fraction of a dB when a
+        # cleanup pass removes high-band noise or sheen. Subtracting two arms
+        # scaled by DIFFERENT gains leaks `(g_a - g_b) * entire_song` into the
+        # residual — making "What was removed" sound like the whole song even
+        # when the cleaner left the music untouched. For "removed" residuals,
+        # compare at a single shared gain when that nulls better (unity-gain
+        # cleanup); fall back to the level-matched pair when one arm truly had
+        # broadband makeup gain (e.g. a louder master).
+        if residual_kind != "eq" and abs(gains[ia] - gains[ib]) > 1e-6:
+            shared = 10.0 ** (min(gains[ia], gains[ib]) / 20.0)
+            au, bu = prepared[ia][1] * shared, prepared[ib][1] * shared
+            lag_u = align(au, bu, sr)
+            bu_al = (np.concatenate([np.zeros((lag_u,) + bu.shape[1:]), bu])[:len(au)]
+                     if lag_u > 0 else
+                     np.concatenate([bu[-lag_u:], np.zeros((len(au) - len(bu[-lag_u:]),) + bu.shape[1:])])
+                     if lag_u < 0 else bu)
+            lag_m = align(a, b, sr)
+            b_al = (np.concatenate([np.zeros((lag_m,) + b.shape[1:]), b])[:len(a)]
+                    if lag_m > 0 else
+                    np.concatenate([b[-lag_m:], np.zeros((len(a) - len(b[-lag_m:]),) + b.shape[1:])])
+                    if lag_m < 0 else b)
+            if float(np.mean((au[:len(bu_al)] - bu_al) ** 2)) < float(np.mean((a[:len(b_al)] - b_al) ** 2)):
+                a, b = au, bu
         lag = align(a, b, sr)
         if lag > 0:
             b = np.concatenate([np.zeros((lag,) + b.shape[1:]), b])[:len(a)]

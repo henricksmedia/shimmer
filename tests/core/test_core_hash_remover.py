@@ -149,7 +149,8 @@ def test_nothing_comes_before_a_hit():
 def test_the_preview_is_the_export_on_a_window(sr):
     x = _song(4.0, sr) + 0.02 * artifacts.make("hash_wide", int(4.0 * sr), sr)
     src = Source.from_array(x.astype(np.float32), sr)
-    s = Settings(fixes={"shimmer": 1.0}, auto=False, mastering=False, preserve_volume=False)
+    s = Settings(fixes={"sheen": 1.0}, fix_modes={"sheen": "flicker"},
+                 auto=False, mastering=False, preserve_volume=False)
     full = render(src, s).audio
     assert float(np.abs(full - x.astype(np.float32)).max()) > 1e-3     # it acted
     for w in ((0.0, 1.5), (1.337, 3.211), (2.5, 4.0)):
@@ -164,9 +165,9 @@ def test_the_preview_is_the_export_on_a_window(sr):
 def test_render_reports_it():
     x = _song(3.0)
     src = Source.from_array(x.astype(np.float32), SR)
-    r = render(src, Settings(fixes={"shimmer": 0.5}, auto=False, mastering=False,
-                             preserve_volume=False))
-    rep = r.report["fixes"]["shimmer"]
+    r = render(src, Settings(fixes={"sheen": 0.5}, fix_modes={"sheen": "flicker"},
+                             auto=False, mastering=False, preserve_volume=False))
+    rep = r.report["fixes"]["sheen"]
     assert rep["enabled"] and rep["tool"] == "hash_remover" and rep["amount"] == 0.5
 
 

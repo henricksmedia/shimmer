@@ -1,0 +1,388 @@
+/* Review Queue — Import a JSON queue of tracks and edit/trim/export them one by one. */
+
+.dropzone-actions {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.queue-top-btn .q-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 28px;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 11px;
+    font-weight: 600;
+    background: rgba(56, 189, 248, 0.18);
+    color: #7dd3fc;
+    margin-left: 4px;
+}
+
+/* Slim pinned Queue Bar inside .bento-top-stack */
+.queue-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 9px 14px;
+    border-radius: 12px;
+    background: rgba(18, 24, 36, 0.92);
+    border: 1px solid rgba(125, 211, 252, 0.25);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
+    font-size: 13px;
+}
+
+.queue-bar.is-done {
+    border-color: rgba(52, 211, 153, 0.45);
+    background: rgba(14, 32, 28, 0.92);
+}
+
+.qb-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    background: rgba(56, 189, 248, 0.16);
+    color: #7dd3fc;
+    white-space: nowrap;
+}
+
+.queue-bar.is-done .qb-pill {
+    background: rgba(52, 211, 153, 0.18);
+    color: #6ee7b7;
+}
+
+.qb-meta {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    flex: 1 1 200px;
+}
+
+.qb-title {
+    font-weight: 600;
+    color: var(--text, #eef1f6);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.qb-note {
+    font-size: 11.5px;
+    color: var(--muted, #94a3b8);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.qb-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.qb-folder-chk {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    color: var(--muted, #94a3b8);
+    cursor: pointer;
+    user-select: none;
+    padding: 3px 8px;
+    border-radius: 7px;
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.qb-folder-chk input {
+    margin: 0;
+}
+
+.qb-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--text, #eef1f6);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 0.12s, border-color 0.12s;
+}
+
+.qb-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.11);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.qb-btn:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.qb-btn.qb-primary {
+    background: rgba(56, 189, 248, 0.2);
+    border-color: rgba(56, 189, 248, 0.5);
+    color: #e0f2fe;
+}
+
+.queue-bar.is-done .qb-btn.qb-primary {
+    background: rgba(52, 211, 153, 0.22);
+    border-color: rgba(52, 211, 153, 0.55);
+    color: #d1fae5;
+}
+
+.qb-btn .ms {
+    font-size: 15px;
+}
+
+/* Review Queue Track Picker Modal */
+.queue-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1200;
+    background: rgba(6, 9, 15, 0.76);
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.queue-modal-backdrop[hidden] {
+    display: none;
+}
+
+.queue-modal {
+    width: 100%;
+    max-width: 740px;
+    max-height: 86vh;
+    display: flex;
+    flex-direction: column;
+    background: var(--surface, #131823);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55);
+    overflow: hidden;
+}
+
+.qm-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 18px 20px 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.qm-head h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 700;
+    color: var(--text, #eef1f6);
+}
+
+.qm-sub {
+    margin-top: 4px;
+    font-size: 12.5px;
+    color: var(--muted, #94a3b8);
+}
+
+.qm-close {
+    background: transparent;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--muted, #94a3b8);
+    border-radius: 8px;
+    width: 32px;
+    height: 32px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.qm-close:hover {
+    color: var(--text, #eef1f6);
+    border-color: rgba(255, 255, 255, 0.28);
+}
+
+.qm-folder-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 20px;
+    background: rgba(255, 255, 255, 0.025);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 12.5px;
+    color: var(--muted, #94a3b8);
+}
+
+.qm-folder-row code {
+    color: var(--text, #eef1f6);
+    font-size: 11.5px;
+    word-break: break-all;
+}
+
+.qm-error {
+    margin: 12px 20px 0;
+    padding: 10px 12px;
+    border-radius: 9px;
+    background: rgba(239, 68, 68, 0.14);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fecaca;
+    font-size: 12.5px;
+}
+
+.qm-list {
+    padding: 14px 20px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.qm-item {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 13px 15px;
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    transition: border-color 0.14s, background 0.14s;
+}
+
+.qm-item:hover {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(125, 211, 252, 0.32);
+}
+
+.qm-item.is-active {
+    border-color: rgba(56, 189, 248, 0.6);
+    background: rgba(56, 189, 248, 0.08);
+}
+
+.qm-item.is-done {
+    border-color: rgba(52, 211, 153, 0.35);
+    background: rgba(52, 211, 153, 0.05);
+}
+
+.qm-num {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.06);
+    color: var(--muted, #94a3b8);
+    font-size: 12px;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.qm-item.is-done .qm-num {
+    background: rgba(52, 211, 153, 0.2);
+    color: #6ee7b7;
+}
+
+.qm-item.is-active .qm-num {
+    background: rgba(56, 189, 248, 0.24);
+    color: #7dd3fc;
+}
+
+.qm-info {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.qm-title-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.qm-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--text, #eef1f6);
+}
+
+.qm-status {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07);
+    color: var(--muted, #94a3b8);
+}
+
+.qm-item.is-active .qm-status {
+    background: rgba(56, 189, 248, 0.22);
+    color: #7dd3fc;
+}
+
+.qm-item.is-done .qm-status {
+    background: rgba(52, 211, 153, 0.2);
+    color: #6ee7b7;
+}
+
+.qm-notes {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--muted, #94a3b8);
+    line-height: 1.4;
+}
+
+.qm-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: 7px;
+}
+
+.qm-chip {
+    font-size: 11px;
+    padding: 2px 7px;
+    border-radius: 6px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #cbd5e1;
+}
+
+.qm-chip.is-hi {
+    background: rgba(245, 165, 36, 0.14);
+    border-color: rgba(245, 165, 36, 0.35);
+    color: #fcd34d;
+}
+
+.qm-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 13px 20px;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    background: rgba(0, 0, 0, 0.16);
+}
+
+.qm-foot-left,
+.qm-foot-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}

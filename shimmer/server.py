@@ -458,7 +458,8 @@ def _open_folder_dialog(initial_dir: str | None, title: str) -> str | None:
 # ───────────────────────────────────────────────────────────────────────────
 
 @app.post("/api/suggest")
-async def api_suggest(file: UploadFile = File(...),
+async def api_suggest(file: Optional[UploadFile] = File(None),
+                      session_id: str = Form(""),
                       tone_family: str = Form("neutral"),
                       mastering: str = Form(""),
                       tone: bool = Form(True),
@@ -475,19 +476,27 @@ async def api_suggest(file: UploadFile = File(...),
     import tempfile
 
     from . import core as _core
-    with tempfile.NamedTemporaryFile(
-            suffix=Path(file.filename or "x.wav").suffix,
-            delete=False) as tmp:
-        while True:
-            chunk = await file.read(1 << 20)
-            if not chunk:
-                break
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    sess = _api_sessions.SESSIONS.get(session_id) if session_id else None
+    tmp_path = None
+    if sess is not None and sess.original_path and os.path.isfile(sess.original_path):
+        src_path = sess.original_path
+    elif file is not None:
+        with tempfile.NamedTemporaryFile(
+                suffix=Path(file.filename or "x.wav").suffix,
+                delete=False) as tmp:
+            while True:
+                chunk = await file.read(1 << 20)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+            tmp_path = tmp.name
+        src_path = tmp_path
+    else:
+        raise HTTPException(400, "Send a file or an active session_id")
     try:
         loop = asyncio.get_running_loop()
         t0 = time.time()
-        x, sr = await loop.run_in_executor(None, _core.load_audio, tmp_path)
+        x, sr = await loop.run_in_executor(None, _core.load_audio, src_path)
         analysis = await loop.run_in_executor(None, _core.analyze_track, x, sr)
         lines = await loop.run_in_executor(None, _core.scan_fixed_lines, x, sr)
         found = await loop.run_in_executor(None, _core.findings, _core.Source.from_array(x, sr))
@@ -502,7 +511,7 @@ async def api_suggest(file: UploadFile = File(...),
             "preset": "generic", "strength": 1.0, "ranked": [], "follow_up": None,
         }
         result["analysis"] = analysis
-        result["source_tags"] = await loop.run_in_executor(None, read_tags, tmp_path)
+        result["source_tags"] = await loop.run_in_executor(None, read_tags, src_path)
         result["metrics"] = {"sample_rate": sr, "elapsed_ms": int((time.time() - t0) * 1000)}
         if tone:
             s_tone = _tone_settings(None, _parse_json_form(mastering))
@@ -513,10 +522,11 @@ async def api_suggest(file: UploadFile = File(...),
             except Exception as e:  # noqa: BLE001
                 result["tone_plan"] = {"error": str(e)}
     finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return JSONResponse(result)
 
 
@@ -536,7 +546,8 @@ async def api_tone_families() -> JSONResponse:
 
 
 @app.post("/api/tone")
-async def api_tone(file: UploadFile = File(...),
+async def api_tone(file: Optional[UploadFile] = File(None),
+                   session_id: str = Form(""),
                    preset: str = Form("generic"),
                    preset_strength: float = Form(1.0),
                    tone_family: str = Form("neutral"),
@@ -550,20 +561,28 @@ async def api_tone(file: UploadFile = File(...),
     import tempfile
 
     from . import core as _core
-    with tempfile.NamedTemporaryFile(
-            suffix=Path(file.filename or "x.wav").suffix,
-            delete=False) as tmp:
-        while True:
-            chunk = await file.read(1 << 20)
-            if not chunk:
-                break
-            tmp.write(chunk)
-        tmp_path = tmp.name
+    sess = _api_sessions.SESSIONS.get(session_id) if session_id else None
+    tmp_path = None
+    if sess is not None and sess.original_path and os.path.isfile(sess.original_path):
+        src_path = sess.original_path
+    elif file is not None:
+        with tempfile.NamedTemporaryFile(
+                suffix=Path(file.filename or "x.wav").suffix,
+                delete=False) as tmp:
+            while True:
+                chunk = await file.read(1 << 20)
+                if not chunk:
+                    break
+                tmp.write(chunk)
+            tmp_path = tmp.name
+        src_path = tmp_path
+    else:
+        raise HTTPException(400, "Send a file or an active session_id")
     try:
         loop = asyncio.get_running_loop()
-        x, sr = await loop.run_in_executor(None, _core.load_audio, tmp_path)
+        x, sr = await loop.run_in_executor(None, _core.load_audio, src_path)
         analysis = await loop.run_in_executor(None, _core.analyze_track, x, sr)
-        source_tags = await loop.run_in_executor(None, read_tags, tmp_path)
+        source_tags = await loop.run_in_executor(None, read_tags, src_path)
         # No notch list from the screen: the engine scans for fixed tones.
         plan = await loop.run_in_executor(
             None, _tone_plan_for, x, sr, tone_family,
@@ -572,10 +591,11 @@ async def api_tone(file: UploadFile = File(...),
     except Exception as e:  # noqa: BLE001
         raise HTTPException(400, f"Tone plan failed: {e}")
     finally:
-        try:
-            os.unlink(tmp_path)
-        except OSError:
-            pass
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
     return JSONResponse({"tone_plan": plan, "analysis": analysis,
                          "source_tags": source_tags})
 

@@ -1,11 +1,20 @@
 // visualizer.js — Unified player: one canvas (waveform / spectrogram), one
 // transport, instant Original / Processed / Removed switching, live spectrum
-// + level meter while playing.
-//
-// The three <audio> elements stay in the DOM (hidden) — the player keeps a
-// single shared playhead and swaps which element is audible.
+// + level meter while playing, progressive full-song chunk streaming, 0 ms
+// live post-limiter Trim & Fades, and 0 ms live-drag EQ/Tilt preview.
+
+import { fadeInGain, fadeOutGain } from './trim.js';
 
 const TRACK_KEYS = ['original', 'processed', 'removed'];
+const LIVE_EQ_SLOTS = 12;
+const EQ_TYPE_MAP = {
+    bell: 'peaking',
+    low_shelf: 'lowshelf',
+    high_shelf: 'highshelf',
+    highpass: 'highpass',
+    lowpass: 'lowpass',
+    notch: 'notch',
+};
 
 // Audition boost for the Removed track during preview (≈5x). Applied as
 // a client-side gain, capped against the slice's own peak so it never
@@ -279,14 +288,19 @@ export function createUnifiedPlayer({
     lufsFillEl,
     lufsTargetEl,
     getShimmerBand = () => ({ lo: 5100, hi: 7200 }),
+    getTrim = null,              // () => { inS, outS, fadeInS, fadeOutS, ... }
     onTimeUpdate = null,
     onTrackUnavailable = null,   // (key) => ..., a click or key on a track not rendered yet
+    onNeedStreamChunk = null,    // (t) => ..., user sought to unbuffered spot in Full Song mode
+    onSeekOutsideLoop = null,    // (t) => ..., user clicked outside loop box in 10/20/30 s mode
+    onBufferChange = null,       // (ranges, dur) => ..., buffered segments changed
 }) {
     const state = {
         active: 'original',
         mode: 'waveform',
-        loop: null,             // {start, end} in full-timeline seconds
-        preview: false,
+        loop: null,             // {start, end} in full-timeline seconds (loop mode only)
+        preview: false,         // true in loop preview mode
+        stream: false,          // true in full-song progressive stream mode
         previewAnchor: 0,
         available: { original: false, processed: false, removed: false },
         matchEnabled: false,
@@ -302,6 +316,10 @@ export function createUnifiedPlayer({
     let audioCtx = null;
     let analyser = null;
     let meterIn = null;             // everything audible fans out from here
+    let trimGain = null;            // 0 ms live post-limiter Trim & Fade gain (Processed only)
+    let liveTiltLo = null;          // 0 ms live Tilt lowshelf delta
+    let liveTiltHi = null;          // 0 ms live Tilt highshelf delta
+    let liveEqNodes = null;         // 12 reusable BiquadFilterNodes for 0 ms live EQ drag
     let kAnalysers = null;          // per-channel K-weighted time-domain taps
     // Loudness strip state: recent (time, mean-square) pairs for the
     // 400 ms momentary window.
@@ -326,6 +344,23 @@ export function createUnifiedPlayer({
         removedBoostDb: REMOVED_BOOST_DB,  // capped per-slice
     };
 
+    // Full-song progressive stream engine: sample-aligned chunks stitched
+    // seamlessly on the Web Audio clock with zero loop-jail.
+    const stream = {
+        epoch: 0,
+        epochApplied: false,    // true once current epoch's audio has started playing
+        chunks: [],             // sorted [{ startS, endS, processedBuf, removedBuf }]
+        activeNodes: [],        // scheduled AudioBufferSourceNodes for current play
+        origSource: null,       // full original buffer source synced on same clock
+        playing: false,
+        waiting: false,         // true when user hit Play/Seek on an unbuffered spot
+        pos: 0,                 // paused/waiting song position in seconds
+        startPos: 0,            // song position at startCtxTime
+        startCtxTime: 0,        // audioCtx.currentTime when startPos began
+        scheduledUntil: 0,      // end timestamp (song s) already scheduled on clock
+        removedBoostDb: REMOVED_BOOST_DB,
+    };
+
     const tabBtns = new Map();
     if (tabsHost) {
         for (const btn of tabsHost.querySelectorAll('[data-track]')) {
@@ -334,7 +369,7 @@ export function createUnifiedPlayer({
         }
     }
 
-    // ── Web Audio (live meters) ─────────────────────────────────────
+    // ── Web Audio (live meters + real-time mastering audition chain) ──
     function ensureCtx() {
         if (!audioCtx) {
             audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -346,6 +381,38 @@ export function createUnifiedPlayer({
             analyser.smoothingTimeConstant = 0.7;
             meterIn.connect(analyser);
             analyser.connect(audioCtx.destination);
+
+            // Live post-limiter chain for real-time Processed monitoring:
+            // prev.gains.processed -> liveTiltLo -> liveTiltHi -> liveEqNodes[0..11] -> trimGain -> meterIn
+            // Exported <audio> elements bypass this chain completely (fades & EQ already baked in).
+            liveTiltLo = audioCtx.createBiquadFilter();
+            liveTiltLo.type = 'lowshelf';
+            liveTiltLo.frequency.value = 250;
+            liveTiltLo.gain.value = 0;
+
+            liveTiltHi = audioCtx.createBiquadFilter();
+            liveTiltHi.type = 'highshelf';
+            liveTiltHi.frequency.value = 4000;
+            liveTiltHi.gain.value = 0;
+            liveTiltLo.connect(liveTiltHi);
+
+            liveEqNodes = [];
+            let prevNode = liveTiltHi;
+            for (let i = 0; i < LIVE_EQ_SLOTS; i++) {
+                const f = audioCtx.createBiquadFilter();
+                f.type = 'peaking';
+                f.frequency.value = 1000;
+                f.Q.value = 1;
+                f.gain.value = 0;
+                prevNode.connect(f);
+                prevNode = f;
+                liveEqNodes.push(f);
+            }
+            trimGain = audioCtx.createGain();
+            trimGain.gain.value = 1;
+            prevNode.connect(trimGain);
+            trimGain.connect(meterIn);
+
             try {
                 const { shelf, hp } = kWeightingCoefficients(audioCtx.sampleRate);
                 const splitter = audioCtx.createChannelSplitter(2);
@@ -383,7 +450,93 @@ export function createUnifiedPlayer({
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
     }
 
-    // ── Time mapping (full timeline <-> element / loop time) ────────
+    // ── 0 ms Live Post-Limiter Trim & Fades + Live Delta EQ/Tilt ────
+    function trimBounds() {
+        const dur = totalDuration();
+        const tr = getTrim ? getTrim() : null;
+        if (!tr || dur <= 0) return { inS: 0, outS: dur, tr: null };
+        const inS = Math.max(0, Number(tr.inS) || 0);
+        const outS = (tr.outS != null && tr.outS > 0 && tr.outS < dur) ? tr.outS : dur;
+        return { inS, outS, tr };
+    }
+
+    function trimGainAt(t) {
+        const { inS, outS, tr } = trimBounds();
+        if (!tr) return 1;
+        if (t < inS || t >= outS) return 0;
+        let g = 1;
+        if (tr.fadeInS > 0 && t < inS + tr.fadeInS) {
+            const u = Math.max(0, Math.min(1, (t - inS) / tr.fadeInS));
+            g *= fadeInGain(u, tr.fadeInShape || 'smooth', tr.fadeInTension || 0);
+        }
+        if (tr.fadeOutS > 0 && t > outS - tr.fadeOutS) {
+            const u = Math.max(0, Math.min(1, (t - (outS - tr.fadeOutS)) / tr.fadeOutS));
+            g *= fadeOutGain(u, tr.fadeOutShape || 'scurve', tr.fadeOutTension || 0);
+        }
+        return Math.max(0, Math.min(1, g));
+    }
+
+    function syncTrimGain(atTime = null) {
+        if (!trimGain || !audioCtx) return;
+        const now = atTime != null ? atTime : audioCtx.currentTime;
+        const liveProcessed = (state.stream || state.preview) && state.active === 'processed';
+        const target = liveProcessed ? trimGainAt(getTime()) : 1;
+        trimGain.gain.cancelScheduledValues(now);
+        trimGain.gain.setTargetAtTime(target, now, target <= 1e-4 ? 0.002 : 0.003);
+    }
+
+    function setLiveTiltDelta(deltaDb) {
+        ensureCtx();
+        const now = audioCtx.currentTime;
+        const d = Math.max(-12, Math.min(12, Number(deltaDb) || 0));
+        liveTiltLo.gain.cancelScheduledValues(now);
+        liveTiltHi.gain.cancelScheduledValues(now);
+        liveTiltLo.gain.setTargetAtTime(-d, now, 0.01);
+        liveTiltHi.gain.setTargetAtTime(d, now, 0.01);
+    }
+
+    function setLiveEqDelta(bands) {
+        ensureCtx();
+        const now = audioCtx.currentTime;
+        const list = Array.isArray(bands) ? bands : [];
+        for (let i = 0; i < LIVE_EQ_SLOTS; i++) {
+            const node = liveEqNodes[i];
+            const b = list[i];
+            node.gain.cancelScheduledValues(now);
+            node.frequency.cancelScheduledValues(now);
+            node.Q.cancelScheduledValues(now);
+            const isPass = b && (b.type === 'highpass' || b.type === 'lowpass' || b.type === 'notch');
+            const active = b && b.enabled !== false && (isPass || Math.abs(Number(b.gain_db) || 0) > 1e-3);
+            if (active) {
+                node.type = EQ_TYPE_MAP[b.type] || 'peaking';
+                const freq = Math.max(20, Math.min(20000, Number(b.freq_hz ?? b.freq) || 1000));
+                const q = Math.max(0.1, Math.min(18, Number(b.q) || 1.0));
+                const g = isPass ? 0 : Math.max(-18, Math.min(18, Number(b.gain_db) || 0));
+                node.frequency.setTargetAtTime(freq, now, 0.008);
+                node.Q.setTargetAtTime(q, now, 0.008);
+                node.gain.setTargetAtTime(g, now, 0.008);
+            } else {
+                node.type = 'peaking';
+                node.gain.setTargetAtTime(0, now, 0.008);
+            }
+        }
+    }
+
+    function clearLiveFilters(atTime = null) {
+        if (!audioCtx || !liveTiltLo || !liveTiltHi) return;
+        const now = atTime != null ? atTime : audioCtx.currentTime;
+        liveTiltLo.gain.cancelScheduledValues(now);
+        liveTiltHi.gain.cancelScheduledValues(now);
+        liveTiltLo.gain.setTargetAtTime(0, now, 0.01);
+        liveTiltHi.gain.setTargetAtTime(0, now, 0.01);
+        for (const node of liveEqNodes) {
+            node.type = 'peaking';
+            node.gain.cancelScheduledValues(now);
+            node.gain.setTargetAtTime(0, now, 0.01);
+        }
+    }
+
+    // ── Time mapping (full timeline <-> element / stream / loop) ────
     const activeEl = () => els[state.active];
 
     function previewPhase() {
@@ -393,7 +546,16 @@ export function createUnifiedPlayer({
         return ((t % prev.loopLen) + prev.loopLen) % prev.loopLen;
     }
 
+    function streamTime() {
+        if (!state.stream) return 0;
+        if (!stream.playing || !audioCtx) return stream.pos;
+        const raw = stream.startPos + Math.max(0, audioCtx.currentTime - stream.startCtxTime);
+        const dur = totalDuration();
+        return dur > 0 ? Math.max(0, Math.min(dur, raw)) : Math.max(0, raw);
+    }
+
     function getTime() {
+        if (state.stream) return streamTime();
         if (state.preview) {
             const start = state.loop ? state.loop.start : state.previewAnchor;
             return start + previewPhase();
@@ -410,30 +572,50 @@ export function createUnifiedPlayer({
     }
 
     function seekFullTime(t) {
+        const dur = totalDuration();
+        const clamped = dur > 0 ? Math.max(0, Math.min(dur, t)) : Math.max(0, t);
+        if (state.stream) {
+            if (stream.playing || stream.waiting) {
+                streamPlayAt(clamped);
+            } else {
+                stream.pos = clamped;
+                syncTrimGain();
+                if (!findChunkAt(clamped) && onNeedStreamChunk) {
+                    onNeedStreamChunk(clamped);
+                }
+            }
+            return;
+        }
         if (state.preview && state.loop) {
+            if ((clamped < state.loop.start - 0.02 || clamped > state.loop.end + 0.02) && onSeekOutsideLoop) {
+                onSeekOutsideLoop(clamped);
+                return;
+            }
             const phase = Math.max(0, Math.min(
                 prev.loopLen || (state.loop.end - state.loop.start),
-                t - state.loop.start));
+                clamped - state.loop.start));
             if (prev.playing) {
                 previewStartSources(phase);
             } else {
                 prev.phase = phase;
+                syncTrimGain();
             }
             return;
         }
         const el = activeEl();
-        const dur = Number.isFinite(el.duration) ? el.duration : totalDuration();
-        el.currentTime = Math.max(0, Math.min(dur || 0, t));
+        const elDur = Number.isFinite(el.duration) ? el.duration : dur;
+        el.currentTime = Math.max(0, Math.min(elDur || 0, clamped));
     }
 
     // ── Levels (loudness-matched A/B + removed audition boost) ──────
     // Total per-track gain in dB. Removed is excluded from matching and
     // always carries the monitoring boost — server files and preview
     // slices both ship UNBOOSTED so the boost is never baked into
-    // anything the user exports. Preview caps the boost against the
-    // slice's own peak; the full-run path uses the nominal boost.
+    // anything the user exports. Preview/stream caps the boost against
+    // the slice's own peak; the full-run path uses the nominal boost.
     function trackGainDb(key) {
         if (key === 'removed') {
+            if (state.stream) return stream.removedBoostDb;
             return state.preview ? prev.removedBoostDb : REMOVED_BOOST_DB;
         }
         return state.matchEnabled ? (state.gainDb[key] || 0) : 0;
@@ -450,7 +632,7 @@ export function createUnifiedPlayer({
         applyPreviewGains();
     }
 
-    // ── Preview loop engine ─────────────────────────────────────────
+    // ── Shared Web Audio per-track gains (used by Loop & Full Stream) ─
     function previewEnsureGains() {
         ensureCtx();
         if (prev.gains) return;
@@ -458,25 +640,29 @@ export function createUnifiedPlayer({
         for (const key of TRACK_KEYS) {
             const g = audioCtx.createGain();
             g.gain.value = 0;
-            g.connect(meterIn);
+            // Processed routes through liveTilt -> liveEq -> trimGain -> meterIn.
+            // Original and Removed route directly to meterIn.
+            g.connect(key === 'processed' ? liveTiltLo : meterIn);
             prev.gains[key] = g;
         }
     }
 
-    // Crossfade the per-track loop gains to their targets. Only the
-    // active track is audible; ~15 ms ramps keep switches click-free.
+    // Crossfade the per-track gains to their targets. Only the active
+    // track is audible; ~15 ms ramps keep switches click-free.
     function applyPreviewGains(fromT = null, forceZeroStart = false) {
         if (!prev.gains || !audioCtx) return;
         const t0 = fromT != null ? fromT : audioCtx.currentTime;
+        const webAudioLive = state.preview || state.stream;
         for (const key of TRACK_KEYS) {
             const g = prev.gains[key];
             if (!g) continue;
-            const audible = state.preview && key === state.active ? 1 : 0;
+            const audible = webAudioLive && key === state.active ? 1 : 0;
             const target = audible * Math.pow(10, trackGainDb(key) / 20);
             g.gain.cancelScheduledValues(t0);
             if (forceZeroStart) g.gain.setValueAtTime(0, t0);
             g.gain.setTargetAtTime(target, t0, 0.006);
         }
+        syncTrimGain(t0);
     }
 
     function previewStopSources(fadeS = 0.015) {
@@ -553,14 +739,343 @@ export function createUnifiedPlayer({
         prev.playing = false;
     }
 
+    // ── Full-Song Progressive Stream Engine ─────────────────────────
+    function findChunkAt(t) {
+        for (const c of stream.chunks) {
+            if (t >= c.startS - 0.005 && t < c.endS - 0.005) return c;
+        }
+        // Allow landing right on the final boundary.
+        const last = stream.chunks[stream.chunks.length - 1];
+        if (last && t >= last.startS - 0.005 && t <= last.endS + 0.01) return last;
+        return null;
+    }
+
+    function bufferedRanges() {
+        if (!stream.chunks.length) return [];
+        const sorted = stream.chunks.slice().sort((a, b) => a.startS - b.startS);
+        const merged = [{ start: sorted[0].startS, end: sorted[0].endS }];
+        for (let i = 1; i < sorted.length; i++) {
+            const c = sorted[i];
+            const prevR = merged[merged.length - 1];
+            if (c.startS <= prevR.end + 0.06) {
+                prevR.end = Math.max(prevR.end, c.endS);
+            } else {
+                merged.push({ start: c.startS, end: c.endS });
+            }
+        }
+        return merged;
+    }
+
+    function streamStopSources(fadeS = 0.015) {
+        const now = audioCtx ? audioCtx.currentTime : 0;
+        if (fadeS > 0 && prev.gains && audioCtx) {
+            for (const key of TRACK_KEYS) {
+                const g = prev.gains[key];
+                if (!g) continue;
+                g.gain.cancelScheduledValues(now);
+                g.gain.setTargetAtTime(0, now, fadeS / 3);
+            }
+        }
+        if (stream.origSource) {
+            try { stream.origSource.stop(now + fadeS); } catch (_) {}
+            try { stream.origSource.onended = null; } catch (_) {}
+            stream.origSource = null;
+        }
+        for (const n of stream.activeNodes) {
+            try { n.stop(now + fadeS); } catch (_) {}
+            try { n.onended = null; } catch (_) {}
+        }
+        stream.activeNodes = [];
+    }
+
+    function scheduleContiguousChunks(fromTime, atCtxTime) {
+        let cursor = fromTime;
+        const visited = new Set();
+        while (true) {
+            let next = null;
+            for (const c of stream.chunks) {
+                if (visited.has(c)) continue;
+                if (c.startS <= cursor + 0.02 && c.endS > cursor + 0.02) {
+                    next = c;
+                    break;
+                }
+            }
+            if (!next) break;
+            visited.add(next);
+
+            const offset = Math.max(0, cursor - next.startS);
+            const when = atCtxTime + Math.max(0, cursor - fromTime);
+            const span = Math.max(0, next.endS - cursor);
+
+            if (next.processedBuf && offset < next.processedBuf.duration - 0.005) {
+                const playDur = Math.min(span, next.processedBuf.duration - offset);
+                if (playDur > 0.005) {
+                    const s = audioCtx.createBufferSource();
+                    s.buffer = next.processedBuf;
+                    s.connect(prev.gains.processed);
+                    s.start(when, offset, playDur);
+                    stream.activeNodes.push(s);
+                }
+            }
+            if (next.removedBuf && offset < next.removedBuf.duration - 0.005) {
+                const playDur = Math.min(span, next.removedBuf.duration - offset);
+                if (playDur > 0.005) {
+                    const rs = audioCtx.createBufferSource();
+                    rs.buffer = next.removedBuf;
+                    rs.connect(prev.gains.removed);
+                    rs.start(when, offset, playDur);
+                    stream.activeNodes.push(rs);
+                }
+            }
+            cursor = next.endS;
+            stream.scheduledUntil = Math.max(stream.scheduledUntil, next.endS);
+        }
+    }
+
+    function streamScheduleNext() {
+        if (!stream.playing || !audioCtx) return;
+        let cursor = stream.scheduledUntil;
+        while (true) {
+            let next = null;
+            for (const c of stream.chunks) {
+                if (c.startS <= cursor + 0.02 && c.endS > cursor + 0.02) {
+                    next = c;
+                    break;
+                }
+            }
+            if (!next) break;
+            const when = stream.startCtxTime + (cursor - stream.startPos);
+            if (when < audioCtx.currentTime + 0.008) {
+                // Already right at or past boundary: cleanly re-sync from current playhead.
+                streamPlayAt(streamTime());
+                return;
+            }
+            const offset = Math.max(0, cursor - next.startS);
+            const span = Math.max(0, next.endS - cursor);
+            if (next.processedBuf && offset < next.processedBuf.duration - 0.005) {
+                const playDur = Math.min(span, next.processedBuf.duration - offset);
+                if (playDur > 0.005) {
+                    const s = audioCtx.createBufferSource();
+                    s.buffer = next.processedBuf;
+                    s.connect(prev.gains.processed);
+                    s.start(when, offset, playDur);
+                    stream.activeNodes.push(s);
+                }
+            }
+            if (next.removedBuf && offset < next.removedBuf.duration - 0.005) {
+                const playDur = Math.min(span, next.removedBuf.duration - offset);
+                if (playDur > 0.005) {
+                    const rs = audioCtx.createBufferSource();
+                    rs.buffer = next.removedBuf;
+                    rs.connect(prev.gains.removed);
+                    rs.start(when, offset, playDur);
+                    stream.activeNodes.push(rs);
+                }
+            }
+            cursor = next.endS;
+            stream.scheduledUntil = next.endS;
+        }
+    }
+
+    function streamPlayAt(t, { resetLiveFilters = false } = {}) {
+        previewEnsureGains();
+        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+
+        const dur = totalDuration();
+        const clamped = dur > 0 ? Math.max(0, Math.min(dur - 0.01, t)) : Math.max(0, t);
+        const origBuf = buffers.get('original');
+        const chunk = findChunkAt(clamped);
+
+        if (!chunk && (state.active !== 'original' || !origBuf)) {
+            streamStopSources(0.015);
+            stream.pos = clamped;
+            stream.playing = false;
+            stream.waiting = true;
+            if (onNeedStreamChunk) onNeedStreamChunk(clamped);
+            updatePlayBtn();
+            drawFrame();
+            return;
+        }
+
+        streamStopSources(0.015);
+        const at = audioCtx.currentTime + 0.025;
+        stream.startPos = clamped;
+        stream.startCtxTime = at;
+        stream.pos = clamped;
+        stream.scheduledUntil = clamped;
+
+        if (origBuf && clamped < origBuf.duration - 0.01) {
+            const os = audioCtx.createBufferSource();
+            os.buffer = origBuf;
+            os.connect(prev.gains.original);
+            os.start(at, clamped);
+            stream.origSource = os;
+        }
+        if (chunk) {
+            scheduleContiguousChunks(clamped, at);
+            stream.epochApplied = true;
+        } else if (onNeedStreamChunk) {
+            // Playing Original on an unbuffered spot: prioritize Processed here silently.
+            onNeedStreamChunk(clamped);
+        }
+
+        stream.playing = true;
+        stream.waiting = false;
+        if (resetLiveFilters) clearLiveFilters(at);
+        applyPreviewGains(at, true);
+        kickLoop();
+        updatePlayBtn();
+    }
+
+    function streamPause() {
+        if (!stream.playing && !stream.waiting) return;
+        stream.pos = streamTime();
+        streamStopSources(0.015);
+        stream.playing = false;
+        stream.waiting = false;
+    }
+
+    function enterStream(epoch, { keepCurrentPlaying = true } = {}) {
+        const wasPlaying = isPlaying();
+        const curT = getTime();
+
+        if (state.preview) {
+            previewStopSources();
+            prev.playing = false;
+            prev.phase = 0;
+            state.preview = false;
+            state.loop = null;
+        }
+        for (const key of TRACK_KEYS) {
+            const el = els[key];
+            if (el && !el.paused) el.pause();
+        }
+
+        const wasStreamingPlaying = state.stream && stream.playing;
+        state.stream = true;
+
+        if (epoch !== stream.epoch) {
+            stream.epoch = epoch;
+            stream.epochApplied = false;
+            stream.chunks = [];
+            stream.removedBoostDb = REMOVED_BOOST_DB;
+            if (!keepCurrentPlaying || !wasStreamingPlaying) {
+                streamStopSources(0.015);
+                stream.playing = false;
+                stream.pos = curT;
+                stream.waiting = wasPlaying;
+                if (wasPlaying && state.active === 'original' && buffers.get('original')) {
+                    streamPlayAt(curT);
+                }
+            }
+            if (onBufferChange) onBufferChange([], totalDuration());
+            invalidateBase();
+            drawFrame();
+        } else if (wasPlaying && !stream.playing) {
+            streamPlayAt(curT);
+        }
+        updatePlayBtn();
+    }
+
+    function addStreamChunk({ epoch, startS, endS, processedBuf, removedBuf, clearFilters = false }) {
+        if (!state.stream || epoch !== stream.epoch) return;
+        const entry = {
+            startS,
+            endS,
+            processedBuf: processedBuf || null,
+            removedBuf: removedBuf || null,
+        };
+        // Replace any identical/subsumed slot for idempotency.
+        stream.chunks = stream.chunks.filter(
+            (c) => !(Math.abs(c.startS - startS) < 0.05 && Math.abs(c.endS - endS) < 0.05)
+        );
+        stream.chunks.push(entry);
+        stream.chunks.sort((a, b) => a.startS - b.startS);
+
+        if (removedBuf) {
+            const peak = Math.max(bufferPeak(removedBuf), 1e-6);
+            const safeBoost = Math.min(REMOVED_BOOST_DB, 20 * Math.log10(0.98 / peak));
+            stream.removedBoostDb = Math.min(stream.removedBoostDb, safeBoost);
+        }
+
+        state.available.processed = stream.chunks.some((c) => !!c.processedBuf);
+        state.available.removed = stream.chunks.some((c) => !!c.removedBuf);
+        updateTabs();
+        invalidateBase();
+        if (onBufferChange) onBufferChange(bufferedRanges(), totalDuration());
+
+        const needReset = clearFilters || !stream.epochApplied;
+        if (stream.waiting && findChunkAt(stream.pos)) {
+            streamPlayAt(stream.pos, { resetLiveFilters: needReset });
+        } else if (stream.waiting && !findChunkAt(stream.pos) && onNeedStreamChunk) {
+            // Playhead moved past chunk 1 while checks/prepare ran: prioritize live spot.
+            onNeedStreamChunk(stream.pos);
+        } else if (stream.playing) {
+            const curT = streamTime();
+            const coversNow = curT >= startS - 0.02 && curT < endS - 0.02;
+            if (coversNow && (!stream.epochApplied || clearFilters || stream.scheduledUntil < curT + 0.02)) {
+                // Fresh epoch chunk covering live playhead: seamless crossfade + clear live delta!
+                streamPlayAt(curT, { resetLiveFilters: needReset });
+            } else if (stream.epochApplied && startS <= stream.scheduledUntil + 0.04 && endS > stream.scheduledUntil + 0.02) {
+                streamScheduleNext();
+            } else if (!stream.epochApplied && !coversNow && !findChunkAt(curT) && onNeedStreamChunk) {
+                // Playhead moved past chunk 1 while user rapidly switched styles: fetch at live playhead!
+                onNeedStreamChunk(curT);
+            }
+        } else if (clearFilters) {
+            clearLiveFilters();
+        }
+        drawFrame();
+    }
+
+    function exitStream() {
+        if (!state.stream) return;
+        const curT = streamTime();
+        streamStopSources(0.015);
+        stream.playing = false;
+        stream.waiting = false;
+        stream.chunks = [];
+        stream.scheduledUntil = 0;
+        stream.pos = curT;
+        stream.removedBoostDb = REMOVED_BOOST_DB;
+        state.stream = false;
+        clearLiveFilters();
+        for (const key of ['processed', 'removed']) {
+            const el = els[key];
+            state.available[key] = !!(el && el.getAttribute('src'));
+        }
+        if (!state.available[state.active]) state.active = 'original';
+        if (onBufferChange) onBufferChange([], totalDuration());
+        updateTabs();
+        invalidateBase();
+        drawFrame();
+        updatePlayBtn();
+    }
+
     // ── Transport ───────────────────────────────────────────────────
     function isPlaying() {
+        if (state.stream) return stream.playing || stream.waiting;
         if (state.preview) return prev.playing;
         const el = activeEl();
         return el && !el.paused && !el.ended;
     }
 
     async function play() {
+        if (state.stream) {
+            if (!stream.playing) {
+                let t = stream.pos;
+                const { inS, outS } = trimBounds();
+                const dur = totalDuration();
+                if (state.active === 'processed' && outS > 0 && t >= outS - 0.02) {
+                    t = inS;
+                } else if (dur > 0 && t >= dur - 0.02) {
+                    t = 0;
+                }
+                streamPlayAt(t);
+            }
+            updatePlayBtn();
+            return;
+        }
         if (state.preview) {
             if (!prev.playing) previewStartSources(prev.phase);
             updatePlayBtn();
@@ -569,11 +1084,20 @@ export function createUnifiedPlayer({
         const el = activeEl();
         if (!el || !el.src) return;
         routeThroughAnalyser(el);
+        if (audioCtx && audioCtx.state === 'suspended') {
+            try { await audioCtx.resume(); } catch (_) {}
+        }
         applyVolume();
         try { await el.play(); } catch (_) { /* needs gesture */ }
     }
 
     function pause() {
+        if (state.stream) {
+            streamPause();
+            updatePlayBtn();
+            drawFrame();
+            return;
+        }
         if (state.preview) {
             previewPause();
             updatePlayBtn();
@@ -595,6 +1119,18 @@ export function createUnifiedPlayer({
             return;
         }
         if (key === state.active) return;
+        if (state.stream) {
+            state.active = key;
+            applyPreviewGains();
+            if (stream.playing && key !== 'original' && !findChunkAt(streamTime())) {
+                // User switched to Processed/Removed on an unbuffered spot: fetch immediately.
+                streamPlayAt(streamTime());
+            }
+            updateTabs();
+            invalidateBase();
+            drawFrame();
+            return;
+        }
         if (state.preview) {
             // Loop sources share one clock: switching is a crossfade,
             // no pause, no seek, no gap.
@@ -634,8 +1170,11 @@ export function createUnifiedPlayer({
 
     function updatePlayBtn() {
         if (!playBtn) return;
+        const waiting = !!(state.stream && stream.waiting && !stream.playing);
         playBtn.textContent = isPlaying() ? '⏸' : '▶';
-        playBtn.setAttribute('aria-label', isPlaying() ? 'Pause' : 'Play');
+        playBtn.classList.toggle('is-waiting', waiting);
+        playBtn.setAttribute('aria-label', waiting ? 'Buffering processed audio (click to pause)' : (isPlaying() ? 'Pause' : 'Play'));
+        playBtn.title = waiting ? 'Buffering processed audio…' : '';
     }
 
     function updateTimeLabel() {
@@ -654,15 +1193,17 @@ export function createUnifiedPlayer({
             const ctx = ensureCtx();
             const buf = await ctx.decodeAudioData(ab);
             buffers.set(key, buf);
-            if (key === state.active || state.preview) {
+            if (key === state.active || state.preview || state.stream) {
                 invalidateBase();
                 drawFrame();
             }
-            // If a preview loop started before the original finished
-            // decoding, restart so the original source joins the clock.
+            // If a preview loop or full-song stream started before Original
+            // finished decoding, restart so Original joins the Web Audio clock.
             if (key === 'original' && state.preview && prev.playing &&
                 prev.sources && !prev.sources.original) {
                 previewStartSources(previewPhase());
+            } else if (key === 'original' && state.stream && (stream.playing || stream.waiting) && !stream.origSource) {
+                streamPlayAt(streamTime());
             }
         } catch (_) { /* non-fatal: canvas stays empty for this track */ }
     }
@@ -716,7 +1257,17 @@ export function createUnifiedPlayer({
     // loop window. If the loop is already running, the swap happens
     // as a ~30 ms crossfaded source restart at the same phase.
     function setPreviewBuffers({ processedBuf, removedBuf, startS, endS }) {
-        const wasElementPlaying = !state.preview && isPlaying();
+        const wasStreamPlaying = state.stream && (stream.playing || stream.waiting);
+        if (state.stream) {
+            streamStopSources(0.015);
+            stream.playing = false;
+            stream.waiting = false;
+            stream.chunks = [];
+            stream.scheduledUntil = 0;
+            state.stream = false;
+            if (onBufferChange) onBufferChange([], totalDuration());
+        }
+        const wasElementPlaying = !state.preview && !wasStreamPlaying && isPlaying();
         const sameWindow = state.preview && state.loop &&
             Math.abs(state.loop.start - startS) < 1e-6 &&
             Math.abs(state.loop.end - endS) < 1e-6;
@@ -735,6 +1286,7 @@ export function createUnifiedPlayer({
         prev.buffers.removed = removedBuf || null;
         state.available.processed = !!processedBuf;
         state.available.removed = !!removedBuf;
+        clearLiveFilters();
 
         // Cap the removed audition boost against the slice's own peak
         // so the boost can never clip the output.
@@ -749,10 +1301,11 @@ export function createUnifiedPlayer({
         updateTabs();
         invalidateBase();
         drawFrame();
-        if (prev.playing || wasElementPlaying) {
+        if (prev.playing || wasElementPlaying || wasStreamPlaying) {
             previewStartSources(phase);
         } else {
             prev.phase = phase;
+            syncTrimGain();
         }
         updatePlayBtn();
     }
@@ -766,6 +1319,7 @@ export function createUnifiedPlayer({
         prev.removedBoostDb = REMOVED_BOOST_DB;
         state.preview = false;
         state.loop = null;
+        clearLiveFilters();
         for (const key of ['processed', 'removed']) {
             const el = els[key];
             if (el) el.loop = false;
@@ -779,6 +1333,7 @@ export function createUnifiedPlayer({
     }
 
     async function loadFromJob(jobId) {
+        exitStream();
         exitPreview();
         setSource('processed', `/api/result/${jobId}?kind=processed`);
         setSource('removed', `/api/result/${jobId}?kind=diff`);
@@ -807,11 +1362,10 @@ export function createUnifiedPlayer({
         baseValid = false;
     }
 
-    // The base layer shows the buffer for the DISPLAY track: in preview
-    // mode we always display the Original full-track buffer (with the
-    // loop window shaded); otherwise the active track's buffer.
+    // The base layer starts from Original in loop/stream modes (overlaid
+    // with rendered Processed/Removed slices); otherwise the active track.
     function displayKey() {
-        return state.preview ? 'original' : state.active;
+        return (state.preview || state.stream) ? 'original' : state.active;
     }
 
     function renderBase() {
@@ -867,32 +1421,37 @@ export function createUnifiedPlayer({
                 const r = peaks.rms[x] * mid;
                 ctx.fillRect(x, mid - r, 1, Math.max(1, r * 2));
             }
-            // In Live, the loop window shows the track you hear there: the
-            // Processed (or Removed) slice at its own level, drawn over the
-            // Original, so a change you make is a change you see.
-            const slice = state.preview && state.loop && state.active !== 'original'
-                ? prev.buffers[state.active] : null;
+            // Paint buffered full-song stream slices or loop slice over Original
+            // so the waveform reflects the real Processed/Removed levels.
             const dur = buf.duration;
-            if (slice && dur > 0) {
-                const x0 = Math.max(0, Math.floor((state.loop.start / dur) * w));
-                const x1 = Math.min(w, Math.ceil((state.loop.end / dur) * w));
-                if (x1 - x0 >= 2) {
-                    const sp = computePeaks(slice, x1 - x0);
-                    const sc = TRACK_WAVE[state.active] || tc;
-                    ctx.fillStyle = C.waveBg;
-                    ctx.fillRect(x0, 0, x1 - x0, h);
-                    ctx.fillStyle = overlay ? C.overlayTop : sc.top;
-                    for (let i = 0; i < x1 - x0; i++) {
-                        const y1 = mid - sp.max[i] * mid;
-                        const y2 = mid - sp.min[i] * mid;
-                        ctx.fillRect(x0 + i, Math.min(y1, y2), 1, Math.max(1, Math.abs(y2 - y1)));
-                    }
-                    ctx.fillStyle = overlay ? C.overlayRms : sc.rms;
-                    for (let i = 0; i < x1 - x0; i++) {
-                        const r = sp.rms[i] * mid;
-                        ctx.fillRect(x0 + i, mid - r, 1, Math.max(1, r * 2));
-                    }
+            const paintSlice = (slice, startS, endS) => {
+                if (!slice || !(dur > 0)) return;
+                const x0 = Math.max(0, Math.floor((startS / dur) * w));
+                const x1 = Math.min(w, Math.ceil((endS / dur) * w));
+                if (x1 - x0 < 2) return;
+                const sp = computePeaks(slice, x1 - x0);
+                const sc = TRACK_WAVE[state.active] || tc;
+                ctx.fillStyle = C.waveBg;
+                ctx.fillRect(x0, 0, x1 - x0, h);
+                ctx.fillStyle = overlay ? C.overlayTop : sc.top;
+                for (let i = 0; i < x1 - x0; i++) {
+                    const y1 = mid - sp.max[i] * mid;
+                    const y2 = mid - sp.min[i] * mid;
+                    ctx.fillRect(x0 + i, Math.min(y1, y2), 1, Math.max(1, Math.abs(y2 - y1)));
                 }
+                ctx.fillStyle = overlay ? C.overlayRms : sc.rms;
+                for (let i = 0; i < x1 - x0; i++) {
+                    const r = sp.rms[i] * mid;
+                    ctx.fillRect(x0 + i, mid - r, 1, Math.max(1, r * 2));
+                }
+            };
+            if (state.stream && state.active !== 'original') {
+                for (const c of stream.chunks) {
+                    const slice = state.active === 'processed' ? c.processedBuf : c.removedBuf;
+                    paintSlice(slice, c.startS, c.endS);
+                }
+            } else if (state.preview && state.loop && state.active !== 'original') {
+                paintSlice(prev.buffers[state.active], state.loop.start, state.loop.end);
             }
         }
         baseValid = true;
@@ -907,7 +1466,7 @@ export function createUnifiedPlayer({
 
         const dur = totalDuration();
 
-        // Loop window overlay (live preview)
+        // Loop window overlay (live preview loop mode)
         if (state.loop && dur > 0) {
             const x0 = (state.loop.start / dur) * w;
             const x1 = (state.loop.end / dur) * w;
@@ -920,6 +1479,34 @@ export function createUnifiedPlayer({
                 ctx.moveTo(x, 0);
                 ctx.lineTo(x, h);
                 ctx.stroke();
+            }
+        }
+
+        // Live Trim bounds overlay when auditioning Processed
+        if ((state.stream || state.preview) && state.active === 'processed' && dur > 0) {
+            const { inS, outS, tr } = trimBounds();
+            if (tr && (inS > 0.01 || outS < dur - 0.01)) {
+                ctx.fillStyle = 'rgba(11, 13, 16, 0.56)';
+                if (inS > 0.01) {
+                    const xi = (inS / dur) * w;
+                    ctx.fillRect(0, 0, xi, h);
+                    ctx.strokeStyle = 'rgba(245, 165, 36, 0.85)';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(xi, 0);
+                    ctx.lineTo(xi, h);
+                    ctx.stroke();
+                }
+                if (outS < dur - 0.01) {
+                    const xo = (outS / dur) * w;
+                    ctx.fillRect(xo, 0, Math.max(0, w - xo), h);
+                    ctx.strokeStyle = 'rgba(245, 165, 36, 0.85)';
+                    ctx.lineWidth = 1.5;
+                    ctx.beginPath();
+                    ctx.moveTo(xo, 0);
+                    ctx.lineTo(xo, h);
+                    ctx.stroke();
+                }
             }
         }
 
@@ -947,6 +1534,7 @@ export function createUnifiedPlayer({
         const rect = spectrumCanvas.getBoundingClientRect();
         const w = Math.round(rect.width * dpr);
         const h = Math.round(rect.height * dpr);
+        if (w < 8 || h < 8) return;
         if (spectrumCanvas.width !== w || spectrumCanvas.height !== h) {
             spectrumCanvas.width = w;
             spectrumCanvas.height = h;
@@ -1138,7 +1726,7 @@ export function createUnifiedPlayer({
         let lufs = -0.691 + 10 * Math.log10(mean + 1e-12);
         // A mono file is up-mixed to two identical channels on the way to
         // the taps, which doubles the power; the standard counts it once.
-        const buf = buffers.get(state.preview ? 'original' : state.active);
+        const buf = buffers.get((state.preview || state.stream) ? 'original' : state.active);
         if (buf && buf.numberOfChannels === 1) lufs -= 3.01;
         const span = LUFS_STRIP_MAX - LUFS_STRIP_MIN;
         const pct = Math.max(0, Math.min(100, ((lufs - LUFS_STRIP_MIN) / span) * 100));
@@ -1161,6 +1749,32 @@ export function createUnifiedPlayer({
 
     // ── Animation loop ──────────────────────────────────────────────
     function tick() {
+        // Real-time post-limiter Trim & Fades + full-song stream boundary handling
+        if (state.stream && stream.playing) {
+            syncTrimGain();
+            const curT = streamTime();
+            const dur = totalDuration();
+            const { outS } = trimBounds();
+            const stopAt = (state.active === 'processed' && outS > 0) ? outS : dur;
+            if (stopAt > 0 && curT >= stopAt - 0.008) {
+                streamStopSources(0.005);
+                stream.playing = false;
+                stream.waiting = false;
+                stream.pos = stopAt;
+            } else if (state.active !== 'original' && curT >= stream.scheduledUntil - 0.05 && curT < stopAt - 0.06) {
+                streamScheduleNext();
+                if (curT >= stream.scheduledUntil - 0.04) {
+                    streamStopSources(0.015);
+                    stream.pos = curT;
+                    stream.playing = false;
+                    stream.waiting = true;
+                    if (onNeedStreamChunk) onNeedStreamChunk(curT);
+                }
+            }
+        } else if (state.preview && prev.playing) {
+            syncTrimGain();
+        }
+
         drawFrame();
         const playing = isPlaying();
         if (metersHost) metersHost.hidden = !playing;
@@ -1182,8 +1796,8 @@ export function createUnifiedPlayer({
         const el = els[key];
         if (!el) continue;
         el.addEventListener('play', () => {
-            // Preview mode plays through Web Audio loops, not elements.
-            if (state.preview) { el.pause(); return; }
+            // Preview / full-song stream plays through Web Audio, not elements.
+            if (state.preview || state.stream) { el.pause(); return; }
             // Never allow two elements at once.
             for (const k2 of TRACK_KEYS) {
                 if (k2 !== key && els[k2] && !els[k2].paused) els[k2].pause();
@@ -1200,15 +1814,10 @@ export function createUnifiedPlayer({
 
     canvas.addEventListener('click', (ev) => {
         const rect = canvas.getBoundingClientRect();
-        const frac = (ev.clientX - rect.left) / rect.width;
+        const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
         const dur = totalDuration();
         if (dur <= 0) return;
-        let t = frac * dur;
-        if (state.preview && state.loop) {
-            // All preview tracks loop the window; clamp seeks into it.
-            t = Math.max(state.loop.start, Math.min(state.loop.end - 0.05, t));
-        }
-        seekFullTime(t);
+        seekFullTime(frac * dur);
         drawFrame();
     });
 
@@ -1277,17 +1886,35 @@ export function createUnifiedPlayer({
         setSource,
         setTrack,
         setMode,
-        // Seek on the shared timeline (clamped into the loop while Live).
+        // Seek on the shared timeline (unlocked in full-song stream & re-anchors in loop mode).
         seek(t) { seekFullTime(t); drawFrame(); },
         skip(dt) { seekFullTime(getTime() + dt); drawFrame(); },
         toStart() {
-            seekFullTime(state.preview && state.loop ? state.loop.start : 0);
+            const { inS } = trimBounds();
+            if (state.preview && state.loop) {
+                seekFullTime(state.loop.start);
+            } else if (state.stream && state.active === 'processed' && inS > 0.01) {
+                seekFullTime(inS);
+            } else {
+                seekFullTime(0);
+            }
             drawFrame();
         },
         get duration() { return totalDuration(); },
         setPreviewBuffers,
         decodeAudio,
         exitPreview,
+        enterStream,
+        addStreamChunk,
+        exitStream,
+        bufferedRanges,
+        syncTrimGain,
+        setLiveTiltDelta,
+        setLiveEqDelta,
+        clearLiveFilters,
+        isStreaming: () => state.stream,
+        isPreviewing: () => state.preview,
+        isPlaying,
         loadFromJob,
         play,
         pause,
@@ -1312,7 +1939,9 @@ export function createUnifiedPlayer({
         resetTracks() {
             setSource('processed', null);
             setSource('removed', null);
+            exitStream();
             exitPreview();
+            clearLiveFilters();
             state.active = 'original';
             updateTabs();
             invalidateBase();

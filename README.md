@@ -51,34 +51,52 @@ Shimmer does two jobs, in the right order:
 That order matters. Fix first, master second. If you master first, you
 just make the fizz louder.
 
-## New in 2.0
+## New in 2.4
 
-Shimmer 2.0.0 is a rebuild of 1.1.1. The screens look much the same. The
-engine behind them is new.
+Shimmer 2.4.0 upgrades the Master tab into a full-canvas studio while keeping
+the same single-path 2.x audio engine:
 
-- **Cards instead of presets.** The 19 presets and the nine-stage cleaner
-  are gone. You pick what you hear, and each card turns on one tool that
-  was tested on its own.
-- **One sound path.** The preview, the export, Batch, album mode, the Remix
-  export, and the command line all use the same function, `render()`. What
-  you hear in the preview is what the file will be.
-- **Louder by default.** The default loudness target is now Commercial
-  (−9 LUFS). In 1.1.1 it was Streaming (−14 LUFS), so masters came out
-  quiet next to released songs.
-- **A tighter limiter.** It finds peaks at 8× oversampling (1.1.1 used 4×)
-  and aims just under the ceiling, so peaks no longer slip past it.
-- **Safer MP3, OGG and M4A files.** 1.1.1 used −1.5 dBTP for every lossy
-  format, and a decoded M4A could reach +1.24 dBTP. Now lossy formats get
-  −2.0 dBTP, and every lossy file is decoded and checked after encoding.
-- **Filters land on their setting.** In 1.1.1, preset shelves and bells
-  landed at twice their setting: −3 dB became −6 dB.
-- **OGG export works.** In 1.1.1 every OGG export failed.
-- **Your old settings carry over.** A saved 1.x preset turns on the card it
-  became.
+- **3-Zone Master Studio.** A collapsible, drag-resizable Hero Stage
+  (Waveform, AI Sweep, Trim & Fades, Spectrogram, Both, What Changed) sits
+  above three signal-order zones — **1. Cleanup**, **2. How should it
+  sound?**, and **3. Loudness & Export** — with a mirrored **Clean & Master**
+  button always visible in the top bar.
+- **Full-song live streaming & 0 ms live edits.** Live audition now streams
+  your **full processed song** automatically (starting with a fast 5-second
+  slice right at your playhead), while keeping 10 / 20 / 30 s loop windows a
+  click away. Trim & Fades, Tone Tilt, and the centered **12-Band Parametric
+  EQ** modal audition at 0 ms while you adjust them.
+- **8 Mastering Styles.** Pick **Standard Polish**, **Warm Analog**,
+  **Crisp & Punchy**, **Vocal Clarity**, **Wide Cinematic**, **Transparent**
+  (zero compression or tape), **Match Reference**, or **No Mastering** — tuned
+  with a 150 Hz glue sidechain and 3 dB gain-reduction cap so heavy bass stays
+  solid without pumping.
+- **Midrange Shimmer (`1–4.5 kHz`) + High Sheen (`5–12.5 kHz`) & `Gentle / Strong / Heavy`.**
+  Two non-overlapping cards clean both midrange metallic `"shhh"` wash (while
+  protecting singing vocals and drum attacks) and glassy top-end cymbal fizz,
+  joined by a **Phasiness** phase stabilizer, **Gentle / Strong / Heavy**
+  strength pills on every active fix, and a **Review Queue (`.json`)** mode
+  for stepping through an album one track at a time.
+- **Smarter, plain-English AI Sweep.** Automatically detects **Shimmer**
+  (`1–4.5 kHz`), **High Sheen** (`5–12.5 kHz`), and **Phasiness** alongside
+  Vocal grain, Sibilance, Harshness, Fixed tones, and Low-mid build-up, scans
+  the worst 15-second chorus/peak window, and surfaces mild spots under
+  **Worth a quick listen** with 1-click **Jump & Try Fix** (zero dB/Hz jargon,
+  never auto-armed).
+- **Trim & Fades Studio + opt-in Auto-Start / Auto-End.** Color-coded Head
+  and Tail controls, live playheads on both waveforms, 25-step Undo
+  (`Ctrl+Z`), level-dip snap pins, and opt-in edge cleanup.
+- **Recipe Seeds (`#a3f9c21b`) & clean per-track resets.** Every new track
+  starts completely neutral so previous settings never bleed across songs.
+  Every export saves its full recipe under the 8-character seed in its
+  filename (and comment tag) plus the source file's hash — re-drop an
+  original file to restore settings in one click, or paste any seed into the
+  top-bar **Seed** button.
+- **Cancelable export modal.** Live progress across every stage, truthful
+  per-style subtitles, and **Cancel (Esc)** support.
 
-Every change that alters the sound, with its numbers, is in
-[docs/SOUND-CHANGES.md](docs/SOUND-CHANGES.md). What 2.0 does not do yet is
-listed under [Known limits](#known-limits).
+Full history and sound measurements: [CHANGELOG.md](CHANGELOG.md) and
+[docs/SOUND-CHANGES.md](docs/SOUND-CHANGES.md).
 
 ---
 
@@ -100,15 +118,14 @@ the problem you picked: hiss, fizz, a whistle, harsh "s" sounds. If you hear
 vocals, snare hits, or melody in there, a fix is working too hard. Turn its
 **Amount** down.
 
-Because volume fools your ears, **Loudness-matched A/B** is on by default. It
-evens out the levels between versions, so you judge the *sound* instead of
-just picking whichever is louder. The bar tells you what it is doing, for
-example "Processed −2.2 dB". That is a monitoring level only. Your export is
-never touched.
+Out of the box, **2 Processed** plays at its true mastered loudness. Whenever
+you want to judge tone without volume fooling your ears, tick
+**Loudness-matched A/B** — it turns down the louder side for monitoring only
+(e.g. `Processed −3.4 dB`) and never touches your export.
 
 The transport at the bottom has back-to-start, skip 5 seconds either way,
-play/pause, and a scrubber you can click or drag. The amber band on the
-scrubber is the Live loop window.
+play/pause, and a clickable scrubber showing streamed buffer progress (or the
+amber loop window when you switch Live audition to a 10 / 20 / 30 s loop).
 
 ---
 

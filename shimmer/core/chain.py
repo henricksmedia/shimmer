@@ -50,9 +50,12 @@ _TOOL_GLOSS = {
     "deesser": "Turns down harsh “s”, “t” and “ch” while they stick out.",
     "dynamic_eq": "Turns the band that sticks out most down while it is louder than usual.",
     "declick": "Finds short pops and crackle and fills them in.",
+    "mid_shimmer": "Strips sustained metallic “shhh” wash and out-of-phase swirl in the midrange "
+                   "while keeping singing vocals and drum attacks intact.",
     "voice_denoise": "Takes out the grainy hiss that rides on the voice.",
-    "spectral_denoise": "Turns down fizzy, flickering hiss up top, only where a trained "
-                        "model hears it.",
+    "spectral_denoise": "Tames glassy metallic sheen and flickering hiss in the top end.",
+    "phase_stabilizer": "Calms unstable side-channel phase chatter on reverb tails and cymbals, "
+                        "leaving the centre untouched.",
 }
 # Cards that share a tool say what it does for them (dynamic_eq.HARSHNESS
 # and MUD).
@@ -71,11 +74,15 @@ def _card_amount(s: Settings, key: str) -> float:
     return float(s.fixes.get(key, catalog.card(key).default_amount))
 
 
-def _tool_depth(card: str, amount: float) -> Optional[float]:
+def _tool_depth(card: str, amount: float, mode: Optional[str] = None) -> Optional[float]:
     """The deepest cut a built tool makes at this Amount, from its own
     settings (render._FIX_TOOLS), or None when it has no such limit."""
+    if card == "sheen" and mode == "flicker":
+        return None
     for c, mod in _FIX_TOOLS:
         if c == card:
+            if card == "shimmer":
+                return float(mod.summary(mod.Plan(), float(amount))["max_cut_db"])
             top = getattr(mod, "MAX_CUT_DB", None)
             if top is None:
                 top = getattr(mod, "_DEEPEST_DB", None)
@@ -344,10 +351,10 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
         elif c.tool and c.tool in catalog.TOOLS_READY:
             runs.append(key)
             amt = _card_amount(s, key)
-            depth = _tool_depth(key, amt)
+            mode = catalog.card_mode(key, s.fix_modes.get(key)) if c.modes else None
+            depth = _tool_depth(key, amt, mode)
             text = _CARD_GLOSS.get(key) or _TOOL_GLOSS.get(c.tool, "Runs this card's fix.")
-            if c.modes:
-                mode = catalog.card_mode(key, s.fix_modes.get(key))
+            if c.modes and mode is not None:
                 text += f" Works on: {dict(c.modes)[mode].split(' (')[0].lower()}."
                 if mode in getattr(dict(_FIX_TOOLS).get(key), "STEM_MODES", ()):
                     text += (" This needs the Remix splitter. Without it, the fix works on "
@@ -632,35 +639,51 @@ def _signed(v: float) -> str:
 _UNKNOWN_GAIN = "The amount shows here once the preview has played with these settings."
 
 
-def _standard_steps() -> List[List[str]]:
+def _standard_steps(profile: Optional[standard.StyleProfile] = None) -> List[List[str]]:
     """Standard mastering's steps before the gain (master.standard)."""
+    p = profile if profile is not None else standard.PROFILES["standard"]
     lo, hi = _hz(standard.XOVER_LOW_HZ), _hz(standard.XOVER_HIGH_HZ)
-    return [
+    mono_hz = _hz(p.mono_bass_hz)
+    width_text = (
+        f"Below {mono_hz} the song is made mono, so the low end stays solid on any speaker. "
+        + (f"Adds up to {_num(p.width_boost_db)} dB of stereo width across {mono_hz}–{hi} "
+           f"(leaving highs above {hi} clean of sheen) while holding mono correlation at or "
+           f"above +{_num(p.min_corr, 2)}."
+           if p.width_boost_db > 0
+           else f"A narrow mix gets up to {_num(p.width_max_db)} dB more side across "
+                f"{mono_hz}–{hi}, leaving highs above {hi} untouched. A wide one is left alone.")
+    )
+    steps = [
         ["Multiband compressor", f"Splits the song into three bands, at {lo} and {hi}. "
                                  "Each band is turned down a little while it is louder than "
                                  "usual for this song, then given back its usual level. So "
                                  "the tone stays put and only the loud moments are held in."],
         ["Glue compressor", f"One gentle compressor on the whole mix "
-                            f"({_num(standard.GLUE.ratio)}:1, "
-                            f"{_num(standard.GLUE.attack_s * 1000, 0)} ms attack, "
-                            f"{_num(standard.GLUE.release_s * 1000, 0)} ms release). It turns "
+                            f"({_num(p.glue.ratio)}:1, "
+                            f"{_num(p.glue.attack_s * 1000, 0)} ms attack, "
+                            f"{_num(p.glue.release_s * 1000, 0)} ms release). It turns "
                             "the loud parts down by 1-2 dB, so the parts sit together. It "
                             f"listens above {_hz(standard.GLUE_DETECT_HP_HZ)}, so the kick "
                             "and bass do not make the whole mix pump."],
         ["Saturation", f"A soft tape-style curve, mixed in at "
-                       f"{round(standard.SAT_MIX * 100)}%, above {lo} only, so the bass "
-                       "stays clean. It adds warmth and rounds the peaks a little. It "
-                       "works at 2× the sample rate, so it adds no off-key tones."],
-        ["Mono bass and width", f"Below {_hz(standard.MONO_BASS_HZ)} the song is made "
-                                "mono, so the low end stays solid on any speaker. A narrow "
-                                f"mix gets up to {_num(standard.WIDTH_MAX_DB)} dB more side "
-                                "above that. A wide one is left alone."],
+                       f"{round(p.sat_mix * 100)}%, across {lo}–{hi} only, so the bass "
+                       f"stays punchy and highs above {hi} stay clean of harmonic fizz. It "
+                       "adds warmth and rounds the peaks a little. It works at 2× the sample "
+                       "rate, so it adds no off-key tones."],
+        ["Mono bass and width", width_text],
     ]
+    if p.mid_eq:
+        moves = ", ".join(f"{_hz(f)} {'+' if g > 0 else ''}{_num(g)} dB" for f, g, _ in p.mid_eq)
+        steps.append(["Mid vocal focus", f"Shapes the centre (Mid) channel only ({moves}), "
+                                         "bringing vocals forward while leaving stereo sides "
+                                         "and high-frequency ambience untouched."])
+    return steps
 
 
 def _master(s: Settings, fmt: catalog.Format, changed: bool,
             gain_db: Optional[float] = None, gain_checked: bool = True,
-            standard_on: bool = False) -> Dict[str, Any]:
+            standard_on: bool = False,
+            profile: Optional[standard.StyleProfile] = None) -> Dict[str, Any]:
     act = _action("Open Mastering", "mastering")
     gain = None if gain_db is None else f"{_signed(gain_db)} dB"
     if s.mastering:
@@ -683,7 +706,7 @@ def _master(s: Settings, fmt: catalog.Format, changed: bool,
             steps=[[f"Low-cut at {cut} Hz", f"Removes rumble below {cut} Hz: 12 dB per "
                                             f"octave, 3 dB down at {cut} Hz. It runs one way, "
                                             "so it adds no pre-echo."]]
-            + (_standard_steps() if std else [])
+            + (_standard_steps(profile) if std else [])
             + [[f"Gain to {lufs} LUFS",
                     ("One static gain for the whole song"
                      + (f": {gain}." if gain and gain_checked
@@ -858,7 +881,10 @@ def describe_chain(settings: Optional[Settings] = None, *,
         eq,
         _master(s, fmt, changed=fixes["on"] or eq["on"], gain_db=gain_db,
                 gain_checked=gain_checked,
-                standard_on=reference is None and s.tone_target != "builtin"),
+                standard_on=(bool(s.reference_dynamics) if reference is not None
+                             else s.tone_target != "builtin"),
+                profile=standard.PROFILES["standard"] if reference is not None
+                else standard.profile_for(s.master_style)),
         _export(s, fmt, out_sr, tags, save_folder, fades),
         _report(s),
     ]

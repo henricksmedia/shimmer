@@ -91,7 +91,7 @@ function bandStrip(c) {
     let state = '';
     if (c.on) {
         state = c.by === 'Analyze'
-            ? '<span class="bst on an"><span class="ms" aria-hidden="true">troubleshoot</span>Analyze</span>'
+            ? '<span class="bst on an"><span class="ms" aria-hidden="true">auto_awesome</span>AI Sweep</span>'
             : '<span class="bst on"><span class="ms" aria-hidden="true">person</span>You</span>';
     } else if (c.rec != null) {
         state = '<span class="bst an off">Off</span>';
@@ -136,6 +136,13 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
     let analyzed = false;   // findings have arrived for this song
     const rules = await fetch('/api/rules').then((r) => r.json());
     const ready = new Set(rules.tools_ready || []);
+    const strengthPresets = (rules.strength_presets && rules.strength_presets.length)
+        ? rules.strength_presets
+        : [
+            { key: 'gentle', label: 'Gentle', amount: 0.40 },
+            { key: 'strong', label: 'Strong', amount: 0.70 },
+            { key: 'heavy', label: 'Heavy', amount: 1.00 },
+        ];
     const cards = rules.cards.map((c) => ({
         key: c.key, label: c.label, desc: c.descriptor, tip: c.tip, icon: c.icon,
         group: c.group, tool: c.tool, band_hz: c.band_hz,
@@ -159,8 +166,8 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
             + (c.on && c.by === 'Analyze' ? ' by-analyze' : '') + (recOff ? ' rec-off' : '');
         b.setAttribute('aria-pressed', c.on || c.noted ? 'true' : 'false');
         let who = '';
-        if (c.on) who = c.by === 'Analyze' ? '\nTurned on by Analyze.' : '\nTurned on by you.';
-        else if (recOff) who = `\nAnalyze picked this at ${c.rec}%. You turned it off.`;
+        if (c.on) who = c.by === 'Analyze' ? '\nTurned on by AI Sweep.' : '\nTurned on by you.';
+        else if (recOff) who = `\nAI Sweep picked this at ${c.rec}%. You turned it off.`;
         b.title = c.tip + (c.ready ? `\nFix: ${c.toolLabel}`
             : (c.tool ? `\n${c.toolLabel}: not built yet` : '\nNo tested fix yet')) + who;
         let chip = '';
@@ -194,17 +201,26 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
     function fixRow(c) {
         const r = document.createElement('div');
         r.className = 'fx-row' + (c.by === 'Analyze' ? ' by-analyze' : '');
-        const src = c.by === 'Analyze' ? 'by Analyze' : 'by you';
+        const src = c.by === 'Analyze' ? 'by AI Sweep' : 'by you';
         if (c.master) {
             const note = c.key === 'loudness'
-                ? 'Loudness target set to Commercial (−9 LUFS) in Mastering.'
+                ? 'Controlled by your Loudness target in Zone 3 (Loudness & Export).'
                 : 'Brightens the top end in Mastering.';
             r.innerHTML = `<div class="fx-head"><span class="ms" aria-hidden="true">${c.icon}</span>${c.toolLabel}<span class="fx-src">${src}</span></div>
                 <div class="fx-note">${note}</div>`;
             return r;
         }
-        const note = c.found ? '' : '<div class="fx-note">Analyze didn’t measure this. Starting gentle — check the Removed track.</div>';
+        const note = c.found ? '' : '<div class="fx-note">Turned on by you — press 3 (Removed) to make sure it only catches noise.</div>';
+        const showTiers = c.key !== 'tones';
+        const tiersHtml = showTiers
+            ? `<div class="fx-tiers" role="group" aria-label="${c.label} strength">${strengthPresets.map((p) => {
+                const pct = Math.round(p.amount * 100);
+                const active = Math.abs(c.amount - pct) <= 2;
+                return `<button type="button" class="fx-tier${active ? ' active' : ''}" data-pct="${pct}" aria-pressed="${active ? 'true' : 'false'}">${p.label}</button>`;
+            }).join('')}</div>`
+            : '';
         r.innerHTML = `<div class="fx-head"><span class="ms" aria-hidden="true">${c.icon}</span>${c.toolLabel}<span class="fx-for">· ${c.label}</span><span class="fx-src">${src}</span></div>
+            ${tiersHtml}
             <div class="fx-ctl"><label for="amt-${c.key}">Amount</label><input id="amt-${c.key}" type="range" min="0" max="100" step="1" value="${c.amount}"><span class="fx-val" id="val-${c.key}">${c.amount}%</span></div>${note}`;
         if (c.modes.length > 1) {
             const ctl = document.createElement('div');
@@ -219,10 +235,34 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
             ctl.append(lab, sel);
             r.insertBefore(ctl, r.querySelector('.fx-note'));
         }
-        const rng = r.querySelector('input');
+        const rng = r.querySelector('input[type=range]');
+        const tierBtns = [...r.querySelectorAll('.fx-tier')];
+        const syncTierBtns = () => {
+            tierBtns.forEach((btn) => {
+                const active = Math.abs(c.amount - Number(btn.dataset.pct)) <= 2;
+                btn.classList.toggle('active', active);
+                btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+        };
+        tierBtns.forEach((btn) => {
+            btn.onclick = () => {
+                const pct = Number(btn.dataset.pct);
+                c.amount = pct;
+                rng.value = String(pct);
+                r.querySelector(`#val-${c.key}`).textContent = `${pct}%`;
+                c.by = 'you';
+                r.classList.remove('by-analyze');
+                const srcEl = r.querySelector('.fx-src');
+                if (srcEl) srcEl.textContent = 'by you';
+                syncTierBtns();
+                onUserEdit(c.key);
+                onChange();
+            };
+        });
         rng.oninput = () => {
             c.amount = Math.round(+rng.value);
             r.querySelector(`#val-${c.key}`).textContent = `${c.amount}%`;
+            syncTierBtns();
         };
         rng.onchange = () => { c.by = 'you'; onUserEdit(c.key); onChange(); };
         return r;
@@ -234,17 +274,20 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
         cards.forEach((c) => $(c.group === 'artifacts' ? 'hear-g1' : 'hear-g2').appendChild(tile(c)));
         const on = cards.filter((c) => c.on);
         const noted = cards.filter((c) => c.noted);
-        $('hear-verdict').innerHTML = `<span class="ms" aria-hidden="true">troubleshoot</span>`
+        $('hear-verdict').innerHTML = `<span class="ms" aria-hidden="true">auto_awesome</span>`
             + `<span>${verdictText()}</span>`;
         if (resetBtn) {
             const off = !differsFromAnalyze();
             resetBtn.disabled = off;
-            resetBtn.title = off ? 'The cards are as Analyze picked them.'
-                : 'Back to Analyze’s picks: its fix cards at its Amounts, your extra fix cards off. Loudness and Lack of air stay as they are.';
+            resetBtn.title = off ? 'The cards match AI Sweep’s picks.'
+                : 'Back to AI Sweep’s picks: its fix cards at its Amounts, your extra fix cards off. Loudness and Lack of air stay as they are.';
         }
         const fx = $('hear-fixes');
-        fx.innerHTML = '<div class="pb-effect-label">Fixes on</div>';
-        if (!on.length) fx.insertAdjacentHTML('beforeend', '<div class="fx-note">Nothing on yet. Pick what you hear above.</div>');
+        fx.innerHTML = '<div class="pb-effect-label">Active cleanup sliders</div>';
+        if (!on.length) {
+            fx.insertAdjacentHTML('beforeend',
+                '<div class="fx-note" id="hear-fixes-empty">No AI artifacts active. Click any detector chip above or open AI Sweep to add one manually.</div>');
+        }
         on.forEach((c) => fx.appendChild(fixRow(c)));
         noted.forEach((c) => fx.insertAdjacentHTML('beforeend',
             `<div class="fx-row"><div class="fx-head muted"><span class="ms" aria-hidden="true">${c.icon}</span>${c.label}<span class="fx-src">noted</span></div>
@@ -265,12 +308,12 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
         const off = cards.filter((c) => !c.on && c.rec != null).length;
         const found = cards.filter((c) => c.found).length;
         if (!analyzed) {
-            return added ? `${added} fix${added === 1 ? '' : 'es'} on` : 'Pick what you hear, or run Analyze.';
+            return added ? `${added} fix${added === 1 ? '' : 'es'} on` : 'Pick what you hear, or run AI Sweep.';
         }
         const parts = [];
-        if (picked) parts.push(`Analyze picked ${picked}`);
-        else if (found) parts.push(`Analyze found ${found}, picked none`);
-        else parts.push('Analyze found nothing to fix');
+        if (picked) parts.push(`AI Sweep picked ${picked}`);
+        else if (found) parts.push(`AI Sweep found ${found}, auto-armed none`);
+        else parts.push('AI Sweep found nothing to auto-arm');
         if (added) parts.push(`you added ${added}`);
         if (off) parts.push(`you turned off ${off}`);
         return parts.join(' · ');

@@ -40,7 +40,7 @@ import numpy as np
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from .. import core
+from .. import core, projects_store
 from . import jobs as jobs_mod
 from . import sessions
 
@@ -105,6 +105,12 @@ def settings_from_request(params: Optional[Dict[str, Any]], *, output_format: Op
             changes["match_amount"] = float(master["match_amount"])
         except (TypeError, ValueError):
             pass
+    if "style" in master or "master_style" in master:
+        raw_style = master.get("style", master.get("master_style"))
+        if isinstance(raw_style, str) and raw_style.strip():
+            changes["master_style"] = raw_style.strip().lower()
+    if "reference_dynamics" in master:
+        changes["reference_dynamics"] = bool(master["reference_dynamics"])
     repair = p.get("repair")
     if isinstance(repair, dict) and repair.get("enabled") is False:
         # 1.x "static repair off": no Fixed tones, found or chosen.
@@ -115,9 +121,10 @@ def settings_from_request(params: Optional[Dict[str, Any]], *, output_format: Op
 
 def reference_for(params: Optional[Dict[str, Any]], sess: Any) -> Optional[core.Source]:
     """The session's reference track, when the request's mastering block
-    sets the tone target to it."""
+    sets the tone target or style to it."""
     m = (params or {}).get("mastering")
-    if isinstance(m, dict) and m.get("tone_target") == "reference" and sess is not None:
+    if isinstance(m, dict) and (m.get("tone_target") == "reference"
+                                or m.get("style") == "reference") and sess is not None:
         return getattr(sess, "reference", None)
     return None
 
@@ -238,9 +245,10 @@ def _eq_moves(s: core.Settings, sr: int) -> List[str]:
     return out
 
 
-def _note(pass_label: str, rendered: core.Rendered, eq_moves: List[str]) -> str:
+def _note(pass_label: str, rendered: core.Rendered, eq_moves: List[str],
+          seed: Optional[str] = None) -> str:
     """One provenance line for the comment tag, e.g.
-    `Shimmer 2.0.0: pass 1, Fixed tones 2 notches, mastered -9 LUFS / -1 dBTP`."""
+    `Shimmer 2.0.0: pass 1, Fixed tones 2 notches, mastered -9 LUFS / -1 dBTP, seed #a3f9c21b`."""
     parts = [pass_label]
     # Every fix that ran, in chain order: Fixed tones with its notch count,
     # then each card's fix at its Amount.
@@ -261,7 +269,92 @@ def _note(pass_label: str, rendered: core.Rendered, eq_moves: List[str]) -> str:
         parts.append(f"mastered {m['target_lufs']:g} LUFS / {m['ceiling_dbtp']:g} dBTP")
     else:
         parts.append("cleaning only")
+    if seed:
+        parts.append(f"seed #{seed}")
     return f"Shimmer {VERSION}: " + ", ".join(parts)
+
+
+def _recipe_summary(s: core.Settings, active_eq: int, has_trim: bool) -> str:
+    parts: List[str] = []
+    if s.mastering:
+        try:
+            parts.append(core.catalog.master_style(s.master_style).label)
+        except KeyError:
+            parts.append("Standard Polish")
+        if s.tilt and s.tilt != "neutral":
+            parts.append(s.tilt.capitalize())
+    else:
+        parts.append("No Mastering")
+    if active_eq:
+        parts.append(f"{active_eq} EQ band{'s' if active_eq != 1 else ''}")
+    fix_bits = []
+    for k, v in s.fixes.items():
+        if float(v) > 0:
+            try:
+                lbl = core.catalog.card(k).label
+            except KeyError:
+                lbl = k
+            fix_bits.append(f"{lbl} {int(round(float(v) * 100))}%")
+    if fix_bits:
+        parts.append(", ".join(fix_bits[:2]) + (f" +{len(fix_bits) - 2}" if len(fix_bits) > 2 else ""))
+    if has_trim:
+        parts.append("Trim/Fades")
+    return " · ".join(parts)
+
+
+def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Settings,
+                  trim_in_s: float, trim_out_s: Optional[float],
+                  fade_in_s: float, fade_out_s: float,
+                  fade_in_shape: str, fade_out_shape: str,
+                  fade_in_tension: float, fade_out_tension: float,
+                  tone_family: str = "neutral") -> Dict[str, Any]:
+    active_eq = sum(1 for b in s.eq_bands if b.enabled) if s.eq_enabled else 0
+    has_trim = (float(trim_in_s or 0.0) > 0 or trim_out_s is not None
+                or float(fade_in_s or 0.0) > 0 or float(fade_out_s or 0.0) > 0)
+    return _json_safe({
+        "seed": seed,
+        "source_name": source_name,
+        "output_name": output_name,
+        "summary": _recipe_summary(s, active_eq, has_trim),
+        "fixes": {k: round(float(v), 3) for k, v in s.fixes.items() if float(v) > 0},
+        "fix_modes": dict(s.fix_modes),
+        "mastering": {
+            "enabled": bool(s.mastering),
+            "style": s.master_style,
+            "tone_target": s.tone_target,
+            "intensity": s.intensity,
+            "tilt": s.tilt,
+            "target": s.loudness_target,
+            "reference_dynamics": bool(s.reference_dynamics),
+        },
+        "eq": {
+            "enabled": bool(s.eq_enabled),
+            "bands": [
+                {
+                    "type": b.type,
+                    "freq_hz": round(float(b.freq_hz), 2),
+                    "gain_db": round(float(b.gain_db), 2),
+                    "q": round(float(b.q), 3),
+                    "enabled": bool(b.enabled),
+                }
+                for b in s.eq_bands
+            ],
+        },
+        "trim": {
+            "in_s": round(float(trim_in_s or 0.0), 4),
+            "out_s": round(float(trim_out_s), 4) if trim_out_s is not None else None,
+            "fade_in_s": round(float(fade_in_s or 0.0), 4),
+            "fade_out_s": round(float(fade_out_s or 0.0), 4),
+            "fade_in_shape": str(fade_in_shape or "smooth"),
+            "fade_out_shape": str(fade_out_shape or "scurve"),
+            "fade_in_tension": round(float(fade_in_tension or 0.0), 3),
+            "fade_out_tension": round(float(fade_out_tension or 0.0), 3),
+        },
+        "tone_family": str(tone_family or "neutral"),
+        "output_format": s.format,
+        "preserve_volume": bool(s.preserve_volume),
+        "trim_silence": bool(s.trim_silence),
+    })
 
 
 def _loudness_block(x: np.ndarray, sr: int) -> Dict[str, Optional[float]]:
@@ -290,11 +383,16 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
                 notches: Optional[List[core.Notch]], trim_in_s: float,
                 trim_out_s: Optional[float], tags_req: Optional[Dict[str, Any]],
                 save_folder: str, reference: Optional[core.Source] = None,
-                fade_in_s: float = 0.0, fade_out_s: float = 0.0) -> None:
+                fade_in_s: float = 0.0, fade_out_s: float = 0.0,
+                fade_in_shape: str = "smooth", fade_out_shape: str = "scurve",
+                fade_in_tension: float = 0.0, fade_out_tension: float = 0.0,
+                source_digest: str = "", source_name: str = "",
+                tone_family: str = "neutral") -> None:
     """The worker: runs in a thread. Every stage checks for cancel.
     `reference`: a reference track the tone moves toward, or None.
     `fade_in_s`, `fade_out_s`: the Trim card's fades, 0 for none."""
     prog = job.run
+    prog.fraction(0.04)
     prog.stage("load", "Reading the file")
     x, sr = core.load_audio(source_path)
     cuts = float(trim_in_s or 0.0) > 0 or trim_out_s is not None
@@ -309,6 +407,7 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
             bits.append(f"{float(fade_in_s):g} s fade in")
         if float(fade_out_s or 0.0) > 0:
             bits.append(f"{float(fade_out_s):g} s fade out")
+        prog.fraction(0.08)
         prog.stage("edit", "Trimming the edges" if cuts else "Setting the fades",
                    " · ".join(bits) + (" (fades go on after mastering)" if fading else ""))
     x, edge_trim = core.apply_trim(x, sr, trim_in_s, trim_out_s)
@@ -319,17 +418,23 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
     # The fades go on last, after the limiter and before the file is
     # written: the limiter can't flatten them, and no fix hears the quiet
     # ends. The dither is added after them, in export().
-    faded, fades = core.apply_fades(rendered.audio, rendered.sr, fade_in_s, fade_out_s)
+    faded, fades = core.apply_fades(
+        rendered.audio, rendered.sr, fade_in_s, fade_out_s,
+        fade_in_shape=fade_in_shape, fade_out_shape=fade_out_shape,
+        fade_in_tension=fade_in_tension, fade_out_tension=fade_out_tension,
+    )
     if fades["applied"]:
         rendered = dataclasses.replace(rendered, audio=faded)
     y, out_sr = rendered.audio, rendered.sr
     x_at = src.at_rate(out_sr)
     fmt = core.catalog.output_format(s.format)
 
-    note = _note(_pass_label(source_path), rendered, _eq_moves(s, out_sr))
+    seed = job.id[:8].lower()
+    note = _note(_pass_label(source_path), rendered, _eq_moves(s, out_sr), seed=seed)
     tags = _build_tags(source_path, tags_req, note)
     tags_on = tags is not None
 
+    prog.fraction(0.90)
     prog.stage("export", "Writing the file",
                f"{fmt.label}" + (" · tags" if tags_on else "")
                + (" · silence trim" if s.trim_silence else "")
@@ -366,6 +471,7 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
         except OSError as e:
             saved = {"enabled": True, "folder": save_folder, "error": str(e.strerror or e)}
 
+    prog.fraction(0.96)
     prog.stage("report", "Measuring the result")
     before = _loudness_block(x_at, out_sr)
     after = {"lufs_i": _finite(export_report["lufs"]),
@@ -377,6 +483,8 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
         mastering.update({
             "target_lufs": m["target_lufs"], "ceiling_dbtp": m["ceiling_dbtp"],
             "gain_db": m["gain_db"], "intensity": s.intensity, "tilt": s.tilt,
+            "style": m.get("style", s.master_style),
+            "reference_dynamics": bool(m.get("reference_dynamics", s.reference_dynamics)),
             "tone_target": m.get("tone_target"), "match_amount": m.get("match_amount"),
             "eq_bands_db": m.get("tone_curve_db", []),
             "before": before, "after": after,
@@ -395,6 +503,7 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
     tag_report = dict(export_report.get("tags") or {})
     if tags is not None:
         tag_report["tags"] = {k: v for k, v in tags.items() if k != "software"}
+    out_name = download_name(job, "trimmed" if s.trim_silence else "processed")
     export = {
         "format": fmt.ext.lstrip("."), "format_key": fmt.key,
         "subtype": fmt.subtype, "bit_depth": fmt.bits, "dither": fmt.bits == 16,
@@ -402,11 +511,23 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
         "lossy_trim_db": export_report.get("lossy_trim_db", 0.0),
         "clipped_samples": export_report.get("clipped_samples", 0),
         "tags": tag_report, "saved": saved,
-        "name": download_name(job, "trimmed" if s.trim_silence else "processed"),
+        "name": out_name,
+        "seed": seed,
         "size_bytes": os.path.getsize(job.trimmed_path if s.trim_silence else processed_path),
         # Every format's size for this master, for the size limit.
         "sizes": core.estimate_sizes(y_export, out_sr),
     }
+    try:
+        digest = source_digest or core.file_digest(source_path)
+        recipe = _build_recipe(
+            seed, source_name or os.path.basename(source_path), out_name, s,
+            trim_in_s, trim_out_s, fade_in_s, fade_out_s,
+            fade_in_shape, fade_out_shape, fade_in_tension, fade_out_tension,
+            tone_family=tone_family,
+        )
+        projects_store.save_recipe(seed, recipe, source_digest=digest)
+    except Exception:  # noqa: BLE001 — recipe persistence must never fail an export
+        pass
     release = None
     if m.get("enabled"):
         release = core.release_check(
@@ -541,6 +662,10 @@ async def process(background: BackgroundTasks,
                   trim_out_s: Optional[float] = Form(None),
                   fade_in_s: float = Form(0.0),
                   fade_out_s: float = Form(0.0),
+                  fade_in_shape: str = Form("smooth"),
+                  fade_out_shape: str = Form("scurve"),
+                  fade_in_tension: float = Form(0.0),
+                  fade_out_tension: float = Form(0.0),
                   save_folder: str = Form("")) -> JSONResponse:
     try:
         p = json.loads(params or "{}")
@@ -575,12 +700,35 @@ async def process(background: BackgroundTasks,
     # Exports never chain suffixes: a pass-2 file is named from the song.
     job.source_stem = core.tags.strip_shimmer_suffix(Path(name).stem) or "audio"
     job.original_path = source_path
+    src_digest = sess.digest if sess is not None else ""
+    tone_family = str(p.get("tone_family") or "neutral")
     asyncio.create_task(_run_export_async(
         job, source_path, s, explicit_notches(p, 48000 if sess is None else sess.sr),
         trim_in_s, trim_out_s, p.get("tags") if isinstance(p.get("tags"), dict) else None,
-        folder, reference_for(p, sess), fade_in_s, fade_out_s))
+        folder, reference_for(p, sess), fade_in_s, fade_out_s,
+        fade_in_shape, fade_out_shape, fade_in_tension, fade_out_tension,
+        src_digest, name, tone_family))
     jobs_mod.JOB_STORE.sweep()
-    return JSONResponse({"job_id": job.id})
+    return JSONResponse({"job_id": job.id, "seed": job.id[:8].lower()})
+
+
+@router.get("/api/recipe/{seed}")
+async def get_recipe(seed: str) -> JSONResponse:
+    """Look up a previously exported track's exact mastering recipe by its
+    8-character filename seed (e.g. a3f9c21b)."""
+    norm = projects_store.normalize_seed(seed)
+    if not norm:
+        raise HTTPException(400, "Invalid seed (expected 8 hex characters)")
+    rec = projects_store.load_recipe(norm)
+    if not rec:
+        raise HTTPException(404, f"No saved recipe found for seed #{norm}")
+    return JSONResponse(_json_safe({"recipe": rec}))
+
+
+@router.get("/api/recipes")
+async def list_recipes() -> JSONResponse:
+    """Most-recent exported recipes so the user can pick a recent seed."""
+    return JSONResponse(_json_safe({"recipes": projects_store.list_recipes(20)}))
 
 
 @router.get("/api/progress/{job_id}")
@@ -664,9 +812,11 @@ async def preview(payload: Dict[str, Any]) -> Response:
         notches = core.plan_from_lines(sess.repair_lines, sess.sr).notches
     ref = reference_for(payload, sess)
 
+    include_removed = bool(payload.get("include_removed", True))
+
     def work() -> Tuple[core.Rendered, np.ndarray]:
-        r = core.render(sess.source, s, window=(start_s, end_s), with_removed=True, notches=notches,
-                        reference=ref)
+        r = core.render(sess.source, s, window=(start_s, end_s),
+                        with_removed=include_removed, notches=notches, reference=ref)
         a, b = round(start_s * r.sr), round(end_s * r.sr)
         return r, sess.source.at_rate(r.sr)[a:b]
 
@@ -676,6 +826,19 @@ async def preview(payload: Dict[str, Any]) -> Response:
         rendered, original = await loop.run_in_executor(None, work)
     except Exception as e:  # noqa: BLE001
         raise HTTPException(500, f"Preview render failed: {e}")
+
+    # Whole-song loudness delta (cached once on session) keeps Loudness-Matched A/B
+    # steady across progressive chunks instead of jumping between verse and chorus.
+    raw_lufs = getattr(sess, "_whole_raw_lufs", None)
+    if raw_lufs is None:
+        raw_lufs = _finite(core.meters.loudness(sess.source.audio, sess.source.sr))
+        try:
+            sess._whole_raw_lufs = raw_lufs
+        except Exception:
+            pass
+    m_rep = rendered.report.get("mastering", {})
+    whole_proc_lufs = _finite(m_rep.get("target_lufs")) if m_rep.get("enabled") else None
+
     meta = json.dumps({
         "duration_s": rendered.audio.shape[0] / rendered.sr,
         "sample_rate": rendered.sr,
@@ -684,9 +847,12 @@ async def preview(payload: Dict[str, Any]) -> Response:
         "end_s": end_s,
         "lufs_original": _slice_loudness_db(original, rendered.sr),
         "lufs_processed": _slice_loudness_db(rendered.audio, rendered.sr),
+        "whole_lufs_original": raw_lufs,
+        "whole_lufs_processed": whole_proc_lufs,
     }).encode("utf-8")
     processed = core.wav_bytes(rendered.audio, rendered.sr)
-    removed = core.wav_bytes(np.clip(rendered.removed, -1.0, 1.0), rendered.sr)
+    removed = (core.wav_bytes(np.clip(rendered.removed, -1.0, 1.0), rendered.sr)
+               if include_removed and rendered.removed is not None else b"")
     body = b"".join([struct.pack("<I", len(meta)), meta,
                      struct.pack("<I", len(processed)), processed, removed])
     return Response(content=body, media_type="application/octet-stream")
@@ -746,28 +912,31 @@ async def _run_detect_async(job: jobs_mod.Job, sess: sessions.Session) -> None:
 
     try:
         found = await loop.run_in_executor(None, core.slow_findings, sess.source, step)
+        already = {f.card for f in found}
+        hints = await loop.run_in_executor(None, core.listen_hints, sess.source, already)
     except Exception as e:  # noqa: BLE001  (Cancelled included)
         await jobs_mod.finish(job, e)
         return
     sess.detect_findings = [dataclasses.asdict(f) for f in found]
-    job.metrics = {"findings": sess.detect_findings}
+    sess.listen_hints = hints
+    job.metrics = {"findings": sess.detect_findings, "listen_hints": sess.listen_hints}
     await jobs_mod.finish(job)
 
 
 @router.post("/api/detect")
 async def detect(payload: Dict[str, Any]) -> JSONResponse:
-    """The slow detectors for the loaded song (Sibilance, Harshness: a
-    whole-song render each), run once per song after the upload, as a job
-    the screen follows on /api/progress. The upload's own findings are the
-    fast ones.
+    """The slow detectors for the loaded song (Shimmer, Vocal grain, Sibilance,
+    Harshness), run once per song after the upload, as a job the screen follows
+    on /api/progress. The upload's own findings are the fast ones.
 
-    {"ready": true, "findings": [...]} once they have run; else
-    {"ready": false, "job_id"}: the running job, or a new one."""
+    {"ready": true, "findings": [...], "listen_hints": [...]} once they have run;
+    else {"ready": false, "job_id"}: the running job, or a new one."""
     sess = sessions.SESSIONS.get(payload.get("session_id") or "")
     if sess is None:
         raise HTTPException(404, "Unknown session_id")
     if sess.detect_findings is not None:
-        return JSONResponse({"ready": True, "findings": sess.detect_findings})
+        return JSONResponse({"ready": True, "findings": sess.detect_findings,
+                             "listen_hints": sess.listen_hints or []})
     running = sess.detect_job
     if running is not None and running.status not in ("queued", "running"):
         running = sess.detect_job = None

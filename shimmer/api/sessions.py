@@ -31,8 +31,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Body, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse, JSONResponse
 
 from .. import core
 from .. import projects_store, stems
@@ -75,6 +75,7 @@ class Session:
     # their findings once done ([] when none fired; None: not run yet).
     detect_job: Optional[Any] = None
     detect_findings: Optional[List[Any]] = None
+    listen_hints: Optional[List[Dict[str, Any]]] = None
 
     @property
     def samples(self) -> np.ndarray:
@@ -161,20 +162,15 @@ def _json_safe(v: Any) -> Any:
 
 router = APIRouter()
 
+_AUDIO_EXTS = {
+    ".wav", ".flac", ".mp3", ".ogg", ".m4a",
+    ".aac", ".aif", ".aiff", ".opus", ".wma",
+}
 
-@router.post("/api/upload")
-async def upload(file: UploadFile = File(...)) -> JSONResponse:
-    """Take the song once, decode it, and open a session for every tab."""
-    sid, workdir = SESSIONS.reserve()
-    name = Path(file.filename or "upload").name
-    original = os.path.join(workdir, "input_" + name)
-    with open(original, "wb") as f:
-        while True:
-            chunk = await file.read(1 << 20)
-            if not chunk:
-                break
-            f.write(chunk)
 
+async def _open_session_from_file(original: str, name: str, sid: str,
+                                  workdir: str) -> Dict[str, Any]:
+    """Decode `original`, run fast edge/tone/finding scans, register session."""
     loop = asyncio.get_running_loop()
     try:
         x, sr = await loop.run_in_executor(None, core.load_audio, original)
@@ -190,6 +186,9 @@ async def upload(file: UploadFile = File(...)) -> JSONResponse:
     # Level dips: where the level drops well under the rest of the song,
     # then comes back. Snap points on the Trim card; measured, never applied.
     level_dips = await loop.run_in_executor(None, core.level_dips, x, sr)
+    # Opt-in Smart Auto-Start / Auto-End plan (measurement only; never applied
+    # unless the user explicitly clicks Auto-Start / Auto-End or enables auto-apply).
+    smart_trim = await loop.run_in_executor(None, core.smart_trim_plan, x, sr, edges, level_dips)
     digest = await loop.run_in_executor(None, core.file_digest, original)
     lines = await loop.run_in_executor(None, core.scan_fixed_lines, x, sr)
     source_tags = await loop.run_in_executor(None, core.tags.read_tags, original)
@@ -201,9 +200,28 @@ async def upload(file: UploadFile = File(...)) -> JSONResponse:
     sess.repair_lines = lines
     # What the "What do you hear?" card shows as found, from the first drop.
     found = await loop.run_in_executor(None, core.findings, sess.source)
+    project = projects_store.load_project(digest)
+    recipe_match: Optional[Dict[str, Any]] = None
+    export_seed = (projects_store.extract_seed_from_filename(name)
+                   or projects_store.extract_seed_from_tags(source_tags))
+    if export_seed:
+        rec = projects_store.load_recipe(export_seed)
+        if rec:
+            recipe_match = {"kind": "export_seed", "seed": export_seed, "recipe": rec}
+    if recipe_match is None and isinstance(project.get("master_recipe"), dict):
+        rec = project["master_recipe"]
+        recipe_match = {
+            "kind": "source_hash",
+            "seed": project.get("last_seed") or rec.get("seed") or "",
+            "recipe": rec,
+        }
+
     SESSIONS.sweep()
-    return JSONResponse(_json_safe({
+    size_bytes = os.path.getsize(original) if os.path.isfile(original) else 0
+    return _json_safe({
         "session_id": sess.id,
+        "audio_url": f"/api/original/{sess.id}",
+        "size_bytes": size_bytes,
         "source_tags": source_tags,
         "title_hint": core.tags.title_from_stem(Path(name).stem),
         "sample_rate": sr,
@@ -213,6 +231,7 @@ async def upload(file: UploadFile = File(...)) -> JSONResponse:
         "analysis": analysis,
         "edges": edges,
         "level_dips": level_dips,
+        "smart_trim": smart_trim,
         "repair": {"lines": lines, "plan": core.plan_from_lines(lines, sr).as_dict()},
         "findings": [dataclasses.asdict(f) for f in found],
         "digest": digest,
@@ -220,8 +239,60 @@ async def upload(file: UploadFile = File(...)) -> JSONResponse:
         # tab separates instantly on those.
         "stems_cached": bool(stems.cached_models(digest)),
         "stems_tiers": stems.cached_tiers(digest),
-        "project": projects_store.load_project(digest),
-    }))
+        "project": project,
+        "recipe_match": recipe_match,
+    })
+
+
+@router.post("/api/upload")
+async def upload(file: UploadFile = File(...)) -> JSONResponse:
+    """Take the song once, decode it, and open a session for every tab."""
+    sid, workdir = SESSIONS.reserve()
+    name = Path(file.filename or "upload").name
+    original = os.path.join(workdir, "input_" + name)
+    with open(original, "wb") as f:
+        while True:
+            chunk = await file.read(1 << 20)
+            if not chunk:
+                break
+            f.write(chunk)
+    return JSONResponse(await _open_session_from_file(original, name, sid, workdir))
+
+
+@router.post("/api/load-local")
+async def load_local(payload: Dict[str, Any] = Body(...)) -> JSONResponse:
+    """Open a session directly from a local audio file on disk (used by Review
+    Queue JSON imports). Copies into the session workdir so the source file is
+    never modified or removed."""
+    raw = str((payload or {}).get("path") or "").strip()
+    if not raw:
+        raise HTTPException(400, "Missing local audio file path")
+    src = Path(raw)
+    if not src.is_file():
+        raise HTTPException(404, f"Audio file not found: {raw}")
+    if src.suffix.lower() not in _AUDIO_EXTS:
+        raise HTTPException(400, f"Unsupported audio file type: {src.suffix or '(none)'}")
+
+    sid, workdir = SESSIONS.reserve()
+    name = src.name
+    original = os.path.join(workdir, "input_" + name)
+    loop = asyncio.get_running_loop()
+    try:
+        await loop.run_in_executor(None, shutil.copy2, str(src), original)
+    except OSError as e:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise HTTPException(400, f"Could not read '{name}': {e}")
+    return JSONResponse(await _open_session_from_file(original, name, sid, workdir))
+
+
+@router.get("/api/original/{session_id}")
+async def original_audio(session_id: str) -> FileResponse:
+    """Stream the session's original audio file so locally loaded tracks play
+    and render waveforms identically to browser-dropped files."""
+    sess = SESSIONS.get(session_id)
+    if sess is None or not sess.original_path or not os.path.isfile(sess.original_path):
+        raise HTTPException(404, "Unknown session_id")
+    return FileResponse(sess.original_path, filename=sess.original_name)
 
 
 @router.get("/api/envelope/{session_id}")

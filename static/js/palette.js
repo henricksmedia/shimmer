@@ -3,6 +3,7 @@
 // preset <select>, the player play button) so no other module changes.
 
 import { openHelp } from './help.js';
+import { startTour } from './tour.js';
 
 let veil, input, list, items = [], sel = 0;
 
@@ -18,6 +19,7 @@ function buildActions() {
         { label: 'A/B: Removed (3)',    cat: 'transport', run: () => clickTrack('removed') },
         { label: 'Open Advanced artifact controls', cat: 'action', run: () => document.getElementById('advanced-open-btn')?.click() },
         { label: 'Analyze current file', cat: 'action', run: () => document.getElementById('analyze-btn')?.click() },
+        { label: 'Take a guided tour',  cat: 'help', run: () => startTour(0) },
         { label: 'Help: Getting started', cat: 'help', run: () => openHelp('quickstart') },
         { label: 'Help: What do you hear?', cat: 'help', run: () => openHelp('presets') },
         { label: 'Help: Troubleshoot',   cat: 'help', run: () => openHelp('trouble') },

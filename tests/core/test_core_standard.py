@@ -84,21 +84,25 @@ def _bass_and_tone(seconds=8.0, kick=True):
 
 
 def test_the_glue_compressor_listens_above_the_bass():
-    """The glue compressor hears the mix through a 100 Hz high-pass, so the
-    kick moves it much less than it would with no filter."""
+    """The glue compressor hears the mix through a 150 Hz high-pass, so heavy
+    sub-bass and kick hits move it much less than they would with no filter."""
     from shimmer.core.master import standard
     x = _bass_and_tone()
     p, _ = standard.plan_and_run(x, SR)
     skip = SR // standard._STEP                        # past the first second
     bands = standard.split_bands(x, SR)
-    low, upper = standard._compress(bands, p.band_gain_db, 0)
-    unfiltered, _ = standard._comp_gain(low + upper, SR, standard.GLUE, makeup=False)
+    low, mid, high = standard._compress(bands, p.band_gain_db, 0)
+    unfiltered, _ = standard._comp_gain(low + mid + high, SR, standard.GLUE, makeup=False)
     pumping = lambda g: float(np.ptp(g[skip:]))
     assert pumping(p.glue_gain_db) < 0.5 * pumping(unfiltered)
+    # Never exceeds the transparent anti-pumping max gain reduction cap (3 dB).
+    assert standard._MAX_GR_DB <= 3.0
+    assert abs(p.summary["glue_most_db"]) <= 3.01
+    assert all(abs(v) <= 3.01 for v in p.summary["band_most_db"])
 
 
 def test_the_saturation_leaves_the_bass_clean():
-    """Saturation runs above 120 Hz only: a loud, steady bass note gets no
+    """Saturation runs on 120 Hz-4 kHz only: a loud, steady bass note gets no
     added harmonics (its third, 150 Hz, stays down at the noise floor)."""
     from scipy.signal import welch
     from shimmer.core.master import standard
@@ -107,6 +111,44 @@ def test_the_saturation_leaves_the_bass_clean():
     f, p = welch(y[SR:, 0], SR, nperseg=SR)
     level = lambda hz: 10 * np.log10(p[np.argmin(np.abs(f - hz))] + 1e-30)
     assert level(150) - level(50) < -70.0
+
+
+def test_the_saturation_leaves_the_highs_clean():
+    """Saturation is band-limited below 4 kHz: a loud 5 kHz treble tone gets
+    no third-harmonic fizz at 15 kHz."""
+    from scipy.signal import welch
+    from shimmer.core.master import standard
+    t = np.arange(SR * 4) / SR
+    sig = 0.1 * np.sin(2 * np.pi * 1000 * t) + 0.3 * np.sin(2 * np.pi * 5000 * t)
+    x = np.stack([sig, sig], axis=1)
+    p, y = standard.plan_and_run(x, SR)
+    assert p.summary["saturation_below_hz"] == standard.XOVER_HIGH_HZ
+    f, psd = welch(y[SR:, 0], SR, nperseg=SR)
+    level = lambda hz: 10 * np.log10(psd[np.argmin(np.abs(f - hz))] + 1e-30)
+    assert level(15000) - level(5000) < -65.0
+
+
+def test_stereo_widening_leaves_treble_sides_untouched():
+    """Widening boosts Side in the body band (120 Hz-4 kHz) while keeping
+    > 4 kHz Side energy at unity so high-frequency sheen is never lifted."""
+    from scipy.signal import welch
+    from shimmer.core.master import standard
+    rng = np.random.default_rng(7)
+    n = SR * 4
+    mid = 0.2 * rng.standard_normal(n)
+    side = 0.08 * rng.standard_normal(n)
+    x = np.stack([mid + side, mid - side], axis=1)
+    y = standard.stereo(x, SR, side_gain_db=2.0)
+    s_in = 0.5 * (x[SR:, 0] - x[SR:, 1])
+    s_out = 0.5 * (y[SR:, 0] - y[SR:, 1])
+    f, pin = welch(s_in, SR, nperseg=4096)
+    _, pout = welch(s_out, SR, nperseg=4096)
+    body = (f >= 400) & (f <= 2000)
+    treble = (f >= 7000) & (f <= 16000)
+    body_lift = 10.0 * np.log10(np.mean(pout[body]) / np.mean(pin[body]))
+    treble_lift = 10.0 * np.log10(np.mean(pout[treble]) / np.mean(pin[treble]))
+    assert body_lift > 1.5, body_lift
+    assert abs(treble_lift) < 0.25, treble_lift
 
 
 def test_silence_and_mono_pass_through():

@@ -188,18 +188,18 @@ def test_a_reference_track_changes_the_tone_stage():
 
 def test_card_rows_say_where_each_card_acts():
     view = describe_chain(Settings(fixes={"tones": 1.0}), notches=THREE,
-                          cards_on=["tones", "air", "loudness"], noted=["phasiness", "clicks"])
+                          cards_on=["tones", "air", "loudness"], noted=["clicks"])
     fx = _stages(view)["fixes"]
     assert [r["key"] for r in fx["fixes"]] == ["tones", "air", "loudness"]
     assert fx["fixes"][1]["tag"] == {"kind": "stage", "text": "In Tone", "stage": "tone"}
     assert fx["fixes"][2]["text"].endswith("at −9 LUFS.")
     assert [(r["key"], r["tag"]["text"], r["muted"]) for r in fx["noted"]] == [
-        ("clicks", "Held back", False), ("phasiness", "No fix yet", True)]
+        ("clicks", "Held back", False)]
     assert fx["noted"][0]["text"].startswith("The de-click is built but held back")
-    assert fx["verdict"] == "1 fix runs · 2 go to mastering · 1 held back · 1 no fix yet"
-    assert fx["nb_badges"] == ["1 held back", "1 no fix yet"]
-    assert view["summary"]["facts"][-1] == "3 cards on · 2 noted"
-    assert view["summary"]["text"] == ("3 cards are on, and 2 more are noted. Noted cards "
+    assert fx["verdict"] == "1 fix runs · 2 go to mastering · 1 held back"
+    assert fx["nb_badges"] == ["1 held back"]
+    assert view["summary"]["facts"][-1] == "3 cards on · 1 noted"
+    assert view["summary"]["text"] == ("3 cards are on, and 1 more is noted. Noted cards "
                                        "change nothing yet.")
     # Mastering off: the cards that live in mastering change nothing.
     off = _stages(describe_chain(Settings(mastering=False), cards_on=["air"]))["fixes"]
@@ -217,11 +217,18 @@ def test_a_held_back_tool_is_said_to_run():
     assert view["summary"]["text"] == "The sound changes in Fixes, Tone and Master."
 
 
-def test_a_card_on_with_no_fix_is_said_plainly():
-    view = describe_chain(Settings(fixes={"phasiness": 0.5}))
-    rows = {r["key"]: r for r in _stages(view)["fixes"]["fixes"]}
-    assert rows["phasiness"]["tag"]["text"] == "No fix yet"
-    assert view["summary"]["text"] == "1 card is on, and 1 of them has no tool built yet."
+def test_phasiness_runs_phase_stabilizer():
+    from shimmer.core.repair import phasiness
+    from shimmer.core.chain import _num
+    view = describe_chain(Settings(fixes={"phasiness": 0.5}, auto=False),
+                          cards_on=["phasiness"])
+    fx = _stages(view)["fixes"]
+    rows = {r["key"]: r for r in fx["fixes"]}
+    assert fx["on"] and fx["name"] == "Phase stabilizer"
+    assert rows["phasiness"]["tag"]["text"] == "On"
+    assert f"By up to {_num(phasiness.MAX_CUT_DB * 0.5)} dB at Amount 50%." in rows["phasiness"]["text"]
+    assert fx["band"]["ranges"] == [[2000.0, 14000.0]]
+    assert view["summary"]["text"] == "The sound changes in Fixes, Tone and Master."
 
 
 def test_trim_and_export():
@@ -258,8 +265,8 @@ def test_a_ready_tool_gets_its_own_row():
     assert f"By up to {_num(deesser.MAX_CUT_DB * 0.5)} dB at Amount 50%." in row["text"]
     assert fx["verdict"] == "1 fix runs"
     assert fx["badges"] == ["De-esser 50%"]
-    assert ("Built so far: the notch filter, de-esser, dynamic EQ, spectral de-noise and "
-            "voice de-noise." in fx["paras"][0])
+    assert ("Built so far: the notch filter, de-esser, dynamic EQ, mid-shimmer cleaner, "
+            "spectral de-noise, voice de-noise and phase stabilizer." in fx["paras"][0])
     assert view["summary"]["text"] == "The sound changes in Fixes, Tone and Master."
     # With the notch too, both run and both are named.
     both = _stages(describe_chain(Settings(fixes={"tones": 1.0, "sibilance": 0.5}),

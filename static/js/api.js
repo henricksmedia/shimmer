@@ -22,12 +22,12 @@ export async function saveSettings(payload) {
 }
 
 export async function submitProcess(file, paramsBody, outputFormat, preserveVolume,
-                                    trimSilence, trim, saveFolder = '', sessionId = '') {
+                                    trimSilence, trim, saveFolder = '', sessionId = '', {signal} = {}) {
     const form = new FormData();
-    form.append('file', file);
+    if (file instanceof Blob) form.append('file', file);
     // The song's session: the server exports from it, with anything loaded
-    // there (a reference track). The file is the fallback when the session
-    // has expired.
+    // there (a reference track, or a Review Queue local file). The file is the
+    // fallback when the session has expired.
     if (sessionId) form.append('session_id', sessionId);
     form.append('params', JSON.stringify(paramsBody));
     form.append('output_format', outputFormat);
@@ -37,17 +37,61 @@ export async function submitProcess(file, paramsBody, outputFormat, preserveVolu
     // untouched track keeps the exact request it sent before this existed.
     if (trim && trim.inS > 0) form.append('trim_in_s', String(trim.inS));
     if (trim && trim.outS != null) form.append('trim_out_s', String(trim.outS));
-    if (trim && trim.fadeInS > 0) form.append('fade_in_s', String(trim.fadeInS));
-    if (trim && trim.fadeOutS > 0) form.append('fade_out_s', String(trim.fadeOutS));
+    if (trim && trim.fadeInS > 0) {
+        form.append('fade_in_s', String(trim.fadeInS));
+        if (trim.fadeInShape) form.append('fade_in_shape', String(trim.fadeInShape));
+        if (Number.isFinite(trim.fadeInTension)) form.append('fade_in_tension', String(trim.fadeInTension));
+    }
+    if (trim && trim.fadeOutS > 0) {
+        form.append('fade_out_s', String(trim.fadeOutS));
+        if (trim.fadeOutShape) form.append('fade_out_shape', String(trim.fadeOutShape));
+        if (Number.isFinite(trim.fadeOutTension)) form.append('fade_out_tension', String(trim.fadeOutTension));
+    }
     // "Save to folder": the server copies the export there as the run
     // ends. Sent only when the user chose a folder for this run.
     if (saveFolder) form.append('save_folder', saveFolder);
-    const res = await fetch('/api/process', {method: 'POST', body: form});
+    const res = await fetch('/api/process', {method: 'POST', body: form, signal});
     if (!res.ok) {
         const text = await res.text();
         throw new Error(text || `Process failed (${res.status})`);
     }
     return res.json();  // { job_id }
+}
+
+export async function cancelJob(jobId) {
+    if (!jobId) return {cancelled: false};
+    try {
+        const res = await fetch(`/api/cancel/${encodeURIComponent(jobId)}`, {method: 'POST'});
+        return res.ok ? res.json() : {cancelled: false};
+    } catch (_) {
+        return {cancelled: false};
+    }
+}
+
+export async function fetchRecipe(seed) {
+    const clean = String(seed || '').trim().replace(/^#/, '').toLowerCase();
+    if (!clean) throw new Error('Enter an 8-character seed.');
+    const res = await fetch(`/api/recipe/${encodeURIComponent(clean)}`);
+    if (!res.ok) {
+        let detail = `Seed #${clean} not found`;
+        try {
+            const body = await res.json();
+            if (body && body.detail) detail = body.detail;
+        } catch (_) {}
+        throw new Error(detail);
+    }
+    return res.json(); // { recipe }
+}
+
+export async function fetchRecipes() {
+    try {
+        const res = await fetch('/api/recipes');
+        if (!res.ok) return [];
+        const d = await res.json();
+        return Array.isArray(d.recipes) ? d.recipes : [];
+    } catch (_) {
+        return [];
+    }
 }
 
 // Show a saved file in the OS file manager (the server runs on this
@@ -89,6 +133,23 @@ export async function uploadFile(file) {
         throw new Error(text || `Upload failed (${res.status})`);
     }
     return res.json();  // { session_id, sample_rate, channels, duration_s, name }
+}
+
+export async function loadLocalFile(path) {
+    const res = await fetch('/api/load-local', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({path}),
+    });
+    if (!res.ok) {
+        let msg = `Could not load file (${res.status})`;
+        try {
+            const body = await res.json();
+            if (body && body.detail) msg = body.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
 }
 
 // Peak envelope in dBFS over a time range of the resident session — the
@@ -142,7 +203,7 @@ export async function renderPreview(payload, {signal} = {}) {
 
 export async function suggestPreset(file, extras = {}) {
     const form = new FormData();
-    form.append('file', file);
+    if (file instanceof Blob) form.append('file', file);
     // Tone plan inputs: family, current mastering and slider overrides,
     // so the suggested EQ is judged the way the run will actually go.
     for (const [k, v] of Object.entries(extras || {})) {
@@ -160,7 +221,7 @@ export async function suggestPreset(file, extras = {}) {
  *  preset, strength, family, mastering and repair settings. */
 export async function fetchTonePlan(file, fields = {}) {
     const form = new FormData();
-    form.append('file', file);
+    if (file instanceof Blob) form.append('file', file);
     for (const [k, v] of Object.entries(fields || {})) {
         if (v != null) form.append(k, String(v));
     }

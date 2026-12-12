@@ -28,8 +28,8 @@ export const EQ_TYPES = [
 const TYPE_BY_KEY = new Map(EQ_TYPES.map(t => [t.key, t]));
 
 const BAND_COLORS = [
-    '#6c5ce7', '#3fbf7f', '#d4a55a', '#d45a9e',
-    '#5aa7d4', '#e07070', '#8fd45a', '#b45ad4',
+    '#f5a524', '#38bdf8', '#2dd4bf', '#a78bfa',
+    '#f472b6', '#4ade80', '#fb923c', '#60a5fa',
 ];
 
 // One-click starting points. Each replaces the current band list.
@@ -201,7 +201,7 @@ function fmtGain(db) {
  * opts.getSpectrum returns {freqs_hz, band_db} or null — drawn as a
  * silhouette behind the curve when available.
  */
-export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
+export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutoffHz } = {}) {
     const state = {
         enabled: false,
         bands: [],
@@ -212,13 +212,13 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
     host.innerHTML = '';
     host.classList.add('eq-panel');
 
-    // Header: enable toggle + preset dropdown + add button
+    // Header: hardware-style bypass pill + preset dropdown + add/clear buttons
     const header = document.createElement('div');
     header.className = 'eq-header';
     header.innerHTML = `
         <label class="checkbox-row eq-toggle">
             <input type="checkbox" id="eq-enabled">
-            <span><b>Equalizer</b> — shape the cleaned audio before mastering</span>
+            <span><b>EQ Active</b> · zero-phase pre-mastering</span>
         </label>
         <div class="eq-header-actions">
             <select class="select eq-preset-select" title="Load a starting point at mastering scale (replaces the current bands; every band stays editable)">
@@ -227,12 +227,15 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
                     `<option value="${p.key}" title="${p.gloss}">${p.label} · ${p.gloss}</option>`).join('')}</optgroup>`).join('')}
                 <optgroup label="Reset"><option value="__flat">Clear all bands</option></optgroup>
             </select>
-            <button type="button" class="btn btn-ghost eq-add-btn" title="Add a bell band (or double-click the curve)">+ Band</button>
+            <button type="button" class="btn btn-ghost eq-add-btn" title="Add a bell band (or double-click the curve)">+ Add Band</button>
+            <button type="button" class="btn btn-ghost eq-clear-btn" title="Remove all EQ bands (flatten curve)">Clear</button>
         </div>`;
     host.appendChild(header);
+    const toggleWrap = header.querySelector('.eq-toggle');
     const enabledEl = header.querySelector('#eq-enabled');
     const presetSel = header.querySelector('.eq-preset-select');
     const addBtn = header.querySelector('.eq-add-btn');
+    const clearAllBtn = header.querySelector('.eq-clear-btn');
 
     const body = document.createElement('div');
     body.className = 'eq-body';
@@ -240,7 +243,7 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
 
     const canvas = document.createElement('canvas');
     canvas.className = 'eq-canvas';
-    canvas.title = 'Drag nodes · scroll = width (Q) · double-click = add/remove band';
+    canvas.title = 'Drag nodes (0 ms live preview) · scroll = width (Q) · double-click = add/remove band';
     body.appendChild(canvas);
 
     const chips = document.createElement('div');
@@ -261,17 +264,20 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
         <label class="eq-field">Gain (dB)
             <input type="number" class="input eq-edit-gain" min="-18" max="18" step="0.1">
         </label>
-        <label class="eq-field">Q
+        <button type="button" class="btn btn-ghost eq-gain-zero" title="Reset band gain to 0.0 dB">0 dB</button>
+        <label class="eq-field">Q (Width)
             <input type="number" class="input eq-edit-q" min="0.1" max="18" step="0.1">
         </label>
-        <label class="eq-field eq-field-check">On
+        <label class="eq-field eq-field-check">
             <input type="checkbox" class="eq-edit-on" checked>
+            <span>Band On</span>
         </label>
-        <button type="button" class="btn btn-ghost eq-edit-del" title="Delete this band">✕</button>`;
+        <button type="button" class="btn btn-ghost eq-edit-del" title="Delete this band">✕ Delete</button>`;
     body.appendChild(editRow);
     const editType = editRow.querySelector('.eq-edit-type');
     const editFreq = editRow.querySelector('.eq-edit-freq');
     const editGain = editRow.querySelector('.eq-edit-gain');
+    const editGainZero = editRow.querySelector('.eq-gain-zero');
     const editQ = editRow.querySelector('.eq-edit-q');
     const editOn = editRow.querySelector('.eq-edit-on');
     const editDel = editRow.querySelector('.eq-edit-del');
@@ -322,8 +328,12 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
     }
 
     // ── Drawing ──────────────────────────────────────────────────────
-    const GRID_FREQS = [50, 100, 200, 500, 1000, 2000, 5000, 10000];
-    const GRID_DBS = [-12, -6, 0, 6, 12];
+    const GRID_FREQS = [30, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 16000];
+    const GRID_DBS = [-12, -6, -3, 0, 3, 6, 12];
+    const REGION_LABELS = [
+        [36, 'SUB'], [95, 'BASS'], [280, 'LOW-MID'],
+        [950, 'MID'], [3400, 'PRESENCE'], [11500, 'AIR'],
+    ];
 
     function drawSpectrum() {
         const spec = getSpectrum ? getSpectrum() : null;
@@ -343,8 +353,24 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
         }
         ctx.lineTo(W - PAD_R, H - PAD_B);
         ctx.closePath();
-        ctx.fillStyle = 'rgba(136, 136, 153, 0.10)';
+        const sg = ctx.createLinearGradient(0, PAD_T, 0, H - PAD_B);
+        sg.addColorStop(0, 'rgba(56, 189, 248, 0.14)');
+        sg.addColorStop(1, 'rgba(56, 189, 248, 0.02)');
+        ctx.fillStyle = sg;
         ctx.fill();
+
+        // Crisp subtle silhouette top trace
+        ctx.beginPath();
+        for (let i = 0; i < levels.length; i++) {
+            const f = clamp(spec.freqs_hz[i], FREQ_MIN, FREQ_MAX);
+            const norm = clamp((levels[i] - floor) / (top - floor), 0, 1);
+            const y = (H - PAD_B) - norm * (H - PAD_T - PAD_B) * 0.85;
+            if (i === 0) ctx.moveTo(xOfF(f), y);
+            else ctx.lineTo(xOfF(f), y);
+        }
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.24)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
     }
 
     function draw() {
@@ -352,29 +378,43 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
         ctx.clearRect(0, 0, W, H);
         const active = state.enabled;
 
-        // Grid
-        ctx.strokeStyle = '#252530';
-        ctx.fillStyle = '#555566';
+        // Frequency region labels along the top
+        ctx.font = '600 9px "JetBrains Mono", monospace';
+        ctx.fillStyle = 'rgba(154, 165, 180, 0.34)';
+        ctx.textAlign = 'center';
+        for (const [f, label] of REGION_LABELS) {
+            ctx.fillText(label, xOfF(f), PAD_T + 10);
+        }
+
+        // Frequency & dB grid
         ctx.lineWidth = 1;
-        ctx.font = '10px Inter, sans-serif';
+        ctx.font = '10px "JetBrains Mono", monospace';
         ctx.textAlign = 'center';
         for (const f of GRID_FREQS) {
-            const x = xOfF(f);
+            const x = Math.round(xOfF(f)) + 0.5;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.055)';
             ctx.beginPath(); ctx.moveTo(x, PAD_T); ctx.lineTo(x, H - PAD_B); ctx.stroke();
+            ctx.fillStyle = 'rgba(154, 165, 180, 0.58)';
             ctx.fillText(f >= 1000 ? `${f / 1000}k` : `${f}`, x, H - 5);
         }
         ctx.textAlign = 'right';
         for (const db of GRID_DBS) {
-            const y = yOfDb(db);
-            ctx.strokeStyle = db === 0 ? '#353545' : '#252530';
+            const y = Math.round(yOfDb(db)) + 0.5;
+            const isFine = Math.abs(db) === 3;
+            ctx.strokeStyle = db === 0 ? 'rgba(255, 255, 255, 0.16)'
+                : isFine ? 'rgba(255, 255, 255, 0.032)'
+                : 'rgba(255, 255, 255, 0.06)';
             ctx.beginPath(); ctx.moveTo(PAD_L, y); ctx.lineTo(W - PAD_R, y); ctx.stroke();
-            ctx.fillText(`${db > 0 ? '+' : ''}${db}`, PAD_L - 4, y + 3);
+            if (!isFine || H >= 240) {
+                ctx.fillStyle = db === 0 ? 'rgba(255, 255, 255, 0.58)' : 'rgba(154, 165, 180, 0.45)';
+                ctx.fillText(`${db > 0 ? '+' : ''}${db}`, PAD_L - 5, y + 3);
+            }
         }
 
         drawSpectrum();
 
         // Per-band faint curves + combined curve
-        const N = 220;
+        const N = 260;
         const freqs = new Array(N);
         for (let i = 0; i < N; i++) {
             freqs[i] = FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, i / (N - 1));
@@ -391,56 +431,101 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
                 if (i === 0) ctx.moveTo(xOfF(freqs[i]), y);
                 else ctx.lineTo(xOfF(freqs[i]), y);
             }
-            ctx.strokeStyle = BAND_COLORS[bi % BAND_COLORS.length] +
-                (bi === state.selected ? '66' : '2e');
-            ctx.lineWidth = 1.2;
+            const col = BAND_COLORS[bi % BAND_COLORS.length];
+            ctx.strokeStyle = col + (bi === state.selected ? '88' : '38');
+            ctx.lineWidth = bi === state.selected ? 1.5 : 1.1;
             ctx.stroke();
         });
 
+        // Translucent boost/cut shading between combined curve and 0 dB line
+        const y0 = yOfDb(0);
+        if (active && state.bands.length > 0) {
+            ctx.beginPath();
+            ctx.moveTo(xOfF(freqs[0]), y0);
+            for (let i = 0; i < N; i++) {
+                const y = yOfDb(clamp(total[i], -DB_RANGE * 1.5, DB_RANGE * 1.5));
+                ctx.lineTo(xOfF(freqs[i]), y);
+            }
+            ctx.lineTo(xOfF(freqs[N - 1]), y0);
+            ctx.closePath();
+            const fillGrad = ctx.createLinearGradient(0, PAD_T, 0, H - PAD_B);
+            fillGrad.addColorStop(0, 'rgba(245, 165, 36, 0.24)');
+            fillGrad.addColorStop(0.5, 'rgba(245, 165, 36, 0.04)');
+            fillGrad.addColorStop(0.5, 'rgba(56, 189, 248, 0.04)');
+            fillGrad.addColorStop(1, 'rgba(56, 189, 248, 0.22)');
+            ctx.fillStyle = fillGrad;
+            ctx.fill();
+        }
+
+        // Combined Shimmer signature curve (amber -> gold -> pink glow when active)
         ctx.beginPath();
         for (let i = 0; i < N; i++) {
             const y = yOfDb(clamp(total[i], -DB_RANGE * 1.5, DB_RANGE * 1.5));
             if (i === 0) ctx.moveTo(xOfF(freqs[i]), y);
             else ctx.lineTo(xOfF(freqs[i]), y);
         }
-        ctx.strokeStyle = active ? '#6c5ce7' : '#555566';
-        ctx.lineWidth = 2;
+        if (active) {
+            const cg = ctx.createLinearGradient(PAD_L, 0, W - PAD_R, 0);
+            cg.addColorStop(0, '#f5a524');
+            cg.addColorStop(0.55, '#ffd97a');
+            cg.addColorStop(1, '#f472b6');
+            ctx.strokeStyle = cg;
+            ctx.lineWidth = 2.4;
+        } else {
+            ctx.strokeStyle = 'rgba(154, 165, 180, 0.45)';
+            ctx.lineWidth = 1.8;
+        }
         ctx.stroke();
 
-        // Nodes
+        // Band Nodes
         state.bands.forEach((band, bi) => {
             const { x, y } = nodePos(band);
             const color = BAND_COLORS[bi % BAND_COLORS.length];
-            if (bi === state.selected) {
+            const isSel = bi === state.selected;
+            if (isSel) {
                 ctx.beginPath();
-                ctx.arc(x, y, 10, 0, Math.PI * 2);
-                ctx.fillStyle = color + '38';
+                ctx.arc(x, y, 13, 0, Math.PI * 2);
+                ctx.fillStyle = color + '33';
                 ctx.fill();
+                ctx.strokeStyle = color + 'aa';
+                ctx.lineWidth = 1.25;
+                ctx.stroke();
             }
             ctx.beginPath();
-            ctx.arc(x, y, 6, 0, Math.PI * 2);
-            ctx.fillStyle = band.enabled ? color : '#353545';
+            ctx.arc(x, y, isSel ? 7.5 : 6.5, 0, Math.PI * 2);
+            ctx.fillStyle = band.enabled ? color : '#2b3240';
             ctx.fill();
-            ctx.strokeStyle = '#0e0e16';
-            ctx.lineWidth = 1.5;
+            ctx.strokeStyle = '#090c11';
+            ctx.lineWidth = 1.8;
             ctx.stroke();
-            ctx.fillStyle = band.enabled ? '#0e0e16' : '#555566';
-            ctx.font = 'bold 9px Inter, sans-serif';
+            ctx.fillStyle = band.enabled ? '#090c11' : '#808b9e';
+            ctx.font = 'bold 9.5px Inter, sans-serif';
             ctx.textAlign = 'center';
-            ctx.fillText(String(bi + 1), x, y + 3);
+            ctx.fillText(String(bi + 1), x, y + 3.2);
         });
 
-        // Selected-band readout in the top corner
+        // Floating HUD pill readout for selected band (top-left)
         const sel = state.bands[state.selected];
         if (sel) {
             const t = TYPE_BY_KEY.get(sel.type);
-            const bits = [t ? t.label : sel.type, fmtFreq(sel.freq_hz)];
+            const bits = [`B${state.selected + 1}`, t ? t.label : sel.type, fmtFreq(sel.freq_hz)];
             if (t && t.hasGain) bits.push(fmtGain(sel.gain_db));
             bits.push(`Q ${sel.q.toFixed(2)}`);
-            ctx.fillStyle = '#888899';
-            ctx.font = '11px Inter, sans-serif';
+            const txt = bits.join(' · ');
+            ctx.font = '600 11px "JetBrains Mono", monospace';
+            const tw = ctx.measureText(txt).width + 16;
+            const bx = PAD_L + 8, by = PAD_T + 16;
+            ctx.fillStyle = 'rgba(11, 14, 20, 0.88)';
+            ctx.strokeStyle = BAND_COLORS[state.selected % BAND_COLORS.length] + '88';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(bx, by, tw, 22, 6);
+            else ctx.rect(bx, by, tw, 22);
+            ctx.fill();
+            ctx.stroke();
+            ctx.fillStyle = '#e7edf7';
             ctx.textAlign = 'left';
-            ctx.fillText(bits.join(' · '), PAD_L + 6, PAD_T + 12);
+            ctx.fillText(txt, bx + 8, by + 14.5);
         }
     }
 
@@ -480,11 +565,14 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
         editFreq.value = String(Math.round(band.freq_hz));
         editGain.value = band.gain_db.toFixed(1);
         editGain.disabled = !(t && t.hasGain);
+        if (editGainZero) editGainZero.disabled = !(t && t.hasGain);
         editQ.value = band.q.toFixed(2);
         editOn.checked = band.enabled;
     }
 
     function refresh({ notify = true } = {}) {
+        if (toggleWrap) toggleWrap.classList.toggle('is-on', !!state.enabled);
+        if (clearAllBtn) clearAllBtn.disabled = state.bands.length === 0;
         draw();
         renderChips();
         renderEditRow();
@@ -558,6 +646,7 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
         draw();
         renderChips();
         renderEditRow();
+        if (onLiveInput) onLiveInput(getPayload());
     });
 
     const endDrag = () => {
@@ -635,6 +724,21 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
     });
 
     addBtn.addEventListener('click', () => addBand());
+    if (clearAllBtn) {
+        clearAllBtn.addEventListener('click', () => {
+            state.bands = [];
+            state.selected = -1;
+            refresh();
+        });
+    }
+    if (editGainZero) {
+        editGainZero.addEventListener('click', () => {
+            const band = state.bands[state.selected];
+            if (!band) return;
+            band.gain_db = 0;
+            refresh();
+        });
+    }
 
     editType.addEventListener('change', () => {
         const band = state.bands[state.selected];
@@ -695,6 +799,7 @@ export function initEqPanel(host, { onChange, getSpectrum, getCutoffHz } = {}) {
                 ...(b.source === 'tone' ? { source: 'tone' } : {}),
             }));
         state.selected = state.bands.length ? 0 : -1;
+        if (presetSel && state.bands.length === 0) presetSel.value = '';
         refresh({ notify: false });
     }
 

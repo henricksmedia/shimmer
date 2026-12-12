@@ -25,7 +25,7 @@ For every feature in detail, see [FEATURES.md](FEATURES.md).
 5. [Good habits](#5-good-habits)
 6. [Batch a folder, and album mode](#6-batch-a-folder-and-album-mode)
 7. [Remix: split a song into stems](#7-remix-split-a-song-into-stems)
-8. [The Settings tab and "Remember settings"](#8-the-settings-tab-and-remember-settings)
+8. [The Settings tab and "Remember delivery defaults"](#8-the-settings-tab-and-remember-settings)
 9. [The command line in three examples](#9-the-command-line-in-three-examples)
 10. [If something goes wrong](#10-if-something-goes-wrong)
 11. [What is not in 2.3.5 yet](#11-what-is-not-in-235-yet)
@@ -909,7 +909,8 @@ what the black window says.
 | The Remix separation engine | `.venv-stems` in the Shimmer folder |
 | Stems you split | `stem_cache` in the Shimmer folder |
 | Your settings | `settings.json` in `%APPDATA%\Shimmer\` on Windows, or `~/.config/shimmer/` on macOS and Linux |
-| Remix projects | The `projects` folder, in the same place as your settings |
+| Remix projects & source-hash links | The `projects` folder, in the same place as your settings |
+| Exported Recipe Seeds | The `recipes` folder (`<seed>.json`), in the same place as your settings |
 | Recent sessions, and "noted" card picks | Your browser's own storage |
 | Songs and exports while you work | Temporary folders, removed after one hour unused |
 | Finished files | Your browser's Downloads folder, or the folder you set in **Settings** |
@@ -922,17 +923,16 @@ installed.
 
 ## 11. What is not in 2.3.5 yet
 
-- **Clicks and crackle and Phasiness have no working fix.** The de-click
-  is built but has not passed its tests, so the card says **Not built
-  yet**. (The command line can run it with `--fix clicks`.) Phasiness
-  says **No fix yet**. Both cards change nothing.
+- **Clicks and crackle stays held back on screen.** The de-click is built
+  but has not passed its dense-music tests yet, so the card says **Not built
+  yet**. (The command line can run it with `--fix clicks`.)
 - **Remix and Batch still show the old preset menu.** Each preset turns on
   the card it became. In Batch, **Preset strength** and **Auto-detect each
   file** do nothing.
 - **The Advanced artifact controls drawer is still on the Master tab.** Its
   sliders do not change the sound.
-- **No screen has a Cancel button,** Batch included. Turning the Shimmer
-  card off does stop its first read of a song.
+- **Batch does not have a Cancel button yet.** Single-track Clean & Master
+  exports now support **Cancel (Esc)** cleanly between stages.
 - **Icons show as words when you are offline.**
 - **The fixes marked "On, to try" have not had their blind listening
   tests yet.** With all four at 100 %, two of five test songs lost a

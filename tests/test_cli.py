@@ -99,7 +99,7 @@ def test_the_report_does_not_call_mastering_cards_unbuilt():
     on = core.render(x, core.Settings(fixes={"air": 0.5, "sibilance": 0.5, "phasiness": 0.5}))
     assert on.report["fixes"]["air"] == "with mastering"
     assert on.report["fixes"]["sibilance"]["tool"] == "deesser"     # built (Step 6)
-    assert on.report["fixes"]["phasiness"] == "not built yet"
+    assert on.report["fixes"]["phasiness"]["tool"] == "phase_stabilizer"
     off = core.render(x, core.Settings(fixes={"loudness": 0.5}, mastering=False))
     assert off.report["fixes"]["loudness"] == "needs mastering"
 
@@ -131,8 +131,9 @@ def test_list_names_every_card_and_target(capsys):
     state = {line.split()[0]: line for line in said.splitlines() if line.startswith("  ")}
     assert state["sibilance"].endswith("ready")
     assert state["shimmer"].endswith("ready")
+    assert state["sheen"].endswith("ready")
+    assert state["phasiness"].endswith("ready")
     assert state["clicks"].endswith("built, not passed yet")        # runs, not on screen
-    assert state["phasiness"].endswith("no fix yet")
 
 
 def test_suggest_prints_findings(tmp_path, capsys):

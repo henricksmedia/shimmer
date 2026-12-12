@@ -667,6 +667,68 @@ restores smooth phase in tails would undo that model almost by definition,
 so it would pass without proving anything. The codec test case above is
 the honest check for Phasiness too: the codec rebuilds phase on its own.
 
+### Dynamic spectral de-resonator (`sheen.py`) and Side-channel phase stabilizer (`phasiness.py`) (2026-12-10)
+
+Two fast, sample-0 STFT (`nperseg=2048`, `hop=512`) repair tools were added
+and calibrated on 10 clean/control masters (2 in `assets/reference/` and 8
+in `sources/`) plus the new `metallic_sheen` ground-truth model
+(`shimmer/artifacts.py`, host-driven quasi-stationary 2–10 kHz narrowband
+comb clusters, stronger in Side than Mid):
+
+1. **Shimmer default mode — Metallic sheen (`shimmer/core/repair/sheen.py`):**
+   - Active across **2–10 kHz** (raised-cosine taper **1.5–12 kHz**),
+     Mid/Side-aware with a log-frequency linear-power baseline (no
+     time-minimum floor subtraction, so natural cymbals and air remain
+     intact).
+   - `MAX_CUT_DB = 4.0 dB`, `EXCESS_THR_MID_DB = 6.0 dB`,
+     `EXCESS_THR_SIDE_DB = 5.5 dB`, causal 25 ms power smoothing and
+     18 ms / 60 ms attack/release with sharp-onset guard.
+   - **Speed:** ~2.1 s `plan()` + ~1.9 s `apply()` on 180 s stereo 48 kHz
+     (no slow prepare job in default `sheen` mode; the neural flicker model
+     remains selectable as `flicker` or `both` with `SLOW_PLAN_MODES`).
+   - **Pre-echo (> 20 ms before a resonant hit):** `-234 dB` (limit `-60 dB`).
+   - **Clean-master cost at Amount 100 % (BS.1387 missing, sones):**
+     - `Hey`: `0.0259` mono / `0.0272` worst L/R (`width -0.044 dB`, `attack -0.006 dB`, `pumping 0.000 dB`)
+     - `Leave The World Behind`: `0.0061` mono / `0.0197` worst L/R (`width -0.203 dB`)
+     - `Alive Again`: `0.0048` mono / `0.0135` worst L/R (`width -0.029 dB`, `pumping 0.000 dB`)
+     - `Falling For You`: `0.0428` mono / `0.0428` worst L/R (`width -0.002 dB`, `pumping 0.000 dB`)
+     - `We Were Meant For The Stars`: `0.0327` mono / `0.0346` worst L/R (`width -0.057 dB`, `pumping 0.000 dB`)
+     - Worst across all 10 hosts: `0.0790` mono / `0.0783` L/R (under the `0.10` sone ceiling).
+   - **Ground-truth harness (4 clean harness hosts, Amount 100 %):**
+     - `metallic_sheen`: `9 %` (0.5 sones) / `7 %` (2.0 sones) mono BS.1387 (`10–18 %` total stereo energy removed), net cost `0.001 / 0.012` sones (`static_repair` reads `-1 %`).
+     - `comb`: `12 %` at both 0.5 and 2.0 sones.
+   - **Blind listening sets built:** `fix-shimmer-suno-kindling`,
+     `fix-shimmer-suno-we-were-meant-for-the-stars` (via `scripts/make_fix_round.py`).
+
+2. **Phasiness — Phase stabilizer (`shimmer/core/repair/phasiness.py`):**
+   - Active across **2.5–12 kHz** (raised-cosine taper **2–14 kHz**),
+     Side-channel only (Mid bit-exact untouched; mono returns input
+     bit-exact).
+   - Anchors to each song's coherent rising-frame Side baseline (`s_base`),
+     uses phase-only causal L/R coherence and a fast-attack / slow-release
+     peak-hold tail detector (`MAX_CUT_DB = 4.5 dB`, `COH_THR = 0.60`,
+     `SIDE_JUMP_THR = 0.16`).
+   - **Pre-echo (> 20 ms before a hit):** `-234 dB`.
+   - **Clean-master cost at Amount 100 %:** `0.0000` mono BS.1387 (Mid
+     untouched); per-channel L/R BS.1387 across all 10 hosts `0.003–0.025`
+     sones (`Hey 0.017`, `Leave The World Behind 0.013`); stereo width
+     change `-0.005` to `-0.19 dB`; attacks within `-0.03 dB`; pumping
+     `0.000 dB`.
+   - **Blind listening sets built:** `fix-phasiness-suno-leave-the-world-behind`,
+     `fix-phasiness-suno-the-little-things`.
+
+3. **All five fixes on at once (`shimmer+phasiness+sibilance+harshness+mud`, Amount 100 %):**
+   - Clean-host control cost across the 4 harness hosts: mean `0.092` sones
+     (`Alive Again 0.060`, `Falling For You 0.089`, `Hey 0.090`, `Stars 0.128`),
+     with width within `-0.13 dB` and attacks within `-0.05 dB`.
+
+4. **Mastering chain sheen safeguards (`shimmer/core/master/standard.py`):**
+   - Band-limited tape saturation to the mid band (`120 Hz–4 kHz`), keeping
+     sub-bass punchy and highs `> 4 kHz` free of odd-harmonic fizz.
+   - Kept stereo widening focused on the body range (`mono_bass_hz–4 kHz`)
+     with matching LR4 all-pass alignment on Mid so `> 4 kHz` Side energy
+     is never lifted.
+
 ## All four fixes on at once (2026-09-13)
 
 This run turns on Shimmer, Sibilance, Harshness and Low-mid build-up

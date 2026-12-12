@@ -10,6 +10,7 @@ import { initPresetBrowser } from './preset-browser.js';
 import { initMasterView } from './master-view.js';
 import { initRecents } from './recents.js';
 import { initLoudnessCards } from './loudness-cards.js';
+import { initTour } from './tour.js';
 import { fillFormatCeilings, loadRules } from './rules.js';
 
 const VIEW_TITLES = {
@@ -75,6 +76,7 @@ async function boot() {
         });
         initMasterView();
         initRecents();
+        initTour();
 
         // No first-visit pop-up: the start screen shows the three steps,
         // and Help is a page in the rail.

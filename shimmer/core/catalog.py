@@ -20,27 +20,40 @@ from typing import Optional, Tuple
 
 # ── The "What do you hear?" cards ───────────────────────────────────────
 
-TOOLS = ("notch", "declick", "deesser", "dynamic_eq", "spectral_denoise", "voice_denoise",
-         "tone_target", "loudness_target")
+TOOLS = ("notch", "declick", "deesser", "dynamic_eq", "mid_shimmer", "spectral_denoise",
+         "voice_denoise", "phase_stabilizer", "tone_target", "loudness_target")
 
 # The name each tool shows on screen, and which tools are built. A card whose
 # tool is not built yet says so plainly, rather than seem to do something
 # (docs/ARCHITECTURE.md §19.2 D3).
 TOOL_LABELS = {"notch": "Notch filter", "declick": "De-click", "deesser": "De-esser",
-               "dynamic_eq": "Dynamic EQ", "spectral_denoise": "Spectral de-noise",
-               "voice_denoise": "Voice de-noise",
+               "dynamic_eq": "Dynamic EQ", "mid_shimmer": "Mid-shimmer cleaner",
+               "spectral_denoise": "Spectral de-noise",
+               "voice_denoise": "Voice de-noise", "phase_stabilizer": "Phase stabilizer",
                "tone_target": "Tone target", "loudness_target": "Loudness target"}
 # The de-esser and the dynamic EQ are on for the author to try in the
 # rebuild (2026-09-13), measured but before their blind round
-# (docs/STEP6-FIXES.md). The spectral de-noise (Shimmer) is on to try too,
-# though it passes on only one of its four fault models; the blind round
-# on real songs decides. The de-click stays off until it finds pops in
-# dense music. The voice de-noise (Vocal grain) is on to try: the author
-# picked it by ear in listening rounds 5-16 (2026-09-23) and kept it at
-# 50 %, over the 0.10-sone limit on clean songs, so its card carries a
-# caution that shows the first time it is turned on (CHANGELOG 2.0.1).
+# (docs/STEP6-FIXES.md). Mid-shimmer cleaner (Shimmer, 1-4.5 kHz) removes
+# sustained phase-incoherent metallic wash and Side swirl while protecting
+# vocals and transients. Spectral de-noise (High Sheen, 5-12.5 kHz) defaults
+# to the fast metallic sheen de-resonator, with the neural 5-12 kHz flicker
+# model and a combined mode available in its mode selector. Phase stabilizer
+# (Phasiness) calms unstable Side-channel phase chatter on decaying tails.
+# The de-click stays off until it finds pops in dense music. The voice
+# de-noise (Vocal grain) is on to try: the author picked it by ear in
+# listening rounds 5-16 (2026-09-23) and kept it at 50 %, over the
+# 0.10-sone limit on clean songs, so its card carries a caution that shows
+# the first time it is turned on (CHANGELOG 2.0.1).
 TOOLS_READY = ("notch", "tone_target", "loudness_target", "deesser", "dynamic_eq",
-               "spectral_denoise", "voice_denoise")
+               "mid_shimmer", "spectral_denoise", "voice_denoise", "phase_stabilizer")
+
+# Quick-strength presets shown on built Cleanup fix cards alongside the fine
+# Amount slider (single source of truth via GET /api/rules).
+STRENGTH_PRESETS: Tuple[Tuple[str, str, float], ...] = (
+    ("gentle", "Gentle", 0.40),
+    ("strong", "Strong", 0.70),
+    ("heavy", "Heavy", 1.00),
+)
 
 
 @dataclass(frozen=True)
@@ -67,9 +80,18 @@ class Card:
 
 
 CARDS: Tuple[Card, ...] = (
-    Card("shimmer", "Shimmer", "Fizzy, flickering hiss up top",
-         "A flickering, fizzy texture in the top end, riding on cymbals and vocals.",
-         "auto_awesome", "artifacts", "spectral_denoise", (5000.0, 12000.0)),
+    Card("shimmer", "Shimmer", "Metallic “shhh” wash in mids & vocals",
+         "Swirly, breathy metallic “shhh” wash in the midrange (1–4.5 kHz) riding on vocals, "
+         "guitars, and stereo sides.",
+         "auto_awesome", "artifacts", "mid_shimmer", (1000.0, 4500.0),
+         default_amount=0.7),
+    Card("sheen", "High Sheen", "Glassy cymbal fizz & top-end sizzle",
+         "Glassy metallic sheen or flickering hiss in the top end (5–12.5 kHz), riding on "
+         "cymbals and vocal air.",
+         "flare", "artifacts", "spectral_denoise", (5000.0, 12500.0),
+         modes=(("sheen", "Metallic sheen (Fast, 5–12.5 kHz)"),
+                ("flicker", "Flicker (Neural model, 5–12 kHz)"),
+                ("both", "Sheen + Flicker"))),
     Card("grain", "Vocal grain", "Grainy hiss riding on the voice",
          "A gritty hiss on the lead vocal that follows the voice and never quite "
          "goes away, often worse later in the song.",
@@ -95,7 +117,7 @@ CARDS: Tuple[Card, ...] = (
          "graphic_eq", "artifacts", "dynamic_eq", (2000.0, 5000.0)),
     Card("phasiness", "Phasiness", "Grainy or watery reverb tails",
          "Reverb and echoes that sound grainy, watery or warbly.",
-         "grain", "artifacts", None, (3000.0, 12000.0)),
+         "grain", "artifacts", "phase_stabilizer", (2500.0, 12000.0)),
     Card("mud", "Low-mid build-up", "Muddy, boxy, words hard to hear",
          "Too much energy around 200–500 Hz, so the mix sounds thick and cloudy.",
          "foggy", "tone_level", "dynamic_eq", (200.0, 500.0)),
@@ -253,6 +275,81 @@ TONE_TILTS = ("warmer", "warm", "neutral", "bright", "brightest")
 #              the default is used)
 TONE_TARGETS = ("standard", "builtin", "reference")
 DEFAULT_TONE_TARGET = "standard"
+
+
+# ── Mastering styles ("How should it sound?") ──────────────────────────
+
+@dataclass(frozen=True)
+class MasterStyle:
+    key: str
+    label: str
+    descriptor: str
+    icon: str
+    default_tilt: str
+    tone_target: str           # "standard", "builtin", or "reference"
+    uses_standard_chain: bool  # True when master.standard dynamics/sat/width run
+    mb_summary: str
+    glue_summary: str
+    sat_summary: str
+    width_summary: str
+    mid_summary: str
+
+
+MASTER_STYLES: Tuple[MasterStyle, ...] = (
+    MasterStyle(
+        "standard", "Standard Polish",
+        "Balanced modern release: tone EQ, glue, 30% tape & mono bass.",
+        "auto_fix_high", "neutral", "standard", True,
+        "1.8 / 1.5 / 2.0", "1.8:1 · >150Hz", "30% (120–4k)", "Auto narrow", "Flat",
+    ),
+    MasterStyle(
+        "warm_analog", "Warm Analog",
+        "Richer 55% tape drive, deeper glue & rounder highs.",
+        "wb_twilight", "warm", "standard", True,
+        "1.8 / 1.5 / 1.6", "2.0:1 · Warm", "55% Rich tape", "Natural (+0.5)", "Flat",
+    ),
+    MasterStyle(
+        "crisp_punch", "Crisp & Punchy",
+        "Snappier drum transients (45ms attack) & clean air lift.",
+        "flare", "bright", "standard", True,
+        "2.0 / 45ms att", "1.8:1 · Punch", "18% Clean", "+0.8 dB 130–4k", "Flat",
+    ),
+    MasterStyle(
+        "vocal_clarity", "Vocal Clarity",
+        "Mid-only presence lift (+1.2 dB @ 3k); sides stay clean.",
+        "mic", "neutral", "standard", True,
+        "1.8 / 1.3 / 2.0", "1.8:1 · >150Hz", "25% (120–4k)", "Sides untouched", "+1.2dB @ 3k Mid",
+    ),
+    MasterStyle(
+        "wide_cinematic", "Wide Cinematic",
+        "+1.8 dB safe stereo width & gentler dynamics for swells.",
+        "surround_sound", "neutral", "standard", True,
+        "1.5 / 1.3 / 1.6", "1.5:1 · Gentle", "25% (120–4k)", "+1.8 dB (140–4k)", "Flat",
+    ),
+    MasterStyle(
+        "transparent", "Transparent",
+        "Built-in tone target with zero compression or tape.",
+        "waves", "neutral", "builtin", False,
+        "Bypassed", "Bypassed", "Bypassed", "Untouched", "Flat",
+    ),
+    MasterStyle(
+        "reference", "Match Reference",
+        "Match any released song’s tonal curve (±3 dB safe).",
+        "album", "neutral", "reference", False,
+        "Standard (Opt)", "1.8:1 (Opt)", "30% (Opt)", "Mono <120Hz", "Ref ±3 dB",
+    ),
+)
+
+MASTER_STYLE_KEYS = tuple(m.key for m in MASTER_STYLES)
+DEFAULT_MASTER_STYLE = "standard"
+
+
+def master_style(key: str) -> MasterStyle:
+    k = str(key or "").strip().lower()
+    for m in MASTER_STYLES:
+        if m.key == k:
+            return m
+    raise KeyError(key)
 
 # Matching a reference track: how much of the difference to take by
 # default. iZotope's Match EQ manual advises "under 50%"; Sound On Sound

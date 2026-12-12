@@ -27,11 +27,17 @@ def rules() -> Dict[str, Any]:
         "tool_labels": dict(catalog.TOOL_LABELS),
         "tools_ready": list(catalog.TOOLS_READY),
         "default_amount": catalog.DEFAULT_AMOUNT,
+        "strength_presets": [
+            {"key": k, "label": label, "amount": amt}
+            for k, label, amt in catalog.STRENGTH_PRESETS
+        ],
         "eq_limits": dict(catalog.EQ_LIMITS),
         "eq_types": list(catalog.EQ_TYPES),
         "stages": [{"key": k, "label": label} for k, label in catalog.STAGES],
         "tone_intensities": list(catalog.TONE_INTENSITIES),
         "tone_tilts": list(catalog.TONE_TILTS),
+        "master_styles": [dataclasses.asdict(m) for m in catalog.MASTER_STYLES],
+        "default_master_style": catalog.DEFAULT_MASTER_STYLE,
     }
 
 

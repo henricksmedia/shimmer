@@ -31,49 +31,48 @@ let _page, _tabs, _panels, _back, _backTo = null;
 // what the problem sounds like, so the user can check the answer against
 // what they hear. Grouped by card, in the order the table shows them.
 const PRESET_RESULTS = {
-    // ── Shimmer card ──────────────────────────────────────────────────
+    // ── High Sheen & Shimmer cards ────────────────────────────────────
     suno_hash: {
-        key: 'suno_hash', label: 'Suno Hash (5-12 kHz Flicker)', card: 'shimmer',
+        key: 'suno_hash', label: 'Suno Hash (5-12 kHz Flicker)', card: 'sheen',
         why: 'A flickering, fizzy hiss between about 5 and 12 kHz. It ' +
              'sounds like cymbals that never quite stop ringing, and it ' +
              'rides on the vocals too.',
     },
     vocal_glaze_plus: {
-        key: 'vocal_glaze_plus', label: 'Vocal Glaze + Top End', card: 'shimmer',
+        key: 'vocal_glaze_plus', label: 'Vocal Glaze + Top End', card: 'sheen',
         why: 'Two problems together: the voice sounds glassy, and there is ' +
-             'fizzy sizzle up top. The Shimmer card goes after the fizz. If ' +
-             'the voice still sounds glassy, try the Sibilance card as well.',
+             'fizzy sizzle up top. The High Sheen card goes after the fizz. If ' +
+             'the voice still sounds glassy, try Shimmer or Sibilance as well.',
     },
     broadband_fizz: {
-        key: 'broadband_fizz', label: 'Broadband Fizz', card: 'shimmer',
+        key: 'broadband_fizz', label: 'Broadband Fizz', card: 'sheen',
         why: 'A steady, fuzzy haze across the whole top end. Not a tone and ' +
              'not a rhythm: just fuzz everywhere, all the time.',
     },
     presence_haze: {
         key: 'presence_haze', label: 'Presence Haze', card: 'shimmer',
-        why: 'A smooth, airy wash in the 3-8 kHz range, where vocals and ' +
-             'guitars cut through. It comes with the music and goes in the ' +
-             'gaps.',
+        why: 'A swirly, metallic "shhh" wash in the midrange (1-4.5 kHz), where ' +
+             'vocals and guitars sit. The Shimmer card targets this directly.',
     },
     echo_sheen: {
-        key: 'echo_sheen', label: 'Echo Sheen', card: 'shimmer',
+        key: 'echo_sheen', label: 'Echo Sheen', card: 'sheen',
         why: 'Fizz that swells with every note and stops the moment the ' +
              'music stops.',
     },
     cymbal_chatter: {
-        key: 'cymbal_chatter', label: 'Cymbal Chatter', card: 'shimmer',
+        key: 'cymbal_chatter', label: 'Cymbal Chatter', card: 'sheen',
         why: 'A repeating "ta-ta-ta" rattle on hi-hats or percussion, like ' +
              'a rhythm nobody played.',
     },
     phantom_cymbal: {
-        key: 'phantom_cymbal', label: 'Phantom Cymbal', card: 'shimmer',
-        why: 'A washy, metallic "shhh" between about 4 and 10 kHz, like a ' +
+        key: 'phantom_cymbal', label: 'Phantom Cymbal', card: 'sheen',
+        why: 'A washy, metallic "shhh" in the upper highs, like a ' +
              'cymbal layer nobody played behind the mix.',
     },
     deep_scrub: {
-        key: 'deep_scrub', label: 'Deep Scrub', card: 'shimmer',
+        key: 'deep_scrub', label: 'Deep Scrub', card: 'sheen',
         why: 'In 1.x this ran every tool at full strength, twice. 2.0 has no ' +
-             'such option: this preset turns on the Shimmer card only.',
+             'such option: this preset turns on the High Sheen card only.',
     },
 
     // ── Fixed tones card ──────────────────────────────────────────────
@@ -241,12 +240,18 @@ const TOOL_HELP = {
              'while they stick out.',
     dynamic_eq: 'A dynamic EQ finds the band that sticks out most, then turns ' +
                 'it down only while it is louder than usual for this song.',
+    mid_shimmer: 'Mid-shimmer cleaner separates sustained, phase-incoherent ' +
+                 'metallic "shhh" wash and out-of-phase Side swirl in 1-4.5 kHz ' +
+                 'from singing vocals, harmonic instruments, and drum attacks.',
     voice_denoise: 'Voice de-noise takes out the hiss and grain that ride on ' +
                    'a voice: a steady hiss floor, a hiss that follows the ' +
                    'voice, and sharp little spikes. It works on the centre of ' +
                    'the mix, where the lead vocal sits.',
-    spectral_denoise: 'Spectral de-noise turns down fizzy, flickering hiss, ' +
-                      'band by band, only where a trained model hears it.',
+    spectral_denoise: 'Spectral de-noise tames glassy metallic sheen and ' +
+                      'flickering cymbal/air fizz in 5-12.5 kHz.',
+    phase_stabilizer: 'Phase stabilizer calms unstable Side-channel phase ' +
+                      'chatter on decaying reverb tails while leaving the ' +
+                      'centre of the mix untouched.',
     tone_target: 'The tone target is part of mastering. Tone match and Tilt ' +
                  'shape the tone of the whole song. With Standard (the ' +
                  'default), mastering also works like online mastering ' +
@@ -260,15 +265,22 @@ const TOOL_HELP = {
 // not built; `noFix` only while the card has no fix at all.
 const CARD_HELP = {
     shimmer: {
-        up: 'The fizz on cymbals and vocals is still there, and the Removed ' +
-            'track holds only hiss.',
-        down: 'Cymbals or the air on the vocals sound dull, the top end ' +
-              'sounds watery, or you hear music in the Removed track.',
-        note: 'The spectral de-noise uses a small trained model that runs on ' +
-              'your own computer. The first time this card is on for a song, ' +
-              'it reads the whole song once. That takes about 50 seconds for ' +
-              'a 3-minute song. The preview status line at the bottom shows ' +
-              'how far it has got. After that, the preview is quick.',
+        up: 'The swirly metallic "shhh" wash in the mids or vocals is still ' +
+            'there, and the Removed track holds only diffuse spray.',
+        down: 'Vocals or guitars sound dry or slightly hollow, or you hear ' +
+              'clear melody notes in the Removed track.',
+        note: 'Use Gentle (40%), Strong (70%), or Heavy (100%) to compare ' +
+              'quickly. Runs fast (~1-2 s per song) and leaves bass (< 750 Hz) ' +
+              'and top air (> 5.6 kHz) untouched.',
+    },
+    sheen: {
+        up: 'The glassy sizzle or cymbal fizz up top (5-12.5 kHz) is still ' +
+            'there, and the Removed track holds only high fizz.',
+        down: 'Cymbals or vocal air sound dull, or you hear crisp hi-hat hits ' +
+              'in the Removed track.',
+        note: 'Defaults to Metallic sheen (Fast, ~1-2 s per song). Switch ' +
+              'Works on to Flicker (Neural model) or Sheen + Flicker for ' +
+              'stubborn high-band chatter (one-time ~50 s prepare pass per song).',
     },
     grain: {
         up: 'The voice still sounds grainy or hissy, and the Removed track ' +
@@ -308,7 +320,8 @@ const CARD_HELP = {
         down: 'The mix loses its bite, or the vocal sounds pulled back.',
     },
     phasiness: {
-        noFix: 'Shimmer has no tested fix for grainy or watery reverb yet.',
+        up: 'Reverb tails and wide stereo decays still sound watery or warbly.',
+        down: 'Stereo width narrows noticeably on decaying tails.',
     },
     mud: {
         up: 'The mix still sounds thick, and the words are hard to hear.',

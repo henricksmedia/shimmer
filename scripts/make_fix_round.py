@@ -40,8 +40,10 @@ QUESTIONS = {
                  "thinner?",
     "mud": "Which sounds clearest in the low mids, without the song sounding thinner?",
     "clicks": "Which has the fewest clicks and crackles, without softer drums?",
-    "shimmer": "Which has the least fizzy, flickering hiss up top, without the song "
-               "sounding duller?",
+    "shimmer": "Which has the least glassy metallic sheen or fizzy hiss up top, without the "
+               "song sounding duller?",
+    "phasiness": "Which has the cleanest, least watery or swirly reverb tails and cymbals, "
+                 "without losing stereo width?",
 }
 
 

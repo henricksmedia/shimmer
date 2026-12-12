@@ -18,6 +18,9 @@
 <link rel="stylesheet" href="/static/css/size-limit.css">
 <link rel="stylesheet" href="/static/css/reference-match.css">
 <link rel="stylesheet" href="/static/css/signal-chain.css">
+<link rel="stylesheet" href="/static/css/bento-master.css">
+<link rel="stylesheet" href="/static/css/queue.css">
+<link rel="stylesheet" href="/static/css/tour.css">
 </head>
 <body>
 <div class="app">
@@ -74,6 +77,11 @@
         <button type="button" class="viz-mode-btn" id="mode-advanced" aria-pressed="false"
                 title="Every card, the EQ, the tone target, output and tags">Advanced</button>
     </div>
+    <button type="button" class="tour-launch-btn" id="tour-launch-btn"
+            title="Click-through tour of Shimmer’s main features">
+        <span class="ms" aria-hidden="true">explore</span>
+        <span>Take a tour</span>
+    </button>
     <span class="kbd-hint"><kbd>Space</kbd> play · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> A/B · <kbd>Ctrl K</kbd> anything</span>
 </header>
 
@@ -95,12 +103,16 @@
         <div class="master-empty" id="master-empty">
             <div class="me-main">
                 <div class="dropzone" id="dropzone">
-                    <input type="file" id="file-input" accept=".wav,.mp3,.flac,.ogg,.m4a,audio/*" hidden>
+                    <input type="file" id="file-input" accept=".wav,.mp3,.flac,.ogg,.m4a,.json,audio/*,application/json" hidden>
                     <div class="dropzone-inner">
                         <div class="dropzone-primary">Drop a track to clean &amp; master</div>
                         <div class="dropzone-secondary">AI song exports welcome — Shimmer removes AI artifacts, then masters for release.</div>
-                        <button type="button" class="btn btn-primary step-btn" data-step="1" id="pick-file-btn">Choose file…</button>
-                        <div class="dropzone-formats">.wav · .mp3 · .flac · .ogg · .m4a</div>
+                        <div class="dropzone-actions">
+                            <button type="button" class="btn btn-primary step-btn" data-step="1" id="pick-file-btn">Choose file…</button>
+                            <button type="button" class="btn btn-secondary" id="import-queue-btn"
+                                    title="Import a Review Queue JSON file to step through tracks one at a time">Import Queue (.json)</button>
+                        </div>
+                        <div class="dropzone-formats">.wav · .mp3 · .flac · .ogg · .m4a · or .json queue</div>
                         <div class="selected-file" id="selected-file" hidden></div>
                         <div class="prior-pass-note" id="prior-pass-note" hidden></div>
                     </div>
@@ -117,13 +129,13 @@
                     </div>
                     <ol class="ob-steps">
                         <li class="ob-step ob-1"><span class="ob-chip">1</span><span class="ms ob-icon" aria-hidden="true">upload_file</span>
-                            <b>Drop a song</b><span class="ob-desc">Shimmer listens and finds what the AI added.</span></li>
+                            <b>Drop a song</b><span class="ob-desc">AI Sweep listens for artifacts and plans your starting setup.</span></li>
                         <li class="ob-step ob-2"><span class="ob-chip">2</span><span class="ms ob-icon" aria-hidden="true">tune</span>
-                            <b>Check Quick master</b><span class="ob-desc">Three sliders, already set for your song.</span></li>
+                            <b>Review Cleanup &amp; Style</b><span class="ob-desc">Audition the full track live and pick how it should sound.</span></li>
                         <li class="ob-step ob-3"><span class="ob-chip">3</span><span class="ms ob-icon" aria-hidden="true">download</span>
-                            <b>Clean &amp; Master</b><span class="ob-desc">Listen, then download.</span></li>
+                            <b>Clean &amp; Master</b><span class="ob-desc">Export and download when it sounds right.</span></li>
                     </ol>
-                    <p class="onboard-more">More in <button type="button" class="qm-link" data-help-tab="quickstart">Help</button>, or switch to Advanced for every control.</p>
+                    <p class="onboard-more"><button type="button" class="qm-link" id="tour-start-empty">Take a guided tour</button> · more in <button type="button" class="qm-link" data-help-tab="quickstart">Help</button>.</p>
                 </div>
             </div>
 
@@ -134,9 +146,11 @@
                 </div>
                 <!-- With no recent sessions: what the detectors listen for. -->
                 <div class="card listens-card" id="listens-card">
-                    <div class="card-head"><span class="title">What Shimmer listens for</span></div>
+                    <div class="card-head"><span class="title">What AI Sweep listens for</span></div>
                     <div class="card-body">
                         <ul class="listens">
+                            <li><span class="ms" aria-hidden="true">auto_awesome</span><b>Shimmer</b><span>metallic &ldquo;shhh&rdquo; wash in mids &amp; vocals</span></li>
+                            <li><span class="ms" aria-hidden="true">flare</span><b>High Sheen</b><span>glassy cymbal fizz &amp; top-end sizzle</span></li>
                             <li><span class="ms" aria-hidden="true">noise_aware</span><b>Vocal grain</b><span>grainy hiss riding on the voice</span></li>
                             <li><span class="ms" aria-hidden="true">record_voice_over</span><b>Sibilance</b><span>harsh &ldquo;s&rdquo; and &ldquo;sh&rdquo;</span></li>
                             <li><span class="ms" aria-hidden="true">graphic_eq</span><b>Harshness</b><span>piercing upper mids</span></li>
@@ -145,546 +159,825 @@
                             <li><span class="ms" aria-hidden="true">foggy</span><b>Low-mid build-up</b><span>muddy and boxy</span></li>
                             <li><span class="ms" aria-hidden="true">volume_down</span><b>Loudness</b><span>quieter than released music</span></li>
                         </ul>
-                        <p class="listens-foot">What it finds gets its fix turned on, at a strength you can change.</p>
+                        <p class="listens-foot">Strong issues auto-arm cleanly; mild spots show up under &ldquo;Worth a quick listen&rdquo; so your ears decide.</p>
                     </div>
                 </div>
             </aside>
         </div>
 
-        <!-- Working state: preset browser | analysis + visualizer | inspector -->
-        <div id="master-work" hidden>
-            <div class="master-3col">
+        <!-- Working state: Full-Canvas 80/20 Master Studio (Demo 3 v3) -->
+        <div id="master-work" class="bento-work" hidden>
 
-                <div class="mcol" id="master-col-left">
-                    <div id="dropzone-slot"></div>
-                    <!-- "What do you hear?" replaces the preset list
-                         (approved mockup, docs/ARCHITECTURE.md §19.3). -->
-                    <div class="card hear-card" id="hear-card">
-                        <div class="card-head">
-                            <span class="title">What do you hear?</span><span class="gloss">pick any</span>
-                            <span class="spacer"></span>
-                            <button type="button" class="help-icon hear-reset" id="hear-reset" disabled
-                                    title="The cards are as Analyze picked them." aria-label="Back to Analyze’s picks"><span class="ms" aria-hidden="true">restart_alt</span></button>
-                            <button type="button" class="help-icon" data-help-tab="presets" title="Pick what you hear. Each card turns on its fix. Click for help on every card." aria-label="Help: what do you hear?">?</button>
+            <div class="bento-top-stack">
+            <!-- Compact Top Context Bar -->
+            <div class="bento-bar">
+                <div id="dropzone-slot"></div>
+                <div class="bento-spacer"></div>
+                <button type="button" class="bz-btn queue-top-btn" id="queue-bar-btn"
+                        title="Import or switch tracks in a Review Queue JSON">
+                    <span class="ms" aria-hidden="true">queue_music</span> Queue
+                </button>
+                <div class="seed-wrap" id="seed-wrap">
+                    <button type="button" class="bz-btn seed-btn" id="seed-btn"
+                            title="Load a previous track's exact mastering recipe using its 8-character filename seed">
+                        <span class="ms" aria-hidden="true">tag</span> Seed
+                    </button>
+                    <div class="seed-popover" id="seed-popover" hidden role="dialog" aria-label="Load Recipe Seed">
+                        <div class="sp-pop-head">
+                            <b>Load Recipe Seed</b>
+                            <span>Paste an 8-char seed from any exported filename</span>
                         </div>
-                        <div class="card-body">
-                            <div class="hear-verdict" id="hear-verdict"></div>
-                            <div class="pb-group"><div class="g-label">Artifacts</div></div>
-                            <div class="hear-grid" id="hear-g1"></div>
-                            <div class="pb-group"><div class="g-label">Tone and level</div></div>
-                            <div class="hear-grid" id="hear-g2"></div>
-                            <div class="pb-effect hear-fixes" id="hear-fixes"></div>
+                        <div class="sp-pop-row">
+                            <input type="text" id="seed-input" class="input sp-pop-input" maxlength="10"
+                                   placeholder="e.g. a3f9c21b" spellcheck="false" autocomplete="off">
+                            <button type="button" class="btn btn-primary btn-sm" id="seed-apply-btn">Load</button>
                         </div>
-                    </div>
-                    <!-- The 1.x preset card, hidden: its controls stay in the page
-                         until the script that reads them is retired (Step 7). -->
-                    <div class="card" id="preset-card" hidden>
-                        <div class="card-head">
-                            <span class="title">Artifact Preset</span><span class="gloss">what to remove</span>
-                            <span class="spacer"></span>
-                            <button type="button" class="help-icon" data-help-tab="presets" title="How do I pick a preset?" aria-label="Help: how do I pick a preset?">?</button>
-                        </div>
-                        <div class="card-body">
-                            <select id="preset-select" class="select" title="Preset" hidden></select>
-                            <div class="preset-strength-row">
-                                <label class="preset-strength-label" for="preset-strength">
-                                    Preset strength
-                                    <span id="preset-strength-value" class="preset-strength-value">100%</span>
-                                </label>
-                                <input id="preset-strength" type="range"
-                                       min="0" max="2" step="0.05" value="1"
-                                       title="Scale the preset's amount-style settings (denoise, deharsh, ceilings, flicker tamer, iterations) up or down. 100% = preset as-is. 200% = doubled (clamped).">
-                            </div>
-                            <div class="card-divider"></div>
-                            <div class="preset-browser" id="preset-browser"></div>
-                            <div class="preset-desc-wrap">
-                                <div id="preset-desc" class="preset-desc" tabindex="0"
-                                     title="Click to expand"></div>
-                            </div>
+                        <label class="checkbox-row sp-pop-chk">
+                            <input type="checkbox" id="seed-include-trim">
+                            <span>Also restore Trim &amp; Fades</span>
+                        </label>
+                        <div class="sp-pop-msg" id="seed-msg" hidden></div>
+                        <div class="sp-pop-recent" id="seed-recent" hidden>
+                            <div class="sp-pop-rlabel">Recent exports</div>
+                            <div class="sp-pop-rlist" id="seed-recent-list"></div>
                         </div>
                     </div>
                 </div>
-
-                <div class="mcol" id="master-col-center">
-
-                    <!-- Trim: shown for every track, so a clean scan is as
-                         visible as a detection. Never edits on its own. -->
-                    <div class="card trim-card" id="trim-card" hidden>
-                        <div class="card-head">
-                            <span class="title">Trim</span><span class="gloss">Set where the song starts and ends. Cut a bad intro or ending, and fade in or out.</span>
-                            <span class="spacer"></span>
-                            <span class="trim-state" id="trim-state">scanning…</span>
-                            <button type="button" class="btn btn-ghost btn-sm" id="trim-toggle"
-                                    aria-expanded="false" aria-controls="trim-body">Open</button>
-                        </div>
-
-                        <div class="edge-notice" id="edge-notice" hidden>
-                            <div class="edge-notice-text">
-                                <div class="edge-notice-title" id="edge-notice-title"></div>
-                                <div class="edge-notice-detail" id="edge-notice-detail"></div>
-                            </div>
-                            <div class="edge-notice-actions">
-                                <button type="button" class="btn btn-primary btn-sm" id="edge-fix-btn"
-                                        title="Set the in/out point to the suggested cut. Nothing is written until you process.">Use suggested cut</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="edge-review-btn"
-                                        title="Open the Trim view and look at it first">Review</button>
-                            </div>
-                        </div>
-
-                        <div class="card-body" id="trim-body" hidden>
-                            <!-- The whole song: drag IN / OUT, drag the
-                                 round knob to set the fade. Pins are level
-                                 dips (snap points, not advice). -->
-                            <div class="trim-toolbar">
-                                <span class="trim-fade-label">Whole song</span>
-                                <span class="trim-fade-note">The full song at a glance. Drag OUT to end the song early, and drag the round knob to fade out.</span>
-                                <span class="spacer"></span>
-                                <button type="button" class="btn btn-sm" id="trim-in-here"
-                                        title="Set the in point where the player is">In at playhead</button>
-                                <button type="button" class="btn btn-sm" id="trim-out-here"
-                                        title="Set the out point where the player is. Snaps to a pin just before it.">Out at playhead</button>
-                            </div>
-                            <canvas id="trim-overview" class="trim-canvas trim-overview"
-                                    aria-label="The whole song. Drag the IN and OUT handles to set where it starts and ends."></canvas>
-                            <div class="trim-pins" id="trim-pins" hidden>
-                                <span class="trim-fade-label">Level dips</span>
-                                <span class="trim-pin-list" id="trim-pin-list"></span>
-                                <span class="trim-fade-note">Where the level drops, then comes back. Handles snap to them.</span>
-                            </div>
-
-                            <div class="trim-toolbar">
-                                <div class="player-view-toggle trim-edge-toggle">
-                                    <button type="button" class="viz-mode-btn active" id="trim-edge-head"
-                                            title="Set the in point">Head</button>
-                                    <button type="button" class="viz-mode-btn" id="trim-edge-tail"
-                                            title="Set the out point">Tail</button>
-                                </div>
-                                <select id="trim-zoom" class="select trim-zoom" title="Zoom">
-                                    <option value="0.25">250 ms</option>
-                                    <option value="1">1 s</option>
-                                    <option value="3" selected>3 s</option>
-                                    <option value="10">10 s</option>
-                                    <option value="30">30 s</option>
-                                </select>
-                                <span class="trim-fade-note">A close-up of the cut, for exact placement down to the millisecond.</span>
-                                <span class="spacer"></span>
-                                <button type="button" class="btn btn-sm" id="trim-audition"
-                                        title="Play from the marker so you hear the track as it will export">Audition</button>
-                                <button type="button" class="btn btn-ghost btn-sm" id="trim-clear"
-                                        title="Remove the cuts and fades — export the full file">Clear</button>
-                            </div>
-
-                            <canvas id="trim-canvas" class="trim-canvas" tabindex="0"
-                                    aria-label="Level over time in dBFS. Click to place the marker, arrow keys to nudge."></canvas>
-
-                            <!-- One fade per end: Head shows Fade in, Tail shows
-                                 Fade out. The fade follows the cut. -->
-                            <div class="trim-fade" id="trim-fade">
-                                <span class="trim-fade-label" id="trim-fade-label">Fade in</span>
-                                <div class="player-view-toggle trim-fade-presets" id="trim-fade-presets"
-                                     role="group" aria-labelledby="trim-fade-label"></div>
-                                <label class="trim-num" id="trim-fade-custom" hidden>
-                                    <input type="number" id="trim-fade-s" step="0.1" min="0.1" max="30"
-                                           aria-label="Fade out length in seconds"> s
-                                </label>
-                                <span class="trim-fade-note" id="trim-fade-note"></span>
-                            </div>
-
-                            <label class="checkbox-row trim-export-check"
-                                   title="The same setting as in Output. Removes the quiet floor below −60 dBFS from the start and end of the downloaded file, keeping a short natural pad. The head and tail cuts above only remove the artifact itself.">
-                                <input type="checkbox" id="trim-silence-mirror">
-                                <span>Also trim the quiet floor before and after the song on export</span>
-                            </label>
-                            <div class="trim-foot">
-                                <span class="trim-hint">Click to place · ←/→ nudge 1 ms · Shift 10 ms</span>
-                                <span class="spacer"></span>
-                                <label class="trim-num">in
-                                    <input type="text" id="trim-in-ms" inputmode="decimal" value="0:00.000"
-                                           title="Minutes:seconds, like 0:00.025">
-                                </label>
-                                <label class="trim-num">out
-                                    <input type="text" id="trim-out-ms" inputmode="decimal" placeholder="end"
-                                           title="Minutes:seconds, like 1:58.4. Empty means the end of the file.">
-                                </label>
-                            </div>
-                        </div>
-                    </div>
-
-                    <div class="card viz-card">
-                        <div class="player-card" id="player-card">
-                            <div class="card-head">
-                                <span class="title">Player</span>
-                                <span class="gloss">Waveform shows how loud the song is over time. Spectrogram shows which pitches play, and noise shows up as bright streaks.</span>
-                            </div>
-                            <div class="done-banner" id="done-banner" hidden>
-                                <div class="done-info">
-                                    <div class="done-title">✓ Ready to download</div>
-                                    <div class="done-chips" id="done-chips"></div>
-                                </div>
-                                <a id="download-link" class="btn btn-primary done-download" download>Download</a>
-                            </div>
-
-                            <div class="player-tabs-row">
-                                <div class="player-view-toggle">
-                                    <button type="button" class="viz-mode-btn active" id="viz-mode-wave" title="Waveform view">Waveform</button>
-                                    <button type="button" class="viz-mode-btn" id="viz-mode-overlay" title="Waveform over spectrogram — see when and where artifacts hit at once">Both</button>
-                                    <button type="button" class="viz-mode-btn" id="viz-mode-spec" title="Spectrogram view — artifacts show as bright streaks in the shaded band">Spectrogram</button>
-                                </div>
-                                <span class="player-kbd-hint">Space play · 1/2/3 track · ←/→ seek</span>
-                            </div>
-
-                            <canvas id="player-canvas" class="player-canvas"></canvas>
-
-                            <div class="player-meters" id="player-meters" hidden>
-                                <canvas id="spectrum-live" class="spectrum-live"></canvas>
-                                <div class="viz-lufs-meter" id="viz-lufs-meter">
-                                    <div class="viz-lufs-fill" id="viz-lufs-fill"></div>
-                                    <div class="viz-lufs-target" id="viz-lufs-target"></div>
-                                </div>
-                            </div>
-
-                            <audio id="audio-original" preload="auto" hidden></audio>
-                            <audio id="audio-processed" preload="auto" hidden></audio>
-                            <audio id="audio-diff" preload="auto" hidden></audio>
-                        </div>
-                    </div>
-
-                    <div class="card verdict-line" id="quick-verdict" hidden>
-                        <span class="ms" aria-hidden="true">troubleshoot</span>
-                        <b id="qv-title">Analyze</b>
-                        <span id="qv-text"></span>
-                        <span class="spacer"></span>
-                        <button type="button" class="btn btn-ghost btn-sm" id="qv-details"
-                                title="Open the full analysis in Advanced">Details</button>
-                    </div>
-
-                    <div class="card" id="analysis-card">
-                        <div class="card-head">
-                            <span class="title">Analysis</span><span class="gloss">listens for AI noise in your track</span>
-                            <span class="analysis-status" id="analysis-status" hidden></span>
-                            <span class="spacer"></span>
-                            <button type="button" class="btn btn-ghost btn-sm" id="analysis-expand-btn" hidden
-                                    title="Open the analysis in a bigger workspace over the page">Expand</button>
-                            <button type="button" class="btn btn-primary btn-sm step-btn" data-step="2" id="analyze-btn" title="Measures your track, finds what it can fix, and finds where the top end is busiest">Analyze</button>
-                        </div>
-                        <div class="card-body">
-                            <div id="analysis-home" hidden></div>
-                            <div id="auto-detect-results" class="auto-detect-results" hidden></div>
-                            <div id="repair-list" class="repair-list" hidden></div>
-                            <div class="analysis-hint" id="analysis-hint">
-                                <div class="ah-lead">Click <b>Analyze</b> and Shimmer listens to your track for the
-                                    noise AI music tools leave behind: fizz, hiss, whistles, metallic sheen.</div>
-                                <div class="ah-grid">
-                                    <div class="ah-item">
-                                        <span class="ah-num">1</span>
-                                        <div><b>Finds what's there</b><span>Measures fixed tones and loudness, and
-                                            lights up the matching cards under What do you hear?</span></div>
-                                    </div>
-                                    <div class="ah-item">
-                                        <span class="ah-num">2</span>
-                                        <div><b>Finds the busiest spot</b><span>Parks the preview loop where the top
-                                            end is busiest, so you hear problems there first.</span></div>
-                                    </div>
-                                    <div class="ah-item">
-                                        <span class="ah-num">3</span>
-                                        <div><b>Plans the EQ</b><span>Ringing tones, mud and harshness first, then a
-                                            few gentle balance moves, checked on the loudest part.</span></div>
-                                    </div>
-                                </div>
-                                <div class="ah-foot">Takes about 10 seconds for a four-minute song. Does not change your audio.</div>
-                            </div>
-                            <div class="analysis-busy" id="analysis-busy" hidden>
-                                <div class="ab-bar"><i></i></div>
-                                <div class="ab-text"><b>Analyzing…</b> measuring loudness and tone, looking for fixed
-                                    tones, vocal grain, sibilance and harshness, planning the EQ. About 10-40 seconds.</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Report stage: proof of what the pass did, then the numbers. -->
-                    <div class="card spectrum-card" id="spectrum-card" hidden>
-                        <div class="card-head">
-                            <span class="title">What changed</span>
-                            <span class="gloss">How the tone of the whole song changed: bass on the left, treble on the right.</span>
-                        </div>
-                        <div class="card-body">
-                            <div class="sc-headline" id="spectrum-headline"></div>
-                            <canvas id="spectrum-compare" class="sc-canvas"
-                                    aria-label="Long-term spectrum before and after, with the removed signal and the level-matched difference"></canvas>
-                            <div class="sc-legend">
-                                <span><i class="sw before"></i>Before</span>
-                                <span><i class="sw after"></i>After</span>
-                                <span><i class="sw removed"></i>Removed</span>
-                                <span><i class="sw delta"></i>After minus before, level-matched</span>
-                                <span class="sc-readout" id="spectrum-readout">Hover for the numbers at any frequency.</span>
-                            </div>
-                        </div>
-                    </div>
-                    <!-- Release check: is this file ready to upload? One verdict,
-                         one line per check, then how loud it plays on each service. -->
-                    <div class="card release-card" id="release-card" hidden>
-                        <div class="card-head">
-                            <span class="title">Release check</span>
-                            <span class="gloss">is this file ready to upload?</span>
-                            <span class="spacer"></span>
-                            <span class="rc-verdict" id="release-verdict"></span>
-                        </div>
-                        <div class="card-body">
-                            <ul class="rc-list" id="release-list"></ul>
-                            <div class="rc-platforms" id="release-platforms" hidden></div>
-                        </div>
-                    </div>
-                    <div class="metrics-box" id="metrics-box" hidden></div>
+                <div class="intent-pill" role="group" aria-label="Track type">
+                    <button type="button" class="active" data-intent="ai">
+                        <span class="ms" aria-hidden="true">auto_awesome</span> AI Track
+                    </button>
+                    <button type="button" data-intent="regular">
+                        <span class="ms" aria-hidden="true">music_note</span> Regular Mix
+                    </button>
                 </div>
+                <button type="button" class="btn analyze-dock-btn" id="analyze-dock-btn" disabled
+                        title="AI Sweep: checks midrange shimmer, high sheen, fixed tones, vocal grain, sibilance, harshness, low-mid build-up, top-end air and loudness.">
+                    <span class="adb-step">2</span><span class="adb-text">AI Sweep</span>
+                </button>
+                <button type="button" class="btn btn-primary top-process-btn" id="top-process-btn" disabled
+                        title="Export the full cleaned, mastered &amp; trimmed track with your current settings">
+                    <span class="ms" aria-hidden="true">auto_fix_high</span>
+                    <span id="top-process-lbl">Clean &amp; Master</span>
+                </button>
+                <button type="button" class="btn btn-primary top-download-btn" id="top-download-btn" hidden
+                        title="Download your finished master">
+                    <span class="ms" aria-hidden="true">download</span> Download
+                </button>
+            </div>
 
-                <div class="mcol" id="master-col-right">
-                    <div class="process-dock" id="process-dock">
-                        <button type="button" class="btn analyze-dock-btn" id="analyze-dock-btn" disabled
-                                title="Listens to your track: fixed tones, loudness, dull top end, low-mid build-up, vocal grain, sibilance and harshness. Marks the cards it finds and turns their fixes on. Jumps to the Analysis card.">
-                            <span class="adb-step">2</span><span class="adb-text">Analyze</span>
+            <!-- Review Queue pinned bar (visible when a Review Queue JSON is loaded) -->
+            <div class="queue-bar" id="queue-bar" hidden role="region" aria-label="Review queue"></div>
+
+            <!-- Opt-in Recipe Seed Restore Banner (shown when re-dropping a previously mastered track or an exported seed file) -->
+            <div class="recipe-banner" id="recipe-banner" hidden role="status" aria-live="polite">
+                <span class="ms rb-ico" id="recipe-banner-ico" aria-hidden="true">history</span>
+                <div class="rb-copy">
+                    <div class="rb-title" id="recipe-banner-title"></div>
+                    <div class="rb-sub" id="recipe-banner-sub"></div>
+                </div>
+                <div class="rb-actions" id="recipe-banner-actions"></div>
+            </div>
+            </div><!-- /.bento-top-stack -->
+
+            <!-- Row 1: Edge-to-Edge Hero Visual Stage + Live Telemetry -->
+            <div class="bento-hero">
+                <section class="hero-stage" id="hero-stage-card">
+                    <div class="hero-stage-bar">
+                        <div class="stage-tabs" role="tablist" aria-label="Audio view">
+                            <button type="button" class="stage-tab active" data-stage="wave">
+                                <span class="ms" aria-hidden="true">graphic_eq</span> Waveform
+                            </button>
+                            <button type="button" class="stage-tab" data-stage="sweep" id="stage-tab-sweep">
+                                <span class="ms" aria-hidden="true">auto_awesome</span> AI Sweep
+                                <span class="stage-pill" id="sweep-stage-pill" hidden></span>
+                            </button>
+                            <button type="button" class="stage-tab" data-stage="trim">
+                                <span class="ms" aria-hidden="true">content_cut</span> Trim &amp; Fades
+                                <span class="stage-dot" id="trim-stage-dot" hidden></span>
+                            </button>
+                            <button type="button" class="stage-tab" data-stage="spec">
+                                <span class="ms" aria-hidden="true">blur_on</span> Spectrogram
+                            </button>
+                            <button type="button" class="stage-tab" data-stage="both">
+                                <span class="ms" aria-hidden="true">layers</span> Both
+                            </button>
+                            <button type="button" class="stage-tab" data-stage="report">
+                                <span class="ms" aria-hidden="true">verified</span> What Changed
+                            </button>
+                        </div>
+                        <div class="bento-spacer"></div>
+                        <button type="button" class="bz-btn" id="hero-rescan-btn" title="Re-run the full AI Sweep (artifacts, timeline &amp; Suggested EQ)">
+                            <span class="ms" aria-hidden="true">refresh</span> Re-scan
                         </button>
-                        <button type="button" class="btn btn-primary process-btn step-btn" data-step="3" id="process-btn" disabled>Clean &amp; Master</button>
-                        <!-- Plain status, not a button: what stage 3 will do, read from the live controls. -->
-                        <div class="dock-status" id="dock-status" hidden></div>
-                        <progress id="progress" value="0" max="1" hidden></progress>
+                        <button type="button" class="bz-btn hero-collapse-btn" id="hero-collapse-btn" aria-expanded="true"
+                                title="Collapse or expand this top stage so Cleanup, Style &amp; Export get the full screen (or click the active tab again)">
+                            <span class="ms" id="hero-collapse-ico" aria-hidden="true">unfold_less</span>
+                            <span id="hero-collapse-lbl">Collapse</span>
+                        </button>
                     </div>
 
-                    <div class="card qm" id="quick-master" hidden>
-                        <div class="qm-head"><b>Quick master</b><span id="qm-sub">set for this song by Analyze</span></div>
-
-                        <div class="qm-row">
-                            <div class="qm-top"><b>Clean-up</b><span class="g">how much AI noise to take out</span><span class="v" id="qm-clean-v"></span></div>
-                            <input type="range" id="qm-clean" min="0" max="3" step="1" value="2" aria-label="Clean-up">
-                            <div class="qm-ticks"><span>Off</span><span>Light</span><span class="rec" id="qm-clean-mid">Recommended</span><span>Strong</span></div>
-                            <div class="qm-note" id="qm-clean-note"></div>
-                        </div>
-
-                        <div class="qm-row">
-                            <div class="qm-top"><b>Loudness</b><span class="g">how loud the finished song plays</span><span class="v" id="qm-loud-v"></span></div>
-                            <input type="range" id="qm-loud" min="0" max="2" step="1" value="2" aria-label="Loudness">
-                            <div class="qm-ticks"><span>Streaming</span><span>Balanced</span><span>Commercial</span></div>
-                            <div class="qm-note" id="qm-loud-note"></div>
-                        </div>
-
-                        <div class="qm-row">
-                            <div class="qm-top"><b>Tone</b><span class="g">darker or brighter</span><span class="v" id="qm-tone-v"></span></div>
-                            <input type="range" id="qm-tone" min="0" max="4" step="1" value="2" aria-label="Tone">
-                            <div class="qm-ticks" id="qm-tone-ticks"><span>Warmer</span><span>Warm</span><span>Neutral</span><span>Bright</span><span>Brighter</span></div>
-                            <div class="qm-note" id="qm-tone-note"></div>
-                        </div>
-
-                        <div class="qm-also" id="qm-also" hidden></div>
-                        <div class="qm-foot"><span class="ms" aria-hidden="true">tune</span>
-                            <span>To set each fix, the EQ or the tone target yourself, switch to <button type="button" class="qm-link" id="qm-advanced">Advanced</button>.</span></div>
-                    </div>
-
-                    <!-- One card per section, so each reads on its own. -->
-                    <div class="card insp">
-                        <details class="acc-sec" open>
-                            <summary><span class="a-title">Parametric EQ</span><span class="a-gloss">suggested moves and your own</span><span class="a-state" id="state-eq"></span></summary>
-                            <div class="acc-body">
-                                <!-- Suggested EQ: the Tone plan from Analyze, applied here. -->
-                                <div class="tone-strip" id="tone-strip"></div>
-                                <div class="eq-card" id="eq-card"></div>
+                    <div class="hero-stage-body">
+                        <!-- Trim & Edge Blip Alert (notice stays pinned at top; body expands when Trim tab active) -->
+                        <div class="card trim-card" id="trim-card" hidden>
+                            <div class="card-head">
+                                <span class="title">Trim</span><span class="gloss">Set where the song starts and ends.</span>
+                                <span class="spacer"></span>
+                                <span class="trim-state" id="trim-state">scanning…</span>
+                                <button type="button" class="btn btn-ghost btn-sm" id="trim-toggle"
+                                        aria-expanded="false" aria-controls="trim-body">Open</button>
                             </div>
-                        </details>
-                    </div>
 
-                    <div class="card insp">
-                        <details class="acc-sec" open>
-                            <summary><span class="a-title">Mastering</span><span class="a-gloss">loudness &amp; tone for release</span><span class="a-state" id="state-master"></span></summary>
-                            <div class="acc-body">
-                                <div class="mastering-card" id="mastering-card">
-                                    <label class="checkbox-row mastering-toggle">
-                                        <input type="checkbox" id="master-enabled" checked>
-                                        <span><b>Master for release</b> — LUFS target, tone match, true-peak limiter</span>
-                                    </label>
-                                    <div id="mastering-options">
-                                        <div class="ins-group">Loudness</div>
-                                        <div class="mastering-readout" id="mastering-readout" hidden></div>
-                                        <label class="label" for="master-target">Loudness target</label>
-                                        <!-- Choices come from /api/rules (loudness-cards.js). -->
-                                        <select id="master-target" class="select"></select>
-                                        <div class="ins-group">Tone</div>
-                                        <div class="master-grid-fields">
-                                            <!-- Tone target: Standard, built-in or a reference track (reference-match.js). -->
-                                            <div class="master-grid-span" id="tone-target-field">
-                                                <div class="label" id="tone-target-label">Tone target <span class="rm-sub">what the tone moves toward</span></div>
-                                                <div class="rm-tt" role="radiogroup" aria-labelledby="tone-target-label">
-                                                    <button type="button" class="loud-card on" role="radio" aria-checked="true" id="tt-standard" title="Masters the way online mastering services do: a gentle tone EQ, multiband and glue compression, tape saturation, mono bass and width, then loudness and the limiter. Tone match sets how much EQ."><span class="t">Standard<span class="def">DEFAULT</span></span>
-                                                        <span class="d">Full mastering chain</span></button>
-                                                    <button type="button" class="loud-card" role="radio" aria-checked="false" id="tt-builtin" title="Shimmer's own tone target, measured from finished masters, with no compression. Tone match sets how far to move toward it."><span class="t">Built-in</span>
-                                                        <span class="d">Shimmer's tone, no compression</span></button>
-                                                    <button type="button" class="loud-card" role="radio" aria-checked="false" id="tt-reference" title="Match the tone of a released song you pick. Loudness does not change."><span class="t">Reference track</span>
-                                                        <span class="d">Match a song you pick</span></button>
-                                                </div>
-                                                <input type="file" id="ref-file-input" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a" hidden>
-                                                <div class="rm-ref" id="ref-box" hidden>
-                                                    <div class="rm-file">
-                                                        <span class="ms" aria-hidden="true">album</span>
-                                                        <div class="rm-file-txt"><b id="ref-name"></b><span id="ref-meta"></span></div>
-                                                        <button type="button" class="btn btn-ghost btn-sm" id="ref-remove" title="Remove the reference. Tone target goes back to Standard.">Remove</button>
-                                                    </div>
-                                                    <div id="ref-msgs"></div>
-                                                    <div class="rm-verdict" id="ref-verdict"></div>
-                                                    <svg class="rm-chart" id="ref-chart" viewBox="0 0 280 174" role="img" aria-label="Tone chart, 31.5 Hz to 20 kHz: your song, the reference, and the EQ Shimmer applies"></svg>
-                                                    <div class="rm-legend"><span><i class="song"></i>Your song</span><span><i class="ref"></i>Reference</span><span><i class="eq"></i>EQ Shimmer applies</span></div>
-                                                </div>
+                            <div class="edge-notice" id="edge-notice" hidden>
+                                <div class="edge-notice-text">
+                                    <div class="edge-notice-title" id="edge-notice-title"></div>
+                                    <div class="edge-notice-detail" id="edge-notice-detail"></div>
+                                </div>
+                                <div class="edge-notice-actions">
+                                    <button type="button" class="btn btn-primary btn-sm" id="edge-fix-btn"
+                                            title="Set the in/out point to the suggested cut. Nothing is written until you process.">Use suggested cut</button>
+                                    <button type="button" class="btn btn-ghost btn-sm" id="edge-review-btn"
+                                            title="Open Trim &amp; Fades in the stage">Review &amp; Fades</button>
+                                </div>
+                            </div>
+
+                            <div class="card-body" id="trim-body" hidden>
+                                <!-- Accordion 1: Whole Song Navigator (collapsible, compact, inline playhead & dip tools) -->
+                                <details class="trim-acc" id="trim-acc-whole" open>
+                                    <summary class="trim-acc-head">
+                                        <span class="trim-acc-chev" aria-hidden="true">▾</span>
+                                        <span class="trim-fade-label">Whole song</span>
+                                        <span class="trim-fade-note">Click to seek · drag IN / OUT · cyan box = zoomed view</span>
+                                        <span class="spacer"></span>
+                                        <span class="trim-pins-inline" id="trim-pins" hidden>
+                                            <span class="trim-fade-label">Dips</span>
+                                            <span class="trim-pin-list" id="trim-pin-list"></span>
+                                        </span>
+                                        <span class="trim-acc-actions" onclick="event.stopPropagation()">
+                                            <button type="button" class="tn-btn" id="trim-in-here"
+                                                    title="Set IN at the current playhead">In @ playhead</button>
+                                            <button type="button" class="tn-btn" id="trim-fade-here"
+                                                    title="Set Fade start/end at the current playhead">Fade @ playhead</button>
+                                            <button type="button" class="tn-btn" id="trim-out-here"
+                                                    title="Set OUT at the current playhead (snaps to nearby dip)">Out @ playhead</button>
+                                        </span>
+                                    </summary>
+                                    <div class="trim-acc-body">
+                                        <canvas id="trim-overview" class="trim-canvas trim-overview"
+                                                aria-label="The whole song. Click to seek, drag IN and OUT for rough cuts. Cyan bracket shows the zoomed view below."></canvas>
+                                    </div>
+                                </details>
+
+                                <!-- Section 2: Zoomed Edge & Fade Shaper + Zero-Scroll Side-Rail Inspector -->
+                                <div class="trim-workspace">
+                                    <div class="trim-zoom-col">
+                                        <div class="trim-toolbar trim-toolbar-tight">
+                                            <div class="player-view-toggle trim-edge-toggle" role="tablist" aria-label="Active song edge">
+                                                <button type="button" class="viz-mode-btn active" id="trim-edge-head"
+                                                        title="Edit Head cut &amp; Fade in"><span class="te-dot" aria-hidden="true"></span>Head · Fade In</button>
+                                                <button type="button" class="viz-mode-btn" id="trim-edge-tail"
+                                                        title="Edit Tail cut &amp; Fade out"><span class="te-dot" aria-hidden="true"></span>Tail · Fade Out</button>
                                             </div>
-                                            <div id="tone-match-field">
-                                                <label class="label" for="master-intensity">Tone match</label>
-                                                <select id="master-intensity" class="select"
-                                                        title="How far Shimmer moves this track's tone toward the tone target — the shape measured from finished masters. It shapes tone only. It does not change loudness.">
-                                                    <option value="low">Low — gentle EQ</option>
-                                                    <option value="med" selected>Medium</option>
-                                                    <option value="high">High — more correction</option>
-                                                </select>
+                                            <span class="trim-tb-sep" aria-hidden="true"></span>
+                                            <select id="trim-zoom" class="select trim-zoom" title="Zoom window (or scroll mouse wheel over waveform)">
+                                                <option value="0.25">250 ms</option>
+                                                <option value="1">1 s</option>
+                                                <option value="3" selected>3 s</option>
+                                                <option value="10">10 s</option>
+                                                <option value="30">30 s</option>
+                                            </select>
+                                            <span class="trim-tb-sep" aria-hidden="true"></span>
+                                            <div class="trim-nudgers trim-tool-grp" role="group" aria-label="Quick snap and auto edge">
+                                                <button type="button" class="tn-btn tn-act" id="trim-snap-bound" title="Snap IN to 0:00 or OUT to exact end of song">Snap End</button>
+                                                <button type="button" class="tn-btn tn-act" id="trim-snap-music" title="Snap IN/OUT to where the music begins or ends above silence">Music edge</button>
+                                                <button type="button" class="tn-btn tn-act trim-auto-btn" id="trim-auto-edge"
+                                                        title="Suggest &amp; apply smart cut + fade for this side (optional, undoable)">✦ Auto-Start</button>
                                             </div>
-                                            <div class="master-grid-span" id="ref-amount-field" hidden>
-                                                <label class="label" for="ref-amount">Amount <span class="rm-sub">how far toward the reference</span></label>
-                                                <div class="fx-ctl"><input id="ref-amount" type="range" min="0" max="100" step="1" value="50"><span class="fx-val" id="ref-amount-val">50%</span></div>
-                                                <div class="fx-note rm-hint" id="ref-amount-hint">Keep it at 50% or lower. More can sound forced.</div>
+                                            <span class="spacer"></span>
+                                            <span class="trim-gain-live" id="trim-gain-live" hidden>0.0 dB</span>
+                                            <div class="trim-play-grp">
+                                                <label class="trim-loop-chk" title="Continuously loop the fade while you drag handles or bend the curve">
+                                                    <input type="checkbox" id="trim-loop">
+                                                    <span>Loop</span>
+                                                </label>
+                                                <button type="button" class="btn btn-primary btn-sm" id="trim-audition"
+                                                        title="Hear this edge &amp; fade exactly as it will export">Audition</button>
                                             </div>
-                                            <div class="master-grid-span">
-                                                <label class="label" for="master-tilt">Tilt</label>
-                                                <select id="master-tilt" class="select"
-                                                        title="Stylistic warm–bright tilt on top of the tone match. Bounded by the same safety limits: boosts never exceed +5 dB, and nothing is boosted above the song's own top end.">
-                                                    <option value="brightest">Brightest — max air &amp; sparkle</option>
-                                                    <option value="bright">Bright — crisper, more presence</option>
-                                                    <option value="neutral" selected>Neutral — no tilt</option>
-                                                    <option value="warm">Warm — rounder, softer top</option>
-                                                    <option value="warmer">Warmer — max weight, rolled-off air</option>
-                                                </select>
+                                            <span class="trim-tb-sep" aria-hidden="true"></span>
+                                            <div class="trim-reset-grp">
+                                                <button type="button" class="tn-btn tn-act trim-undo-btn" id="trim-undo" disabled
+                                                        title="Undo last trim or fade change (Ctrl+Z)">↩ Undo</button>
+                                                <button type="button" class="tn-btn tn-act" id="trim-reset-edge"
+                                                        title="Reset only this side (keeps the other end intact)">Reset Head</button>
+                                                <button type="button" class="tn-btn tn-act trim-reset-all" id="trim-clear"
+                                                        title="Reset both Head and Tail cuts &amp; fades (can be Undone)">Reset All</button>
                                             </div>
                                         </div>
-                                        <div class="rm-limits" id="ref-limits" hidden><b>Limits.</b> Both songs are level-matched before they are compared. The EQ is smoothed over about an octave, and no band moves more than ±3 dB. Boosts in 5–12 kHz, where AI fizz lives, stop at +2 dB. Loudness still follows the Loudness target.</div>
-                                    </div>
-                                </div>
-                            </div>
-                        </details>
-                    </div>
 
-                    <!-- Tags: the title changes with every song, so it always shows;
-                         the rest mostly stays the same and sits under More tags. -->
-                    <div class="card insp tags-card" id="tags-sec">
-                        <div class="card-head"><span class="title">Tags</span><span class="gloss">title, artist, album on the export</span></div>
-                        <div class="card-body tags-body">
-                            <div class="inline-field">
-                                <label class="label" for="tag-title">Title</label>
-                                <input id="tag-title" class="input" type="text" autocomplete="off" spellcheck="false"
-                                       placeholder="The song's real title">
-                                <div class="tag-hint" id="tag-title-hint">Filled from the file. Edit it if the real title differs.</div>
+                                        <div class="trim-canvas-wrap" id="trim-canvas-wrap">
+                                            <canvas id="trim-canvas" class="trim-canvas trim-detail-canvas" tabindex="0"
+                                                    aria-label="Zoomed dB envelope. Click empty space to seek playhead. Drag IN/OUT, Fade Start, or the center curve diamond. Scroll to zoom, arrow keys to nudge."></canvas>
+                                        </div>
+                                    </div>
+
+                                    <!-- Right Inspector Rail (all controls visible at once, zero scrolling!) -->
+                                    <aside class="trim-rail" id="trim-fade">
+                                        <div class="tr-block">
+                                            <div class="tr-head">
+                                                <span class="trim-fade-label" id="trim-fade-label">Fade in</span>
+                                                <span class="trim-fade-note tr-note" id="trim-fade-note"></span>
+                                            </div>
+                                            <div class="player-view-toggle trim-fade-presets" id="trim-fade-presets"
+                                                 role="group" aria-labelledby="trim-fade-label"></div>
+                                            <div class="tr-row">
+                                                <label class="trim-num" id="trim-fade-custom">
+                                                    <input type="number" id="trim-fade-s" step="0.05" min="0" max="30"
+                                                           aria-label="Fade length in seconds"> s
+                                                </label>
+                                                <div class="trim-nudgers" role="group" aria-label="Nudge fade length">
+                                                    <button type="button" class="tn-btn" data-nudge-fade="-0.1" title="Shorten fade by 100 ms">−100</button>
+                                                    <button type="button" class="tn-btn" data-nudge-fade="-0.01" title="Shorten fade by 10 ms">−10</button>
+                                                    <button type="button" class="tn-btn" data-nudge-fade="0.01" title="Lengthen fade by 10 ms">+10</button>
+                                                    <button type="button" class="tn-btn" data-nudge-fade="0.1" title="Lengthen fade by 100 ms">+100</button>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        <div class="tr-block">
+                                            <div class="tr-head">
+                                                <span class="trim-fade-label">Curve shape</span>
+                                                <button type="button" class="tn-btn trim-tension-pill" id="trim-tension-reset" hidden
+                                                        title="Click to reset custom curve bend to 0%">Bend 0% ×</button>
+                                            </div>
+                                            <div class="player-view-toggle trim-curve-shapes tr-curve-grid" id="trim-curve-shapes" role="group" aria-label="Fade curve shape">
+                                                <button type="button" class="viz-mode-btn" data-shape="scurve" title="Mastering S-Curve: gentle start, smooth glide, zero cliff">
+                                                    <svg class="tc-ico" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 2 C7 2, 11 10, 17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                                                    S-Curve
+                                                </button>
+                                                <button type="button" class="viz-mode-btn" data-shape="smooth" title="Smooth (Log / Equal-Power): holds level longer, soft taper">
+                                                    <svg class="tc-ico" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 2 Q14 2, 17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                                                    Smooth
+                                                </button>
+                                                <button type="button" class="viz-mode-btn" data-shape="fast" title="Fast (Even in dB): drops energy earlier, good for long tails">
+                                                    <svg class="tc-ico" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 2 Q4 10, 17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                                                    Fast (dB)
+                                                </button>
+                                                <button type="button" class="viz-mode-btn" data-shape="linear" title="Linear: straight amplitude ramp">
+                                                    <svg class="tc-ico" viewBox="0 0 18 12" aria-hidden="true"><path d="M1 2 L17 10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                                                    Linear
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div class="tr-block tr-cuts">
+                                            <div class="trim-clock-group">
+                                                <label class="trim-num">in
+                                                    <input type="text" id="trim-in-ms" inputmode="decimal" value="0:00.000"
+                                                           title="Minutes:seconds, like 0:00.025">
+                                                </label>
+                                                <button type="button" class="tn-btn" data-nudge-edge="head" data-nudge-s="-0.01" title="Nudge IN −10 ms">−10</button>
+                                                <button type="button" class="tn-btn" data-nudge-edge="head" data-nudge-s="0.01" title="Nudge IN +10 ms">+10</button>
+                                            </div>
+                                            <div class="trim-clock-group">
+                                                <label class="trim-num">out
+                                                    <input type="text" id="trim-out-ms" inputmode="decimal" placeholder="end"
+                                                           title="Minutes:seconds, like 1:58.4. Empty means the end of the file.">
+                                                </label>
+                                                <button type="button" class="tn-btn" data-nudge-edge="tail" data-nudge-s="-0.01" title="Nudge OUT −10 ms">−10</button>
+                                                <button type="button" class="tn-btn" data-nudge-edge="tail" data-nudge-s="0.01" title="Nudge OUT +10 ms">+10</button>
+                                            </div>
+                                            <div class="tr-checks">
+                                                <label class="checkbox-row trim-export-check" style="padding:0;"
+                                                       title="Removes the quiet floor below −60 dBFS from the start and end of the downloaded file, keeping a short natural pad.">
+                                                    <input type="checkbox" id="trim-silence-mirror">
+                                                    <span>Trim quiet floor</span>
+                                                </label>
+                                                <label class="checkbox-row trim-export-check" style="padding:0;"
+                                                       title="Optional (off by default): auto-apply Smart Auto-Start &amp; Auto-End when you drop a new song.">
+                                                    <input type="checkbox" id="trim-auto-on-drop">
+                                                    <span>Auto-end on drop</span>
+                                                </label>
+                                            </div>
+                                        </div>
+
+                                        <div class="tr-summary" id="trim-summary">
+                                            <div class="trs-row"><span>Export length</span><b id="trs-len">—</b></div>
+                                            <div class="trs-row"><span>Head</span><b id="trs-head">Untouched</b></div>
+                                            <div class="trs-row"><span>Tail</span><b id="trs-tail">Untouched</b></div>
+                                        </div>
+                                    </aside>
+                                </div>
                             </div>
-                            <details class="tags-more">
-                                <summary><span>More tags</span><span class="a-state" id="state-tags"></span></summary>
-                                <div class="tags-more-body">
-                                <label class="checkbox-row"
-                                       title="Writes the fields below into the exported file, in the form each format uses: RIFF INFO plus an ID3 chunk for WAV, Vorbis comments for FLAC and OGG, ID3v2.3 for MP3, iTunes atoms for M4A. Players, stores and DAWs read these, not the filename.">
-                                    <input type="checkbox" id="tags-enabled" checked>
-                                    <span>Write tags on the export</span>
-                                </label>
-                                <div class="tags-grid">
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-artist">Artist</label>
-                                        <input id="tag-artist" class="input" type="text" autocomplete="off" placeholder="The Treq">
+                        </div>
+
+                        <!-- Live Player / Waveform / Spectrogram -->
+                        <div class="card viz-card">
+                            <div class="player-card" id="player-card">
+                                <div class="card-head">
+                                    <span class="title">Player</span>
+                                </div>
+                                <div class="player-tabs-row">
+                                    <div class="player-view-toggle">
+                                        <button type="button" class="viz-mode-btn active" id="viz-mode-wave" title="Waveform view">Waveform</button>
+                                        <button type="button" class="viz-mode-btn" id="viz-mode-overlay" title="Waveform over spectrogram">Both</button>
+                                        <button type="button" class="viz-mode-btn" id="viz-mode-spec" title="Spectrogram view">Spectrogram</button>
                                     </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-album-artist">Album artist</label>
-                                        <input id="tag-album-artist" class="input" type="text" autocomplete="off" placeholder="same as artist">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-album">Album</label>
-                                        <input id="tag-album" class="input" type="text" autocomplete="off" placeholder="">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-genre">Genre</label>
-                                        <input id="tag-genre" class="input" type="text" autocomplete="off" placeholder="">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-year">Year</label>
-                                        <input id="tag-year" class="input" type="text" inputmode="numeric" autocomplete="off" placeholder="2026">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-track">Track no.</label>
-                                        <input id="tag-track" class="input" type="text" inputmode="numeric" autocomplete="off" placeholder="3 or 3/12">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-copyright">Copyright</label>
-                                        <input id="tag-copyright" class="input" type="text" autocomplete="off" placeholder="© year artist (filled in)">
-                                    </div>
-                                    <div class="inline-field">
-                                        <label class="label" for="tag-isrc">ISRC</label>
-                                        <input id="tag-isrc" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="optional">
+                                    <span class="player-kbd-hint">Space play · 1/2/3 track · ←/→ seek</span>
+                                </div>
+
+                                <canvas id="player-canvas" class="player-canvas"></canvas>
+
+                                <div class="player-meters" id="player-meters" hidden>
+                                    <canvas id="spectrum-live" class="spectrum-live"></canvas>
+                                    <div class="viz-lufs-meter" id="viz-lufs-meter">
+                                        <div class="viz-lufs-fill" id="viz-lufs-fill"></div>
+                                        <div class="viz-lufs-target" id="viz-lufs-target"></div>
                                     </div>
                                 </div>
-                                <label class="checkbox-row"
-                                       title="On: the file's own tags stay and the fields above only fill what is missing. Off: the fields above replace the file's tags where you typed something.">
-                                    <input type="checkbox" id="tags-keep" checked>
-                                    <span>Keep the file's own tags <small class="pv-note">fill only the blanks</small></span>
-                                </label>
-                                <label class="checkbox-row"
-                                       title="Adds one line per pass to the comment: the fixes that ran and their Amounts, EQ, mastering target. A pass 2 export keeps the pass 1 line, so the file carries its own history.">
-                                    <input type="checkbox" id="tags-notes" checked>
-                                    <span>Add a Shimmer note to the comment <small class="pv-note">fixes, pass, loudness</small></span>
-                                </label>
+
+                                <audio id="audio-original" preload="auto" hidden></audio>
+                                <audio id="audio-processed" preload="auto" hidden></audio>
+                                <audio id="audio-diff" preload="auto" hidden></audio>
+                            </div>
+                        </div>
+
+                        <!-- What Changed + Release Check + Metrics (shown when What Changed tab active) -->
+                        <div class="stage-report-wrap" id="stage-report-wrap" hidden>
+                            <div class="stage-report-empty" id="stage-report-empty">
+                                Run <b>Clean &amp; Master</b> to view the Before / After spectrum comparison and 11-point Release Check.
+                            </div>
+                            <div class="card spectrum-card" id="spectrum-card" hidden>
+                                <div class="card-head">
+                                    <span class="title">What changed</span>
+                                    <span class="gloss">How the tone of the whole song changed: bass on the left, treble on the right.</span>
                                 </div>
-                            </details>
+                                <div class="card-body">
+                                    <div class="sc-headline" id="spectrum-headline"></div>
+                                    <canvas id="spectrum-compare" class="sc-canvas"
+                                            aria-label="Long-term spectrum before and after, with the removed signal and the level-matched difference"></canvas>
+                                    <div class="sc-legend">
+                                        <span><i class="sw before"></i>Before</span>
+                                        <span><i class="sw after"></i>After</span>
+                                        <span><i class="sw removed"></i>Removed</span>
+                                        <span><i class="sw delta"></i>After minus before, level-matched</span>
+                                        <span class="sc-readout" id="spectrum-readout">Hover for the numbers at any frequency.</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="card release-card" id="release-card" hidden>
+                                <div class="card-head">
+                                    <span class="title">Release check</span>
+                                    <span class="gloss">is this file ready to upload?</span>
+                                    <span class="spacer"></span>
+                                    <span class="rc-verdict" id="release-verdict"></span>
+                                </div>
+                                <div class="card-body">
+                                    <ul class="rc-list" id="release-list"></ul>
+                                    <div class="rc-platforms" id="release-platforms" hidden></div>
+                                </div>
+                            </div>
+                            <div class="metrics-box" id="metrics-box" hidden></div>
+                        </div>
+
+                        <!-- Full-Width AI Sweep & "What do you hear?" Workspace (when AI Sweep tab active) -->
+                        <div class="stage-sweep-wrap" id="stage-sweep-wrap" hidden>
+                            <div class="sweep-col-main">
+                                <div class="card" id="analysis-card">
+                                    <div class="card-head">
+                                        <span class="title">AI Sweep Report</span><span class="gloss">automatic check for AI artifacts, fixed tones &amp; tone balance</span>
+                                        <span class="spacer"></span>
+                                        <button type="button" class="btn btn-ghost btn-sm" id="analysis-expand-btn" hidden>Expand</button>
+                                        <button type="button" class="btn btn-primary btn-sm step-btn" data-step="2" id="analyze-btn">Re-scan</button>
+                                    </div>
+                                    <div class="card-body">
+                                        <div id="analysis-home" hidden></div>
+                                        <div id="auto-detect-results" class="auto-detect-results" hidden></div>
+                                        <div id="repair-list" class="repair-list" hidden></div>
+                                        <div class="analysis-hint" id="analysis-hint">
+                                            <div class="ah-lead">In <b>AI Track</b> mode, Shimmer runs this sweep automatically when you drop a song — checking metallic shimmer, fixed tones, vocal grain, sibilance, harshness, and tone balance without altering your audio.</div>
+                                        </div>
+                                        <div class="analysis-busy" id="analysis-busy" hidden>
+                                            <div class="ab-bar"><i></i></div>
+                                            <div class="ab-text"><b>AI Sweep running…</b> measuring metallic shimmer, fixed tones, vocal grain, sibilance &amp; harshness.</div>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="sweep-col-cards">
+                                <div class="card hear-card" id="hear-card">
+                                    <div class="card-head">
+                                        <span class="title">All 10 "What do you hear?" Cards</span><span class="gloss">override or add any fix</span>
+                                        <span class="spacer"></span>
+                                        <button type="button" class="help-icon hear-reset" id="hear-reset" disabled
+                                                title="The cards match AI Sweep’s picks." aria-label="Back to AI Sweep’s picks"><span class="ms" aria-hidden="true">restart_alt</span></button>
+                                        <button type="button" class="help-icon" data-help-tab="presets" title="Help on every card" aria-label="Help: what do you hear?">?</button>
+                                    </div>
+                                    <div class="card-body">
+                                        <div class="hear-verdict" id="hear-verdict"></div>
+                                        <div class="pb-group"><div class="g-label">Artifacts</div></div>
+                                        <div class="hear-grid" id="hear-g1"></div>
+                                        <div class="pb-group"><div class="g-label">Tone and level</div></div>
+                                        <div class="hear-grid" id="hear-g2"></div>
+                                    </div>
+                                </div>
+                                <div class="card insp adv-card">
+                                    <div class="acc-foot">
+                                        <button type="button" class="btn btn-ghost advanced-open-btn" id="advanced-open-btn">
+                                            <span>Advanced artifact controls</span>
+                                            <span class="advanced-open-arrow" aria-hidden="true">›</span>
+                                        </button>
+                                    </div>
+                                </div>
+                                <!-- Legacy 1.x preset card, hidden -->
+                                <div class="card" id="preset-card" hidden>
+                                    <select id="preset-select" class="select" hidden></select>
+                                    <span id="preset-strength-value">100%</span>
+                                    <input id="preset-strength" type="range" min="0" max="2" step="0.05" value="1">
+                                    <div id="preset-browser"></div>
+                                    <div id="preset-desc"></div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Right Live Telemetry & Download Card -->
+                <aside class="bento-telemetry" id="bento-telemetry">
+                    <div class="tel-head">
+                        <span class="tel-kicker">Track Telemetry</span>
+                        <span class="analysis-status" id="analysis-status" hidden></span>
+                    </div>
+                    <div class="done-banner" id="done-banner" hidden>
+                        <div class="done-info">
+                            <div class="done-title">✓ Ready to download</div>
+                            <div class="done-chips" id="done-chips"></div>
+                        </div>
+                        <a id="download-link" class="btn btn-primary done-download" download>Download</a>
+                    </div>
+                    <div class="tel-grid">
+                        <div class="tstat"><small>Style</small><b id="tel-style-val">Standard Polish</b></div>
+                        <div class="tstat"><small>Target</small><b id="tel-loud-val">Commercial</b></div>
+                        <div class="tstat"><small>Cleanup</small><b id="tel-fixes-val">Auto</b></div>
+                        <div class="tstat"><small>EQ</small><b id="state-eq">Off</b></div>
+                    </div>
+                    <div class="mastering-readout" id="mastering-readout" hidden></div>
+                    <div class="tel-row">
+                        <span class="ms" aria-hidden="true">content_cut</span>
+                        <span id="tel-trim-text">Scanning edges…</span>
+                        <button type="button" class="bz-btn" id="tel-open-trim">Trim</button>
+                    </div>
+                </aside>
+            </div>
+
+            <!-- Draggable horizontal splitter: grab and drag up/down to resize top stage vs bottom 3 zones -->
+            <div class="bento-splitter" id="bento-splitter" role="separator" aria-orientation="horizontal"
+                 aria-label="Resize top stage and mastering zones" tabindex="0"
+                 title="Drag up or down to resize · Drag all the way up to collapse · Double-click to reset">
+                <span class="bs-grip" aria-hidden="true"></span>
+            </div>
+
+            <!-- Live AI Sweep & Findings Strip (Always visible right between Hero Stage & 3 Bento Zones) -->
+            <div class="sweep-strip" id="sweep-strip" role="status" aria-live="polite">
+                <span class="sw-dot" id="sweep-dot" aria-hidden="true"></span>
+                <span class="sw-label" id="sweep-label">AI Sweep ready</span>
+                <div class="sw-pills" id="sweep-pills"></div>
+                <div class="sw-actions">
+                    <button type="button" class="bz-btn cyan" id="sweep-action-btn" hidden></button>
+                    <button type="button" class="bz-btn" id="sweep-open-btn">
+                        Inspect Sweep <span class="ms" aria-hidden="true">open_in_full</span>
+                    </button>
+                </div>
+                <div class="sw-bar" id="sweep-bar" hidden><i></i></div>
+            </div>
+
+            <!-- Row 2: 3-Zone Signal-Order Mastering Board -->
+            <div class="bento-zones" id="bento-zones">
+
+                <!-- ZONE 1: Cleanup (Collapses cleanly to slim rail in Regular Mix mode!) -->
+                <section class="bzone z-clean">
+                    <div id="clean-zone-expanded" style="display:flex;flex-direction:column;height:100%;min-height:0;">
+                        <div class="bz-head">
+                            <span class="bz-num">1</span>
+                            <span class="bz-title">Cleanup</span>
+                            <span class="bz-sub" id="clean-zone-sub">AI detectors</span>
+                            <button type="button" class="bz-btn" id="zone-open-sweep-btn">
+                                All 10 cards <span class="ms" aria-hidden="true">tune</span>
+                            </button>
+                        </div>
+                        <div class="bz-body">
+                            <div>
+                                <div class="tp-box-head"><b>Smart AI Cleanup</b><span id="bento-macro-note">Auto picks</span></div>
+                                <div class="macro-seg" id="bento-macro">
+                                    <button type="button" data-macro="0">Off</button>
+                                    <button type="button" data-macro="0.5">Light</button>
+                                    <button type="button" data-macro="1" class="active">Auto</button>
+                                    <button type="button" data-macro="1.4">Strong</button>
+                                </div>
+                            </div>
+
+                            <!-- Inline 6-Detector Status & 1-Click Toggle Chips -->
+                            <div class="det-grid" id="bento-detectors" aria-label="AI artifact detectors"></div>
+
+                            <!-- Real active fix sliders from fault-picker.js -->
+                            <div class="pb-effect hear-fixes" id="hear-fixes"></div>
+
+                            <div class="safety-removed">
+                                <div>
+                                    <b>Hear only what’s removed</b>
+                                    <span>Should sound like hiss, never music.</span>
+                                </div>
+                                <button type="button" id="bento-hear-removed">Key 3</button>
+                            </div>
                         </div>
                     </div>
 
-                    <div class="card insp">
-                        <details class="acc-sec">
-                            <summary><span class="a-title">Output</span><span class="a-gloss">format &amp; export options</span><span class="a-state" id="state-output"></span></summary>
-                            <div class="acc-body">
-                                <div class="inline-field">
-                                    <label class="label" for="output-format">Format</label>
-                                    <!-- Each option's true-peak ceiling comes from /api/rules (rules.js). -->
-                                    <select id="output-format" class="select"
-                                            title="Each format has its own true-peak ceiling, shown beside it. Lossy formats sit lower so the encoder can't push peaks past it on decode.">
-                                        <option value="wav" selected>WAV (24-bit PCM)</option>
-                                        <option value="wav16" title="The release copy the stores ask for: the whole chain runs at 44.1 kHz, then the file is written as 16-bit with TPDF dither.">WAV release copy (16-bit · 44.1 kHz · dithered)</option>
-                                        <option value="flac">FLAC (24-bit)</option>
-                                        <option value="flac16" title="The release copy as FLAC: the whole chain runs at 44.1 kHz, then the file is written as 16-bit with TPDF dither. The same audio as the WAV release copy, about half the size.">FLAC release copy (16-bit · 44.1 kHz · dithered)</option>
-                                        <option value="mp3">MP3 (320 kbps)</option>
-                                        <option value="ogg">OGG Vorbis</option>
-                                        <option value="m4a">M4A (AAC)</option>
-                                    </select>
-                                </div>
-                                <!-- The size limit: how big the file will be (size-limit.js). -->
-                                <div class="sl-size" id="size-line" role="status" hidden></div>
-                                <label class="checkbox-row loudness-line" id="preserve-vol-card"
-                                       title="Keeps the cleaned file at the same level as the original, so a cleaning-only pass is not quieter and A/B is fair. Only applies when mastering is off; with mastering on, the loudness target sets the level.">
-                                    <input type="checkbox" id="preserve-vol" checked>
-                                    <span>Preserve volume <small class="pv-note">keeps the level the same on a cleaning-only pass</small></span>
-                                </label>
-                                <label class="checkbox-row"
-                                       title="Removes silence below −60 dBFS from the start and end of the downloaded file, keeping a short natural pad. Playback here stays full-length so A/B comparison remains in sync.">
-                                    <input type="checkbox" id="trim-silence">
-                                    <span>Trim leading/trailing silence on export</span>
-                                </label>
-                                <div class="settings-pointer">Where the finished file goes, whether it downloads by itself, and the size limit are in
-                                    <button type="button" class="linklike" data-open-tab="settings">Settings</button>.</div>
-                                <label class="checkbox-row"
-                                       title="When on, your card picks, mastering, EQ, and other Master choices come back on the next visit, and your own card picks stay when you load a new song. When off, each page load starts from defaults.">
-                                    <input type="checkbox" id="remember-settings">
-                                    <span>Remember settings next time</span>
-                                </label>
-                            </div>
-                        </details>
+                    <div class="clean-rail" id="clean-zone-rail" hidden>
+                        <span class="ms" style="color:var(--fg-3);font-size:20px;" title="AI Cleanup Bypassed">verified</span>
+                        <span class="vlabel">Cleanup Off</span>
+                        <button type="button" id="uncollapse-clean-btn" title="Add an optional cleanup fix (e.g. de-esser)">
+                            <span class="ms" aria-hidden="true">add</span>
+                        </button>
                     </div>
+                </section>
 
-                    <div class="card insp adv-card">
-                        <div class="acc-foot">
-                            <button type="button" class="btn btn-ghost advanced-open-btn" id="advanced-open-btn">
-                                <span>Advanced artifact controls</span>
-                                <span class="advanced-open-arrow" aria-hidden="true">›</span>
+                <!-- ZONE 2: How should it sound? (Hero Centerpiece!) -->
+                <section class="bzone z-sound">
+                    <div class="bz-head">
+                        <span class="bz-num">2</span>
+                        <span class="bz-title">How should it sound?</span>
+                        <span class="bz-sub">Tone, glue, tape &amp; stereo profiles</span>
+                        <button type="button" class="bz-btn cyan" id="bento-auto-style"
+                                title="Apply AI Sweep’s recommended starting style">
+                            <span class="ms" aria-hidden="true">auto_awesome</span> Auto Pick
+                        </button>
+                    </div>
+                    <div class="bz-body" id="mastering-card">
+                        <!-- Real mastering checkbox & tone-target buttons stay in DOM (driven by style cards) -->
+                        <label class="checkbox-row mastering-toggle" hidden>
+                            <input type="checkbox" id="master-enabled" checked>
+                            <span>Master for release</span>
+                        </label>
+                        <div class="rm-tt" id="tone-target-field" hidden>
+                            <div id="tone-target-label"></div>
+                            <button type="button" class="loud-card on" id="tt-standard"></button>
+                            <button type="button" class="loud-card" id="tt-builtin"></button>
+                            <button type="button" class="loud-card" id="tt-reference"></button>
+                        </div>
+                        <input type="file" id="ref-file-input" accept="audio/*,.wav,.mp3,.flac,.ogg,.m4a" hidden>
+
+                        <!-- Dynamic 8-Card StyleProfile Grid (populated from /api/rules) -->
+                        <div class="style-grid" id="style-grid" role="radiogroup" aria-label="Mastering style"></div>
+
+                        <!-- Live DSP Character Readout -->
+                        <div class="dsp-char-bar" id="dsp-char-bar">
+                            <div><small>Multiband</small><b id="dsp-mb">2.0 / 1.5 / 2.0</b></div>
+                            <div><small>Glue Bus</small><b id="dsp-glue">2.0:1 · 30ms</b></div>
+                            <div><small>Tape Sat</small><b id="dsp-sat">30% (&gt;120Hz)</b></div>
+                            <div><small>Stereo</small><b id="dsp-width">Auto narrow</b></div>
+                            <div><small>Mid Focus</small><b id="dsp-mid">Flat</b></div>
+                        </div>
+
+                        <div id="mastering-options">
+                            <!-- Inline Reference Track Match Box (shown only when Match Reference active) -->
+                            <div class="rm-ref" id="ref-box" hidden>
+                                <div class="rm-file">
+                                    <span class="ms" aria-hidden="true">album</span>
+                                    <div class="rm-file-txt"><b id="ref-name"></b><span id="ref-meta"></span></div>
+                                    <button type="button" class="btn btn-ghost btn-sm" id="ref-remove" title="Remove reference track">Remove</button>
+                                </div>
+                                <div id="ref-msgs"></div>
+                                <div class="rm-verdict" id="ref-verdict"></div>
+                                <svg class="rm-chart" id="ref-chart" viewBox="0 0 280 174" role="img" aria-label="Tone chart: your song, reference, and EQ Shimmer applies"></svg>
+                                <div class="rm-legend"><span><i class="song"></i>Your song</span><span><i class="ref"></i>Reference</span><span><i class="eq"></i>EQ Shimmer applies</span></div>
+                                <div id="ref-amount-field" hidden>
+                                    <label class="label" for="ref-amount">Amount <span class="rm-sub">how far toward the reference</span></label>
+                                    <div class="fx-ctl"><input id="ref-amount" type="range" min="0" max="100" step="1" value="50"><span class="fx-val" id="ref-amount-val">50%</span></div>
+                                    <div class="fx-note rm-hint" id="ref-amount-hint">Keep it at 50% or lower. More can sound forced.</div>
+                                </div>
+                                <label class="checkbox-row ref-dyn-row" title="Run Standard multiband, glue compression, soft tape saturation and mono bass alongside your reference tone curve.">
+                                    <input type="checkbox" id="ref-dynamics-chk">
+                                    <span><b>+ Standard glue, tape &amp; mono bass</b> alongside reference curve</span>
+                                </label>
+                                <div class="rm-limits" id="ref-limits" hidden><b>Limits.</b> Both songs are level-matched first, smoothed over an octave, capped at ±3 dB (+2 dB in 5–12 kHz).</div>
+                            </div>
+
+                            <!-- Tactile Tone Tilt & Tone Match Pill Bars -->
+                            <div class="tone-pill-grid" id="bento-tone-pills">
+                                <div class="tp-box">
+                                    <div class="tp-box-head"><b>Tone Tilt</b><span id="bento-tilt-note">Balanced</span></div>
+                                    <div class="pill-seg" id="bento-tilt-pills">
+                                        <button type="button" data-tilt="warmer">Warmer</button>
+                                        <button type="button" data-tilt="warm">Warm</button>
+                                        <button type="button" data-tilt="neutral" class="active">Neutral</button>
+                                        <button type="button" data-tilt="bright">Bright</button>
+                                        <button type="button" data-tilt="brightest">Brighter</button>
+                                    </div>
+                                </div>
+                                <div class="tp-box" id="tone-match-field">
+                                    <div class="tp-box-head"><b>Tone Match</b><span>Curve strength</span></div>
+                                    <div class="pill-seg" id="bento-match-pills">
+                                        <button type="button" data-match="low">Low</button>
+                                        <button type="button" data-match="med" class="active">Med</button>
+                                        <button type="button" data-match="high">High</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Hidden native selects kept in sync for single.js & saved settings -->
+                            <select id="master-intensity" class="select" hidden>
+                                <option value="low">Low</option>
+                                <option value="med" selected>Medium</option>
+                                <option value="high">High</option>
+                            </select>
+                            <select id="master-tilt" class="select" hidden>
+                                <option value="brightest">Brightest</option>
+                                <option value="bright">Bright</option>
+                                <option value="neutral" selected>Neutral</option>
+                                <option value="warm">Warm</option>
+                                <option value="warmer">Warmer</option>
+                            </select>
+                        </div>
+
+                        <!-- Bottom 20% Entry: Suggested EQ Strip + 12-Band EQ Drawer Trigger -->
+                        <div class="eq-entry-row">
+                            <div class="tone-strip" id="tone-strip"></div>
+                            <button type="button" class="bz-btn" style="margin-left:0;justify-content:center;padding:6px 10px;" data-open-drawer="eq">
+                                <span class="ms" aria-hidden="true">equalizer</span> Open 12-Band Parametric EQ ↗
                             </button>
                         </div>
                     </div>
-                </div>
+                </section>
+
+                <!-- ZONE 3: Loudness & Export -->
+                <section class="bzone z-out">
+                    <div class="bz-head">
+                        <span class="bz-num">3</span>
+                        <span class="bz-title">Loudness &amp; Export</span>
+                        <button type="button" class="bz-btn" data-open-drawer="tags">
+                            Tags &amp; Options <span class="ms" aria-hidden="true">tune</span>
+                        </button>
+                    </div>
+                    <div class="bz-body">
+                        <!-- Real Loudness Target cards populated dynamically from /api/rules (loudness-cards.js) -->
+                        <div>
+                            <label class="label" for="master-target" style="margin-top:0;">Loudness target</label>
+                            <select id="master-target" class="select"></select>
+                        </div>
+
+                        <!-- Real 7-codec Export Format (ceilings populated dynamically from /api/rules) -->
+                        <div class="inline-field">
+                            <label class="label" for="output-format">Export format</label>
+                            <select id="output-format" class="select"
+                                    title="Each format has its own true-peak ceiling, shown beside it.">
+                                <option value="wav" selected>WAV (24-bit PCM)</option>
+                                <option value="wav16">WAV release copy (16-bit · 44.1 kHz · dithered)</option>
+                                <option value="flac">FLAC (24-bit)</option>
+                                <option value="flac16">FLAC release copy (16-bit · 44.1 kHz · dithered)</option>
+                                <option value="mp3">MP3 (320 kbps)</option>
+                                <option value="ogg">OGG Vorbis</option>
+                                <option value="m4a">M4A (AAC)</option>
+                            </select>
+                            <div class="sl-size" id="size-line" role="status" hidden></div>
+                        </div>
+
+                        <!-- Always-visible Song Title (changes every song!) -->
+                        <div class="inline-field">
+                            <label class="label" for="tag-title">Track title (tag)</label>
+                            <input id="tag-title" class="input" type="text" autocomplete="off" spellcheck="false"
+                                   placeholder="The song's real title">
+                            <div class="tag-hint" id="tag-title-hint">Filled from the file. Edit if the real title differs.</div>
+                        </div>
+
+                        <!-- Pinned Primary CTA -->
+                        <div class="process-dock" id="process-dock">
+                            <button type="button" class="btn btn-primary process-btn step-btn" data-step="3" id="process-btn" disabled>Clean &amp; Master</button>
+                            <div class="dock-status" id="dock-status" hidden></div>
+                            <progress id="progress" value="0" max="1" hidden></progress>
+                        </div>
+                    </div>
+                </section>
 
             </div>
+
+            <!-- Slide-Over Studio Pro Drawer (20% Specialist Panels — all real IDs intact!) -->
+            <div class="studio-veil" id="studio-veil" hidden></div>
+            <aside class="studio-drawer" id="studio-drawer" hidden role="dialog" aria-labelledby="sd-title">
+                <header class="sd-head">
+                    <div>
+                        <h3 id="sd-title">Inspector</h3>
+                        <small id="sd-sub"></small>
+                    </div>
+                    <button type="button" class="sd-close" id="sd-close" aria-label="Close">&times;</button>
+                </header>
+                <div class="sd-body">
+
+                    <!-- Panel 1: Full 12-Band Parametric EQ -->
+                    <div class="sd-panel" id="sd-panel-eq" hidden>
+                        <div class="eq-card" id="eq-card"></div>
+                    </div>
+
+                    <!-- Panel 2: Full Metadata Tags & Export Options -->
+                    <div class="sd-panel" id="sd-panel-tags" hidden>
+                        <div class="card insp tags-card" id="tags-sec">
+                            <div class="card-head"><span class="title">Metadata Tags</span><span class="gloss">embedded on export</span><span class="a-state" id="state-tags"></span></div>
+                            <div class="card-body tags-body">
+                                <label class="checkbox-row">
+                                    <input type="checkbox" id="tags-enabled" checked>
+                                    <span><b>Write tags on the export</b></span>
+                                </label>
+                                <div class="tags-grid">
+                                    <div class="inline-field"><label class="label" for="tag-artist">Artist</label><input id="tag-artist" class="input" type="text" autocomplete="off" placeholder="The Treq"></div>
+                                    <div class="inline-field"><label class="label" for="tag-album-artist">Album artist</label><input id="tag-album-artist" class="input" type="text" autocomplete="off" placeholder="same as artist"></div>
+                                    <div class="inline-field"><label class="label" for="tag-album">Album</label><input id="tag-album" class="input" type="text" autocomplete="off"></div>
+                                    <div class="inline-field"><label class="label" for="tag-genre">Genre</label><input id="tag-genre" class="input" type="text" autocomplete="off"></div>
+                                    <div class="inline-field"><label class="label" for="tag-year">Year</label><input id="tag-year" class="input" type="text" inputmode="numeric" autocomplete="off" placeholder="2026"></div>
+                                    <div class="inline-field"><label class="label" for="tag-track">Track no.</label><input id="tag-track" class="input" type="text" inputmode="numeric" autocomplete="off" placeholder="3 or 3/12"></div>
+                                    <div class="inline-field"><label class="label" for="tag-copyright">Copyright</label><input id="tag-copyright" class="input" type="text" autocomplete="off" placeholder="© year artist"></div>
+                                    <div class="inline-field"><label class="label" for="tag-isrc">ISRC</label><input id="tag-isrc" class="input" type="text" autocomplete="off" spellcheck="false" placeholder="optional"></div>
+                                </div>
+                                <label class="checkbox-row">
+                                    <input type="checkbox" id="tags-keep" checked>
+                                    <span>Keep the file's own tags <small class="pv-note">fill only the blanks</small></span>
+                                </label>
+                                <label class="checkbox-row">
+                                    <input type="checkbox" id="tags-notes" checked>
+                                    <span>Add a Shimmer note to the comment <small class="pv-note">fixes, style, loudness</small></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <div class="card insp">
+                            <div class="card-head"><span class="title">Output Options</span><span class="a-state" id="state-output"></span><span class="a-state" id="state-master" hidden></span></div>
+                            <div class="card-body">
+                                <label class="checkbox-row loudness-line" id="preserve-vol-card">
+                                    <input type="checkbox" id="preserve-vol" checked>
+                                    <span>Preserve volume <small class="pv-note">keeps the level the same on a cleaning-only pass</small></span>
+                                </label>
+                                <label class="checkbox-row">
+                                    <input type="checkbox" id="trim-silence">
+                                    <span>Trim leading/trailing silence on export</span>
+                                </label>
+                                <label class="checkbox-row">
+                                    <input type="checkbox" id="remember-settings">
+                                    <span>Remember delivery defaults next time <small class="pv-note">loudness target, format, export options — never sound-shaping settings</small></span>
+                                </label>
+                                <div class="settings-pointer">Download folder, automatic download and file-size limit are in
+                                    <button type="button" class="linklike" data-open-tab="settings">Settings</button>.</div>
+                            </div>
+                        </div>
+                    </div>
+
+                </div>
+            </aside>
+
+            <!-- Hidden compatibility nodes for quick-master.js -->
+            <div hidden>
+                <div id="quick-verdict"><b id="qv-title"></b><span id="qv-text"></span><button type="button" id="qv-details"></button></div>
+                <div id="quick-master">
+                    <span id="qm-sub"></span>
+                    <input type="range" id="qm-clean" min="0" max="3" value="2"><span id="qm-clean-v"></span><span id="qm-clean-mid"></span><div id="qm-clean-note"></div>
+                    <input type="range" id="qm-loud" min="0" max="2" value="2"><span id="qm-loud-v"></span><div id="qm-loud-note"></div>
+                    <input type="range" id="qm-tone" min="0" max="4" value="2"><span id="qm-tone-v"></span><div id="qm-tone-ticks"><span></span><span></span><span></span><span></span><span></span></div><div id="qm-tone-note"></div>
+                    <div id="qm-also"></div><button type="button" id="qm-advanced"></button>
+                </div>
+            </div>
+
         </div>
+        <!-- Hidden JSON file input (outside #dropzone so synthetic click never bubbles to audio picker) -->
+        <input type="file" id="queue-file-input" accept=".json,application/json" hidden>
+
+        <!-- Review Queue Track Picker Modal -->
+        <div class="queue-modal-backdrop" id="queue-modal" hidden role="dialog" aria-modal="true" aria-labelledby="qm-title">
+            <div class="queue-modal">
+                <div class="qm-head">
+                    <div>
+                        <h2 id="qm-title">Review Queue</h2>
+                        <div class="qm-sub" id="qm-sub">Pick a track to edit, trim &amp; export.</div>
+                    </div>
+                    <button type="button" class="qm-close" id="qm-close" aria-label="Close">
+                        <span class="ms" aria-hidden="true">close</span>
+                    </button>
+                </div>
+                <div class="qm-folder-row" id="qm-folder-row" hidden>
+                    <label class="qb-folder-chk">
+                        <input type="checkbox" id="qm-folder-chk">
+                        <span>Save finished exports directly to queue folder:</span>
+                    </label>
+                    <code id="qm-folder-path"></code>
+                </div>
+                <div class="qm-error" id="qm-error" hidden></div>
+                <div class="qm-list" id="qm-list"></div>
+                <div class="qm-foot">
+                    <div class="qm-foot-left">
+                        <button type="button" class="btn btn-secondary btn-sm" id="qm-import-btn">Import another JSON…</button>
+                    </div>
+                    <div class="qm-foot-right">
+                        <button type="button" class="btn btn-ghost btn-sm" id="qm-clear-btn">Clear queue</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
     </section>
 
     <!-- ───────────── Remix tab ───────────── -->
@@ -1235,12 +1528,14 @@
                 </ul>
 
                 <div class="help-tip">
-                    <b>The Shimmer card takes a moment the first time.</b> Its
-                    spectral de-noise reads the whole song once, the first time the
-                    card is on for a song. That takes about 50 seconds for a
-                    3-minute song. The preview status line at the bottom shows how
-                    far it has got. After that, the preview is quick, even when you
-                    change the Amount.
+                    <b>Shimmer vs. High Sheen &mdash; two distinct ranges.</b>
+                    <b>Shimmer (1&ndash;4.5 kHz)</b> cleans the swirly, breathy metallic
+                    &ldquo;shhh&rdquo; wash inside vocals, guitars, and stereo sides.
+                    <b>High Sheen (5&ndash;12.5 kHz)</b> cleans glassy high-end cymbal fizz
+                    and top-end sizzle. Both run fast by default; only High Sheen&rsquo;s
+                    optional <b>Flicker (Neural model)</b> mode needs a one-time ~50 second
+                    prepare pass per song. Use <b>Gentle</b>, <b>Strong</b>, or <b>Heavy</b>
+                    (plus the fine Amount slider) to dial each one in by ear.
                 </div>
 
                 <h4 class="help-section-head">Every card, and the fix it runs</h4>
@@ -1298,14 +1593,24 @@
                 <h4 class="help-section-head">I still hear the problem after cleaning</h4>
 
                 <div class="help-card">
-                    <h4>A fizzy, flickering hiss on the cymbals and vocals</h4>
-                    <p><b>What is happening:</b> this is the fizz AI music tools
-                    leave in the top end, often called Suno hash.</p>
-                    <p><b>Fix:</b> turn on the <b>Shimmer</b> card. It runs the
-                    spectral de-noise. If fizz is left, raise its <b>Amount</b> while
-                    the Removed track still holds only hiss. This fix is new in 2.0
-                    and still being tested; on some songs it takes out less than you
-                    want.</p>
+                    <h4>A swirly, metallic &ldquo;shhh&rdquo; wash in the vocals or mids</h4>
+                    <p><b>What is happening:</b> neural audio generators often leave a
+                    continuous, phase-incoherent metallic wash in 1&ndash;4.5 kHz right
+                    where human ears are most sensitive.</p>
+                    <p><b>Fix:</b> turn on the <b>Shimmer</b> card and compare
+                    <b>Gentle</b>, <b>Strong</b>, and <b>Heavy</b>. Press <b>3</b>
+                    (Removed) to verify it is catching only the metallic &ldquo;shhh&rdquo;
+                    spray while keeping singing vocals and drum attacks intact.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>A glassy, fizzy sizzle on the cymbals and top end</h4>
+                    <p><b>What is happening:</b> this is the glassy fizz or flickering hiss
+                    AI music tools leave in the top end (5&ndash;12.5 kHz).</p>
+                    <p><b>Fix:</b> turn on the <b>High Sheen</b> card. Its default
+                    <b>Metallic sheen (Fast)</b> mode runs in seconds; switch
+                    <b>Works on</b> to <b>Flicker (Neural model)</b> or <b>Sheen + Flicker</b>
+                    for stubborn high-frequency chatter.</p>
                 </div>
 
                 <div class="help-card">
@@ -1435,17 +1740,18 @@
                     <h4>Cymbals lost their sparkle</h4>
                     <p><b>What is happening:</b> cymbals share the top end with the
                     fizz, so a deep cut can take some of their shine.</p>
-                    <p><b>Fix:</b> lower the <b>Amount</b> on <b>Shimmer</b>. With
-                    <b>Vocal grain</b> on, set its <b>Works on</b> to <b>Vocal
-                    only</b>, so it leaves the cymbals alone.</p>
+                    <p><b>Fix:</b> lower the <b>Amount</b> on <b>High Sheen</b> (try
+                    <b>Gentle</b>). With <b>Vocal grain</b> on, set its <b>Works on</b> to
+                    <b>Vocal only</b>, so it leaves the cymbals alone.</p>
                 </div>
 
                 <div class="help-card">
                     <h4>A warble, or an "underwater" sound, appeared</h4>
-                    <p><b>What is happening:</b> spectral de-noise can leave a watery
-                    sound when it cuts deep.</p>
-                    <p><b>Fix:</b> lower the <b>Amount</b> on <b>Shimmer</b>. Try
-                    halving it and listen again.</p>
+                    <p><b>What is happening:</b> deep spectral cleanup can leave a watery
+                    sound if pushed past what the track needs.</p>
+                    <p><b>Fix:</b> drop <b>Shimmer</b> or <b>High Sheen</b> down a tier
+                    (e.g. from <b>Heavy</b> to <b>Strong</b> or <b>Gentle</b>) and listen
+                    again.</p>
                 </div>
 
                 <div class="help-card">
@@ -1462,12 +1768,12 @@
                 <h4 class="help-section-head">Common questions</h4>
 
                 <div class="help-card">
-                    <h4>The preview takes a while after I turn on Shimmer</h4>
-                    <p>That is expected. The first time the <b>Shimmer</b> card is on
-                    for a song, its spectral de-noise reads the whole song once:
-                    about 50 seconds for a 3-minute song. The preview status line at
-                    the bottom shows how far it has got. After that, the preview is
-                    quick.</p>
+                    <h4>The preview takes a while after I turn on High Sheen (Neural Flicker)</h4>
+                    <p>That is expected only when <b>High Sheen</b> is switched to
+                    <b>Flicker (Neural model)</b> or <b>Sheen + Flicker</b>. The neural
+                    model reads the whole song once (~50 seconds for a 3-minute song).
+                    Both <b>Shimmer (1&ndash;4.5 kHz)</b> and <b>High Sheen</b>&rsquo;s
+                    default <b>Fast</b> mode prepare in a second or two.</p>
                 </div>
 
                 <div class="help-card">
@@ -1483,9 +1789,11 @@
                     <h4>Which card should I start with?</h4>
                     <p>Two ways to get there:</p>
                     <ol>
-                        <li>Click <b>Analyze</b> on the Master tab. Shimmer measures
-                        your track's loudness, tone and fixed tones, and marks what it
-                        found on the <b>What do you hear?</b> cards.</li>
+                        <li>In <b>AI Track</b> mode, <b>AI Sweep</b> runs automatically when
+                        you drop a song — checking metallic shimmer, vocal grain, sibilance,
+                        harshness, fixed tones, low-mid build-up, top-end air and loudness.
+                        Mild spots appear under <b>Worth a quick listen</b> with 1-click
+                        <b>Jump &amp; Try Fix</b>.</li>
                         <li>Use the <b>What do you hear?</b> tab in this Help and
                         answer a couple of questions about what you hear.</li>
                     </ol>
@@ -1731,6 +2039,7 @@
                     <div class="tp-seek" id="player-seek" role="slider" aria-label="Playback position"
                          aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" tabindex="0" title="Click or drag to seek">
                         <div class="tp-seek-track">
+                            <div class="tp-seek-buf" id="player-seek-buf" aria-hidden="true"></div>
                             <div class="tp-seek-loop" id="player-seek-loop" hidden></div>
                             <div class="tp-seek-fill" id="player-seek-fill"></div>
                             <div class="tp-seek-thumb" id="player-seek-thumb"></div>
@@ -1780,22 +2089,22 @@
                         <span class="track-key">1</span> Original
                     </button>
                     <button type="button" class="track-tab" data-track="processed" aria-disabled="true"
-                            data-title-ready="Hear the cleaned + mastered result (key: 2)"
-                            data-title-disabled="Not rendered yet. Click to turn on Live and hear the result on the loop, or run Clean & Master for the whole song (key: 2)"
-                            title="Not rendered yet. Click to turn on Live and hear the result on the loop, or run Clean & Master for the whole song (key: 2)">
+                            data-title-ready="Hear the cleaned + mastered result across the full song (key: 2)"
+                            data-title-disabled="Full-song live preview pre-buffers automatically — click to audition immediately (key: 2)"
+                            title="Full-song live preview pre-buffers automatically — click to audition immediately (key: 2)">
                         <span class="track-key">2</span> Processed
                     </button>
                     <button type="button" class="track-tab" data-track="removed" aria-disabled="true"
                             data-title-ready="Hear only what Shimmer stripped away — boosted for monitoring, never in your export. If you hear vocals, snare snap, or musical detail, turn that fix's Amount down. (key: 3)"
-                            data-title-disabled="Not rendered yet. Click to turn on Live and hear what Shimmer removed on the loop, or run Clean & Master for the whole song (key: 3)"
-                            title="Not rendered yet. Click to turn on Live and hear what Shimmer removed on the loop, or run Clean & Master for the whole song (key: 3)">
+                            data-title-disabled="Click to render and hear what Shimmer removed (key: 3)"
+                            title="Click to render and hear what Shimmer removed (key: 3)">
                         <span class="track-key">3</span> Removed <span class="hint">boosted</span>
                     </button>
                 </div>
             </div>
             <div class="bz-sub">
                 <label class="transport-check" title="Attenuate the louder track so you judge quality, not volume">
-                    <input type="checkbox" id="ab-loudness-match" checked>
+                    <input type="checkbox" id="ab-loudness-match">
                     <span>Loudness-matched A/B</span>
                     <span class="ab-match-note" id="ab-match-note"></span>
                 </label>
@@ -1815,7 +2124,7 @@
             </div>
             <div class="bz-sub">
                 <label class="transport-check" title="Attenuate the louder track so you judge the remix, not the volume difference — mastering makes the remix much louder than the original.">
-                    <input type="checkbox" id="remix-ab-match" checked>
+                    <input type="checkbox" id="remix-ab-match">
                     <span>Loudness-matched A/B</span>
                     <span class="ab-match-note" id="remix-ab-match-note"></span>
                 </label>
@@ -1826,28 +2135,29 @@
         <div class="bz-sep bz-sep-2"></div>
 
         <div class="bz bz-loop">
-            <div class="bz-label">Preview loop</div>
+            <div class="bz-label">Live audition</div>
             <div class="bz-owner" data-owner="single">
             <div class="bz-row player-preview-row" id="preview-bar">
-                <label class="preview-toggle-row" id="preview-toggle-row" title="Loop a short window and hear preset & slider edits instantly.">
-                    <input type="checkbox" id="preview-toggle">
-                    <span class="preview-toggle-label"><b>Live</b> · loop edits</span>
+                <label class="preview-toggle-row" id="preview-toggle-row" title="Stream the full processed song in the background, or switch to a short loop window.">
+                    <input type="checkbox" id="preview-toggle" checked>
+                    <span class="preview-toggle-label"><b>Live</b> · full song</span>
                 </label>
                 <div class="preview-controls" id="preview-controls" hidden>
                     <select id="preview-window" class="select preview-select"
-                            title="Length of the looped preview window">
-                        <option value="10">10 s</option>
-                        <option value="20" selected>20 s</option>
-                        <option value="30">30 s</option>
+                            title="Audition the whole song seamlessly, or lock to a short A/B loop window">
+                        <option value="full" selected>Full song</option>
+                        <option value="10">10 s loop</option>
+                        <option value="20">20 s loop</option>
+                        <option value="30">30 s loop</option>
                     </select>
                     <button type="button" class="btn btn-ghost preview-here-btn" id="preview-here-btn"
-                        title="Anchor the loop window at the current playhead">
+                        title="Anchor the loop window at the current playhead" hidden>
                         Set from playhead
                     </button>
                 </div>
             </div>
             <div class="bz-sub">
-                <div class="preview-explainer" id="preview-explainer">Turn on Live to loop the worst section and hear edits instantly.</div>
+                <div class="preview-explainer" id="preview-explainer">Full-song live preview streams automatically — seek anywhere or switch to a loop.</div>
                 <div class="preview-status" id="preview-status">Drop a file to start.</div>
             </div>
             </div>
@@ -1978,6 +2288,7 @@
             <div class="process-modal-fill" id="process-modal-fill"></div>
         </div>
         <div class="process-modal-pct" id="process-modal-pct" aria-live="polite">0%</div>
+        <button type="button" class="btn btn-ghost process-modal-cancel" id="process-modal-cancel" hidden title="Cancel this run (Esc)">Cancel</button>
         <div class="process-modal-error" id="process-modal-error" hidden></div>
         <button type="button" class="btn btn-ghost process-modal-close" id="process-modal-close" hidden>Close</button>
     </div>

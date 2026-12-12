@@ -75,6 +75,26 @@ def test_residual_naming_a_missing_arm_is_refused(bench):
                      residual_of=("a", "nope"))
 
 
+def test_residual_does_not_leak_untouched_song_from_level_matching(bench):
+    """When a cleanup arm removes high-band hiss, its LUFS drops slightly.
+    Level-matching turns the original down to match, so subtracting the two
+    *matched* arms leaks `(g_a - g_b) * entire_song` into residual.wav.
+    The residual must instead null the untouched band cleanly."""
+    import soundfile as sf
+    t = np.arange(SR * 3) / SR
+    body = 0.25 * np.stack([np.sin(2 * np.pi * 220 * t), np.sin(2 * np.pi * 220 * t)], 1)
+    hiss = 0.08 * np.stack([np.sin(2 * np.pi * 9000 * t), np.sin(2 * np.pi * 9000 * t)], 1)
+    abtest.build("t-null", "T", [("orig", body + hiss), ("clean", body)], SR,
+                 residual_of=("orig", "clean"))
+    res, _ = sf.read(os.path.join(bench, "t-null", "residual.wav"), always_2d=True)
+    # 220 Hz body was untouched and must cancel to numerical zero in the residual
+    spec = np.abs(np.fft.rfft(res[:, 0]))
+    freqs = np.fft.rfftfreq(len(res), 1.0 / SR)
+    e_body = float(np.max(spec[(freqs > 180) & (freqs < 260)]))
+    e_hiss = float(np.max(spec[(freqs > 8800) & (freqs < 9200)]))
+    assert e_body < e_hiss * 1e-4, f"untouched 220 Hz leaked into residual: {e_body} vs {e_hiss}"
+
+
 def test_manifest_serialises_as_json(bench):
     import json
     m = abtest.build("t-json", "T", [("a", _tone()), ("b", _tone(gain=.1))], SR)
