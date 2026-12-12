@@ -116,11 +116,14 @@ function message(kind, title, body, action) {
  * Returns { payload(), isOn(), mode(), setMode(m), refresh(), reset(),
  * setAmount(pct) }. isOn() is true while a reference track is in use.
  */
-export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
+export function initReferenceMatch({ getSessionId, basePayload, onChange,
+                                     onReferenceChange = () => {},
+                                     onMatchRefLoudness = () => {} }) {
     const $ = (id) => document.getElementById(id);
     const els = {
         standard: $('tt-standard'), builtin: $('tt-builtin'), reference: $('tt-reference'), input: $('ref-file-input'),
         box: $('ref-box'), name: $('ref-name'), meta: $('ref-meta'), remove: $('ref-remove'),
+        lufsRow: $('ref-lufs-row'), lufsTxt: $('ref-lufs-txt'), matchLufsBtn: $('ref-match-lufs-btn'),
         msgs: $('ref-msgs'), verdict: $('ref-verdict'), chart: $('ref-chart'),
         matchField: $('tone-match-field'), amountField: $('ref-amount-field'),
         amount: $('ref-amount'), amountVal: $('ref-amount-val'), hint: $('ref-amount-hint'),
@@ -171,6 +174,17 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
         const rate = i.cutoff_hz ? `stops at ${Math.round(i.cutoff_hz / 1000)} kHz`
             : `${(i.sample_rate / 1000).toFixed(1).replace(/\.0$/, '')} kHz`;
         els.meta.textContent = `${mmss(i.duration_s)} · ${i.format} · ${rate}`;
+        if (els.lufsRow && els.lufsTxt && els.matchLufsBtn) {
+            const hasLufs = typeof i.lufs_i === 'number' && Number.isFinite(i.lufs_i);
+            els.lufsRow.hidden = !hasLufs;
+            if (hasLufs) {
+                const stBit = (typeof i.short_term_max_lufs === 'number' && Number.isFinite(i.short_term_max_lufs))
+                    ? ` · Chorus ${minus(i.short_term_max_lufs.toFixed(1))}`
+                    : '';
+                els.lufsTxt.textContent = `Ref ${minus(i.lufs_i.toFixed(1))} LUFS${stBit}`;
+                els.matchLufsBtn.textContent = `Match ${minus(i.lufs_i.toFixed(1))} LUFS`;
+            }
+        }
     }
 
     function drawView() {
@@ -241,7 +255,13 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
             st.note = `Could not load that file: ${e.message}`;
         }
         sync();
-        if (st.on) { refresh(0); onChange(); }
+        if (st.on) {
+            onReferenceChange(st.info);
+            refresh(0);
+            onChange();
+        } else {
+            onReferenceChange(null);
+        }
     }
 
     function pick(mode) {
@@ -275,10 +295,19 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
         st.on = false;
         st.info = null;
         st.view = null;
+        if (els.lufsRow) els.lufsRow.hidden = true;
+        onReferenceChange(null);
         sync();
         onChange();
         if (sid) { try { await fetch(`/api/reference/${sid}`, { method: 'DELETE' }); } catch (_) { /* gone */ } }
     });
+    if (els.matchLufsBtn) {
+        els.matchLufsBtn.addEventListener('click', () => {
+            if (st.info && typeof st.info.lufs_i === 'number' && Number.isFinite(st.info.lufs_i)) {
+                onMatchRefLoudness(st.info.lufs_i);
+            }
+        });
+    }
     els.amount.addEventListener('input', () => {
         els.amountVal.textContent = `${amount()}%`;
         els.hint.classList.toggle('over', amount() > 50);
@@ -299,6 +328,8 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
         st.mode = m;
         if (m === 'builtin') st.style = 'transparent';
         else if (st.style === 'transparent' || st.style === 'reference') st.style = 'standard';
+        if (els.lufsRow) els.lufsRow.hidden = true;
+        onReferenceChange(null);
         sync();
     };
     api.setStyle = (key, { notify = false } = {}) => {
@@ -332,6 +363,8 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange }) {
         }
         const chk = document.getElementById('ref-dynamics-chk');
         if (chk) chk.checked = false;
+        if (els.lufsRow) els.lufsRow.hidden = true;
+        onReferenceChange(null);
         sync();
     };
     api.setAmount = (pct) => {

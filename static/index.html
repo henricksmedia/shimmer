@@ -745,6 +745,11 @@
                                     <div class="rm-file-txt"><b id="ref-name"></b><span id="ref-meta"></span></div>
                                     <button type="button" class="btn btn-ghost btn-sm" id="ref-remove" title="Remove reference track">Remove</button>
                                 </div>
+                                <div class="rm-lufs-row" id="ref-lufs-row" hidden>
+                                    <span id="ref-lufs-txt"></span>
+                                    <button type="button" class="btn btn-secondary btn-sm" id="ref-match-lufs-btn"
+                                            title="Set your Loudness target directly to this reference track's integrated LUFS">Match Ref LUFS</button>
+                                </div>
                                 <div id="ref-msgs"></div>
                                 <div class="rm-verdict" id="ref-verdict"></div>
                                 <svg class="rm-chart" id="ref-chart" viewBox="0 0 280 174" role="img" aria-label="Tone chart: your song, reference, and EQ Shimmer applies"></svg>
@@ -822,6 +827,30 @@
                         <div>
                             <label class="label" for="master-target" style="margin-top:0;">Loudness target</label>
                             <select id="master-target" class="select"></select>
+                            <!-- Custom LUFS Fine Slider + Genre Range Guide -->
+                            <div class="cl-box" id="custom-lufs-box">
+                                <div class="cl-head">
+                                    <label for="custom-lufs-range">Fine target</label>
+                                    <span class="cl-val" id="custom-lufs-val">&minus;9.0 LUFS</span>
+                                </div>
+                                <input id="custom-lufs-range" type="range" min="-16" max="-6" step="0.5" value="-9"
+                                       aria-label="Custom loudness target in LUFS">
+                                <div class="cl-genres" id="custom-lufs-genres" role="group" aria-label="Genre loudness ranges">
+                                    <button type="button" class="cl-genre" data-lufs="-11" title="Pop &amp; Rock safe range: −13 to −10 LUFS">Pop / Rock <span>&minus;13 to &minus;10</span></button>
+                                    <button type="button" class="cl-genre" data-lufs="-9" title="Hip-Hop safe range: −10 to −8 LUFS">Hip-Hop <span>&minus;10 to &minus;8</span></button>
+                                    <button type="button" class="cl-genre" data-lufs="-7.5" title="EDM / Club safe range: −8 to −6 LUFS">EDM <span>&minus;8 to &minus;6</span></button>
+                                </div>
+                            </div>
+                            <!-- Live Loudness Health & Sub-Bass Headroom Readout -->
+                            <div class="lh-card" id="loudness-health" hidden role="status" aria-live="polite">
+                                <div class="lh-top">
+                                    <span class="lh-badge" id="lh-badge">Punchy</span>
+                                    <span class="lh-metrics" id="lh-metrics"></span>
+                                </div>
+                                <div class="lh-note" id="lh-note"></div>
+                                <button type="button" class="btn btn-secondary btn-sm lh-sub-btn" id="lh-tighten-sub-btn" hidden
+                                        title="Add a clean 35 Hz high-pass filter in Parametric EQ to free up limiter headroom">Tighten Sub (35 Hz)</button>
+                            </div>
                         </div>
 
                         <!-- Real 7-codec Export Format (ceilings populated dynamically from /api/rules) -->
@@ -2049,7 +2078,7 @@
                 </div>
                 <span class="player-time" id="player-time" hidden aria-live="off">0:00 / 0:00</span>
             </div>
-            <div class="bz-sub tp-hint">Space play · ←/→ skip 5 s · 1 2 3 switch track</div>
+            <div class="bz-sub tp-hint">Space play · ←/→ skip 5 s · 1 2 3 switch track (4 Reference when loaded)</div>
             </div>
             <!-- Remix tab: the same transport, driving the A/B loop player. -->
             <div class="bz-owner" data-owner="remix">
@@ -2099,6 +2128,10 @@
                             data-title-disabled="Click to render and hear what Shimmer removed (key: 3)"
                             title="Click to render and hear what Shimmer removed (key: 3)">
                         <span class="track-key">3</span> Removed <span class="hint">boosted</span>
+                    </button>
+                    <button type="button" class="track-tab" id="ref-track-tab" data-track="reference" hidden
+                            title="Listen to your loaded reference track to compare against your master (key: 4)">
+                        <span class="track-key">4</span> Reference
                     </button>
                 </div>
             </div>

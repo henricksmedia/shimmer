@@ -363,6 +363,8 @@ async def reference_upload(session_id: str = Form(...),
         raise HTTPException(400, f"Could not decode '{name}': {e}")
     x = clamp_samples_for_preview(x, sr)
     cut = await loop.run_in_executor(None, core.estimate_cutoff_hz, x, sr)
+    ref_lufs = await loop.run_in_executor(None, core.meters.loudness, x, sr)
+    ref_st = await loop.run_in_executor(None, core.meters.short_term_max_lufs, x, sr)
     sess.reference = core.Source.from_array(x, sr, path=path)
     sess.reference_info = {
         "name": name,
@@ -370,8 +372,20 @@ async def reference_upload(session_id: str = Form(...),
         "sample_rate": sr,
         "format": Path(name).suffix.lstrip(".").upper() or "?",
         "cutoff_hz": cut.get("cutoff_hz"),
+        "lufs_i": round(float(ref_lufs), 1) if np.isfinite(ref_lufs) else None,
+        "short_term_max_lufs": round(float(ref_st), 1) if np.isfinite(ref_st) else None,
     }
     return JSONResponse(_json_safe({"session_id": sess.id, "reference": sess.reference_info}))
+
+
+@router.get("/api/reference-audio/{session_id}")
+async def reference_audio(session_id: str) -> FileResponse:
+    """Stream the session's loaded reference track for live Key-4 A/B audition."""
+    sess = SESSIONS.get(session_id)
+    ref = getattr(sess, "reference", None) if sess is not None else None
+    if ref is None or not ref.path or not os.path.isfile(ref.path):
+        raise HTTPException(404, "No reference track loaded for this session")
+    return FileResponse(ref.path, filename=sess.reference_info.get("name") or os.path.basename(ref.path))
 
 
 @router.delete("/api/reference/{session_id}")

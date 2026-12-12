@@ -442,7 +442,8 @@ def _whole_key(s: Settings, sr: int, plan: List[notch.Notch], what: str,
 def _gain_key(s: Settings, sr: int, plan: List[notch.Notch],
               reference: Optional[Source] = None) -> Tuple:
     """The mastering gain also depends on the target and the ceiling."""
-    return _whole_key(s, sr, plan, "master_gain", reference) + (s.loudness_target, s.format)
+    return _whole_key(s, sr, plan, "master_gain", reference) + (
+        s.loudness_target, s.custom_lufs, s.format)
 
 
 def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
@@ -533,38 +534,80 @@ def _standard_plan(source: Source, sr: int, s: Settings, plan: List[notch.Notch]
 # which take a little back (0.02-0.32 LU on real songs, docs/CHAIN-AUDIT.md
 # section 4), and corrected up to this many times, until within LOUDNESS_TOL.
 # One pass lands within a few hundredths of a LU on real songs.
-LOUDNESS_PASSES = 1
+LOUDNESS_PASSES = 2
 LOUDNESS_TOL_LU = 0.05
 
 
-def _level(y: np.ndarray, sr: int, ceiling_dbtp: float, gain_db: float):
-    """Mastering's level stage: the gain, the peak shaper, the limiter."""
+def _level(y: np.ndarray, sr: int, ceiling_dbtp: float, gain_db: float,
+           offset: int = 0):
+    """Mastering's level stage: static gain, sustained leveler, 4x soft peak
+    shaper, and program-dependent dual-release true-peak limiter."""
     y = np.asarray(y, dtype=np.float64) * 10.0 ** (gain_db / 20.0)
+    y, leveler = limiter.sustained_leveler(y, sr, ceiling_dbtp, offset=offset)
     y, shaper = limiter.soft_peak_shaper(y, ceiling_dbtp)
-    y, lim = limiter.true_peak_limiter(y, sr, ceiling_dbtp)
-    return y, shaper, lim
+    y, lim = limiter.true_peak_limiter(y, sr, ceiling_dbtp, offset=offset)
+    return y, leveler, shaper, lim
+
+
+def _sub_excess_db(x: np.ndarray, sr: int) -> float:
+    """25-60 Hz sub-bass energy relative to 80-250 Hz musical bass body (dB)."""
+    from scipy.signal import butter, sosfilt
+    if sr < 8000 or x.shape[0] < int(0.4 * sr):
+        return -10.0
+    m = 0.5 * (x[:, 0] + x[:, 1]) if x.ndim > 1 and x.shape[1] >= 2 else x.reshape(-1)
+    m = m.astype(np.float64, copy=False)
+    s_sub = butter(4, [25.0, 60.0], btype="bandpass", fs=sr, output="sos")
+    s_body = butter(4, [80.0, 250.0], btype="bandpass", fs=sr, output="sos")
+    e_sub = float(np.mean(sosfilt(s_sub, m) ** 2)) + 1e-18
+    e_body = float(np.mean(sosfilt(s_body, m) ** 2)) + 1e-18
+    return round(float(10.0 * np.log10(e_sub / e_body)), 1)
 
 
 def _whole_song_gain(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                      reference: Optional[Source] = None) -> Tuple[float, float]:
     """(loudness before mastering, gain to the target), for the whole song.
     The gain is the one that lands the finished song on the target, after
-    the shaper and the limiter."""
-    target = catalog.loudness_target(s.loudness_target).lufs
+    the sustained leveler, shaper, and limiter. Also caches whole-song
+    loudness health metrics on the Source for instant UI feedback."""
+    target = s.effective_target_lufs()
     ceiling = catalog.output_format(s.format).ceiling_dbtp
+    health_key = _gain_key(s, sr, plan, reference) + ("health",)
 
     def make() -> Tuple[float, float]:
         y = _whole_prelevel(source, sr, s, plan, reference)
         lufs = source._remember(_whole_key(s, sr, plan, "premaster_lufs", reference),
                                 lambda: meters.loudness(y, sr))
+        sub_db = source._remember(_whole_key(s, sr, plan, "sub_excess_db", reference),
+                                  lambda: _sub_excess_db(y, sr))
         gain = loudness.gain_to_target(lufs, target)
-        if gain == 0.0:
-            return lufs, gain
-        for _ in range(LOUDNESS_PASSES):
-            miss = target - meters.loudness(_level(y, sr, ceiling, gain)[0], sr)
-            if not np.isfinite(miss) or abs(miss) < LOUDNESS_TOL_LU:
-                break
-            gain += float(miss)
+        leveled = None
+        lev_rep = {"max_gain_reduction_db": 0.0}
+        sh_rep = {"shaped_ratio": 0.0, "max_gain_reduction_db": 0.0}
+        lim_rep = {"max_gain_reduction_db": 0.0}
+        if gain != 0.0:
+            for _ in range(LOUDNESS_PASSES):
+                leveled, lev_rep, sh_rep, lim_rep = _level(y, sr, ceiling, gain, offset=0)
+                got_lufs = meters.loudness(leveled, sr)
+                miss = target - got_lufs
+                if not np.isfinite(miss) or abs(miss) < LOUDNESS_TOL_LU:
+                    break
+                gain += float(miss)
+            else:
+                leveled, lev_rep, sh_rep, lim_rep = _level(y, sr, ceiling, gain, offset=0)
+        if leveled is None:
+            leveled, lev_rep, sh_rep, lim_rep = _level(y, sr, ceiling, gain, offset=0)
+        out_lufs = meters.loudness(leveled, sr)
+        out_st = meters.short_term_max_lufs(leveled, sr)
+        out_tp = meters.true_peak_db(leveled, sr)
+        health = meters.loudness_health(
+            out_lufs, out_st, out_tp,
+            leveler_gr_db=lev_rep.get("max_gain_reduction_db", 0.0),
+            shaper_gr_db=sh_rep.get("max_gain_reduction_db", 0.0),
+            limiter_gr_db=lim_rep.get("max_gain_reduction_db", 0.0),
+        )
+        health["sub_excess_db"] = sub_db
+        health["sub_heavy"] = bool(sub_db >= 3.5)
+        source._remember(health_key, lambda: health)
         return lufs, float(gain)
     return source._remember(_gain_key(s, sr, plan, reference), make)
 
@@ -619,7 +662,7 @@ def known_gain(source: Source, settings: Optional[Settings] = None, *,
         lufs = source._cache.get(_whole_key(s, sr, plan, "premaster_lufs", reference))
         if lufs is None:
             return None
-        return float(loudness.gain_to_target(lufs, catalog.loudness_target(s.loudness_target).lufs))
+        return float(loudness.gain_to_target(lufs, s.effective_target_lufs()))
     g = source._cache.get(_whole_key(s, sr, plan, "preserve_gain"))
     return None if g is None else float(20.0 * np.log10(g))
 
@@ -698,6 +741,11 @@ def reference_view(source: Source, reference: Source,
     ratio = ref_p / max(song_p, 1e-6)
     differs = ("more" if ratio >= PERC_RATIO_WARN
                else "less" if ratio <= 1.0 / PERC_RATIO_WARN else None)
+    ref_lufs = reference._remember(
+        ("reference_lufs",),
+        lambda: (meters.loudness(reference.audio, reference.sr),
+                 meters.short_term_max_lufs(reference.audio, reference.sr)),
+    )
     return {
         "freqs_hz": [float(f) for f in REF_FREQS],
         "song_db": [round(float(v), 2) for v in tone.reference_shape(x, sr)],
@@ -710,6 +758,8 @@ def reference_view(source: Source, reference: Source,
         "reference_cutoff_hz": ref_cut,
         "matched_up_to_hz": 0.9 * float(ref_cut) if ref_cut else None,
         "percussive": {"song": round(song_p, 3), "reference": round(ref_p, 3), "differs": differs},
+        "reference_lufs": round(float(ref_lufs[0]), 1) if np.isfinite(ref_lufs[0]) else None,
+        "reference_short_term_max_lufs": round(float(ref_lufs[1]), 1) if np.isfinite(ref_lufs[1]) else None,
     }
 
 
@@ -823,9 +873,10 @@ def render(source: Source, settings: Optional[Settings] = None,
     # 4. Level. The whole-song gain comes first: working it out also works
     # out Standard's plan (3b), which is then kept.
     if s.mastering:
+        eff_target = s.effective_target_lufs()
         if gain_db is None:
             before, gain = _whole_song_gain(source, sr, s, plan, reference)
-            aim = f"{catalog.loudness_target(s.loudness_target).lufs:g} LUFS"
+            aim = f"{eff_target:g} LUFS"
         else:
             before, gain = None, float(gain_db)
             aim = f"the album's gain, {gain:+.1f} dB"
@@ -840,15 +891,20 @@ def render(source: Source, settings: Optional[Settings] = None,
         _frac(progress, 0.86)
         _stage(progress, "master", "Loudness and peaks",
                f"{aim}, {fmt.ceiling_dbtp:g} dBTP ceiling")
-        y, shaper, lim = _level(y, sr, fmt.ceiling_dbtp, gain)
+        y, leveler, shaper, lim = _level(y, sr, fmt.ceiling_dbtp, gain, offset=a)
+        health = source._cache.get(_gain_key(s, sr, plan, reference) + ("health",))
         report["mastering"].update({
-            "target_lufs": catalog.loudness_target(s.loudness_target).lufs,
+            "target_lufs": eff_target,
+            "custom_lufs": s.custom_lufs,
             "loudness_before_lufs": before,
             "gain_db": gain,
             "album_gain": gain_db is not None,
             "ceiling_dbtp": fmt.ceiling_dbtp,
             "shaped_ratio": shaper["shaped_ratio"],
+            "leveler_gain_reduction_db": leveler["max_gain_reduction_db"],
+            "shaper_gain_reduction_db": shaper["max_gain_reduction_db"],
             "limiter_gain_reduction_db": lim["max_gain_reduction_db"],
+            "health": health,
         })
     elif s.preserve_volume and y is not seg:
         g = _preserve_gain(source, sr, s, plan)

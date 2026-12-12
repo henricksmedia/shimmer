@@ -5,6 +5,26 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **Dual-Stage Program-Dependent True-Peak Limiter.** A smooth sustained
+  leveler ahead of the 4× soft peak shaper prevents sustained bass and dense
+  choruses from distorting into the clipper (+16 dB cleaner bass+vocal THD/IMD
+  under heavy push), paired with a dual-release (fast transient + smooth
+  sustained) 8× true-peak brickwall limiter.
+- **Custom LUFS slider (`−16` to `−6 LUFS`) & Genre Loudness Ranges.** Fine-tune
+  any exact loudness target alongside one-click **Pop / Rock (`−13` to `−10`)**,
+  **Hip-Hop (`−10` to `−8`)**, and **EDM (`−8` to `−6`)** range guides.
+- **Live Loudness Health & Sub-Bass Headroom Guard.** Zone 3 now displays
+  loudest-chorus loudness (`LUFS-S max`), total peak reduction, dynamic punch
+  (`PLR`), and a green/amber/red **Punchy / Pushed / Crushed** badge — plus a
+  one-click **Tighten Sub (`35 Hz`)** move when bloated sub-bass (`25–60 Hz`)
+  is eating limiter headroom.
+- **Live `Key 4 — Reference` A/B + Match Reference Loudness.** Loading a
+  reference track now displays its integrated and chorus LUFS with a one-click
+  **Match Ref LUFS** button and unlocks **Key `4` (Reference)** on the player
+  deck to flip directly between your master and your reference track.
+
 ## [2.4.0] — 2026-12-11
 
 ### Added

@@ -82,6 +82,7 @@ class Settings:
     auto: bool = True
     mastering: bool = True
     loudness_target: str = catalog.DEFAULT_LOUDNESS
+    custom_lufs: Optional[float] = None
     format: str = catalog.DEFAULT_FORMAT
     eq_enabled: bool = False
     eq_bands: Tuple[EqBand, ...] = ()
@@ -102,6 +103,13 @@ class Settings:
                       for k, v in dict(self.fixes or {}).items() if k in catalog.CARD_KEYS}
         if self.loudness_target not in {t.key for t in catalog.LOUDNESS_TARGETS}:
             self.loudness_target = catalog.DEFAULT_LOUDNESS
+        if self.custom_lufs is not None:
+            try:
+                v = float(self.custom_lufs)
+                lim = catalog.LOUDNESS_LIMITS
+                self.custom_lufs = round(_clamp(v, lim["min_lufs"], lim["max_lufs"]), 1)
+            except (TypeError, ValueError):
+                self.custom_lufs = None
         try:
             self.format = catalog.output_format(self.format).key
         except KeyError:
@@ -155,8 +163,14 @@ class Settings:
     def replace(self, **changes: Any) -> "Settings":
         return dataclasses.replace(self, **changes)
 
+    def effective_target_lufs(self) -> float:
+        """The LUFS target mastering aims for: custom_lufs if set, else the preset card's."""
+        if self.custom_lufs is not None:
+            return float(self.custom_lufs)
+        return float(catalog.loudness_target(self.loudness_target).lufs)
+
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        out: Dict[str, Any] = {
             "fixes": dict(self.fixes),
             "auto": self.auto,
             "mastering": self.mastering,
@@ -174,6 +188,9 @@ class Settings:
             "reference_dynamics": self.reference_dynamics,
             "fix_modes": dict(self.fix_modes),
         }
+        if self.custom_lufs is not None:
+            out["custom_lufs"] = self.custom_lufs
+        return out
 
     @classmethod
     def from_dict(cls, d: Optional[Mapping[str, Any]]) -> "Settings":
@@ -185,6 +202,7 @@ class Settings:
             auto=d.get("auto", default.auto),
             mastering=d.get("mastering", default.mastering),
             loudness_target=d.get("loudness_target", default.loudness_target),
+            custom_lufs=d.get("custom_lufs"),
             format=d.get("format", default.format),
             eq_enabled=eq.get("enabled", False),
             eq_bands=tuple(eq.get("bands") or ()),

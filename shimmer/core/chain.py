@@ -688,14 +688,15 @@ def _master(s: Settings, fmt: catalog.Format, changed: bool,
     gain = None if gain_db is None else f"{_signed(gain_db)} dB"
     if s.mastering:
         t = catalog.loudness_target(s.loudness_target)
-        lufs, ceil, cut = _num(t.lufs), _db1(fmt.ceiling_dbtp), _num(LOW_CUT_HZ)
+        t_label = "Custom" if s.custom_lufs is not None else t.label
+        lufs, ceil, cut = _num(s.effective_target_lufs()), _db1(fmt.ceiling_dbtp), _num(LOW_CUT_HZ)
         std = standard_on
         return _stage(
             "master", "Compression, loudness and limiter" if std else "Loudness and limiter",
             ("Holds the mix together, sets the release level and keeps peaks under the "
              "ceiling.") if std else "Sets the release level and keeps peaks under the ceiling.",
             on=True,
-            verdict=(f"On · {t.label}, {lufs} LUFS"
+            verdict=(f"On · {t_label}, {lufs} LUFS"
                      + ((f", {gain} gain" if gain_checked else f", about {gain} gain")
                         if gain else "") + f", ceiling {ceil} dBTP"),
             badges=([f"{gain} gain" if gain_checked else f"about {gain} gain"] if gain else [])
@@ -920,7 +921,8 @@ def describe_chain(settings: Optional[Settings] = None, *,
         f" · {len(noted_keys)} noted" if noted_keys else "")
     if s.mastering:
         t = catalog.loudness_target(s.loudness_target)
-        facts = [f"{t.label} · {_num(t.lufs)} LUFS", f"Ceiling {_db1(fmt.ceiling_dbtp)} dBTP",
+        t_label = "Custom" if s.custom_lufs is not None else t.label
+        facts = [f"{t_label} · {_num(s.effective_target_lufs())} LUFS", f"Ceiling {_db1(fmt.ceiling_dbtp)} dBTP",
                  fmt_chip, cards_chip]
     else:
         facts = ["Mastering off", f"Preserve volume {'on' if s.preserve_volume else 'off'}",

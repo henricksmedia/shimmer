@@ -248,15 +248,10 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
             btn.onclick = () => {
                 const pct = Number(btn.dataset.pct);
                 c.amount = pct;
-                rng.value = String(pct);
-                r.querySelector(`#val-${c.key}`).textContent = `${pct}%`;
                 c.by = 'you';
-                r.classList.remove('by-analyze');
-                const srcEl = r.querySelector('.fx-src');
-                if (srcEl) srcEl.textContent = 'by you';
-                syncTierBtns();
                 onUserEdit(c.key);
                 onChange();
+                render();
             };
         });
         rng.oninput = () => {
@@ -264,7 +259,7 @@ export async function initFaultPicker({ onChange = () => {}, onMasterCard = () =
             r.querySelector(`#val-${c.key}`).textContent = `${c.amount}%`;
             syncTierBtns();
         };
-        rng.onchange = () => { c.by = 'you'; onUserEdit(c.key); onChange(); };
+        rng.onchange = () => { c.by = 'you'; onUserEdit(c.key); onChange(); render(); };
         return r;
     }
 

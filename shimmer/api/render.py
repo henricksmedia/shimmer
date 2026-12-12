@@ -111,6 +111,15 @@ def settings_from_request(params: Optional[Dict[str, Any]], *, output_format: Op
             changes["master_style"] = raw_style.strip().lower()
     if "reference_dynamics" in master:
         changes["reference_dynamics"] = bool(master["reference_dynamics"])
+    if "custom_lufs" in master:
+        raw_cl = master.get("custom_lufs")
+        if raw_cl is None or raw_cl == "":
+            changes["custom_lufs"] = None
+        else:
+            try:
+                changes["custom_lufs"] = float(raw_cl)
+            except (TypeError, ValueError):
+                pass
     repair = p.get("repair")
     if isinstance(repair, dict) and repair.get("enabled") is False:
         # 1.x "static repair off": no Fixed tones, found or chosen.
@@ -325,6 +334,7 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
             "intensity": s.intensity,
             "tilt": s.tilt,
             "target": s.loudness_target,
+            "custom_lufs": s.custom_lufs,
             "reference_dynamics": bool(s.reference_dynamics),
         },
         "eq": {
@@ -490,6 +500,9 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
             "before": before, "after": after,
             "limiter": {"max_gain_reduction_db": m["limiter_gain_reduction_db"]},
             "limiter_gain_reduction": m["limiter_gain_reduction_db"],
+            "leveler_gain_reduction": m.get("leveler_gain_reduction_db", 0.0),
+            "shaper_gain_reduction": m.get("shaper_gain_reduction_db", 0.0),
+            "health": m.get("health"),
             "estimated_true_peak": after["true_peak_dbtp"],
             "ab_match_gain_db": (before["lufs_i"] - after["lufs_i"])
             if before["lufs_i"] is not None and after["lufs_i"] is not None else 0.0,
@@ -839,7 +852,7 @@ async def preview(payload: Dict[str, Any]) -> Response:
     m_rep = rendered.report.get("mastering", {})
     whole_proc_lufs = _finite(m_rep.get("target_lufs")) if m_rep.get("enabled") else None
 
-    meta = json.dumps({
+    meta = json.dumps(_json_safe({
         "duration_s": rendered.audio.shape[0] / rendered.sr,
         "sample_rate": rendered.sr,
         "render_ms": int((time.time() - t0) * 1000),
@@ -849,7 +862,8 @@ async def preview(payload: Dict[str, Any]) -> Response:
         "lufs_processed": _slice_loudness_db(rendered.audio, rendered.sr),
         "whole_lufs_original": raw_lufs,
         "whole_lufs_processed": whole_proc_lufs,
-    }).encode("utf-8")
+        "loudness_health": m_rep.get("health"),
+    })).encode("utf-8")
     processed = core.wav_bytes(rendered.audio, rendered.sr)
     removed = (core.wav_bytes(np.clip(rendered.removed, -1.0, 1.0), rendered.sr)
                if include_removed and rendered.removed is not None else b"")

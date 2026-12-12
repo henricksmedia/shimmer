@@ -42,11 +42,14 @@ export async function initLoudnessCards(select) {
     select.insertAdjacentElement('beforebegin', box);
 
     let shown = null;
+    let shownCustom = null;
     function render() {
         shown = select.value;
+        shownCustom = select.dataset.custom || '';
+        const isCustom = shownCustom === '1';
         box.innerHTML = '';
         rules.loudness_targets.forEach((t) => {
-            const on = select.value === t.key;
+            const on = !isCustom && select.value === t.key;
             const b = document.createElement('button');
             b.type = 'button';
             b.className = 'loud-card' + (on ? ' on' : '');
@@ -56,7 +59,9 @@ export async function initLoudnessCards(select) {
             b.innerHTML = `<span class="t">${t.label}${t.default ? '<span class="def">DEFAULT</span>' : ''}</span>
                 <span class="v">${String(t.lufs).replace('-', '−')} LUFS</span><span class="d">${t.sublabel}</span>`;
             b.onclick = () => {
-                if (select.value !== t.key) {
+                const wasCustom = select.dataset.custom === '1';
+                delete select.dataset.custom;
+                if (select.value !== t.key || wasCustom) {
                     select.value = t.key;
                     select.dispatchEvent(new Event('change', { bubbles: true }));
                 }
@@ -66,8 +71,11 @@ export async function initLoudnessCards(select) {
         });
     }
     select.addEventListener('change', render);
+    select.addEventListener('loudness-custom-sync', render);
     // Saved settings are restored by setting the value with no event, so
     // the cards also follow the value when it changes quietly.
-    setInterval(() => { if (select.value !== shown) render(); }, 400);
+    setInterval(() => {
+        if (select.value !== shown || (select.dataset.custom || '') !== shownCustom) render();
+    }, 250);
     render();
 }

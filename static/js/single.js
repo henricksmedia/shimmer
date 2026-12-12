@@ -332,10 +332,15 @@ export async function initSingleTab() {
         if (!currentFile) { dockStatus.hidden = true; return; }
         let tail = 'cleaning only';
         if (masterEnabled.checked) {
-            const opt = masterTarget.options[masterTarget.selectedIndex];
-            const t = opt ? opt.text : '';
-            const short = t.includes(')') ? t.slice(0, t.indexOf(')') + 1) : t;
-            tail = `master to ${short}`;
+            if (masterTarget && masterTarget.dataset.custom === '1' && masterTarget.dataset.customLufs) {
+                const v = Math.abs(Number(masterTarget.dataset.customLufs)).toFixed(1);
+                tail = `master to Custom (−${v} LUFS)`;
+            } else {
+                const opt = masterTarget.options[masterTarget.selectedIndex];
+                const t = opt ? opt.text : '';
+                const short = t.includes(')') ? t.slice(0, t.indexOf(')') + 1) : t;
+                tail = `master to ${short}`;
+            }
         }
         const fixes = fixesSummary();
         dockStatus.textContent = fixes ? `${fixes} · ${tail}` : tail;
@@ -792,6 +797,286 @@ export async function initSingleTab() {
         },
     });
 
+    // ── Custom LUFS, Loudness Health & Key-4 Reference A/B Deck ──────
+    const customLufsRange = $('custom-lufs-range');
+    const customLufsVal   = $('custom-lufs-val');
+    const customLufsGenres = $('custom-lufs-genres');
+    const lhCard          = $('loudness-health');
+    const lhBadge         = $('lh-badge');
+    const lhMetrics       = $('lh-metrics');
+    const lhNote          = $('lh-note');
+    const lhTightenSubBtn = $('lh-tighten-sub-btn');
+    const refTrackTab     = $('ref-track-tab');
+    let customLufs = null;
+
+    function effectiveTargetLufs() {
+        return customLufs != null ? customLufs : loudnessLufs(RULES, masterTarget.value);
+    }
+
+    function syncCustomLufsUI() {
+        const val = effectiveTargetLufs();
+        if (masterTarget) {
+            if (customLufs != null) {
+                masterTarget.dataset.custom = '1';
+                masterTarget.dataset.customLufs = String(customLufs);
+            } else {
+                delete masterTarget.dataset.custom;
+                delete masterTarget.dataset.customLufs;
+            }
+            masterTarget.dispatchEvent(new Event('loudness-custom-sync'));
+        }
+        if (customLufsRange) customLufsRange.value = String(Math.max(-16, Math.min(-6, val)));
+        if (customLufsVal) {
+            const num = Math.abs(val).toFixed(1);
+            customLufsVal.textContent = customLufs != null ? `Custom −${num} LUFS` : `−${num} LUFS`;
+        }
+        if (customLufsGenres) {
+            customLufsGenres.querySelectorAll('.cl-genre').forEach((btn) => {
+                const gl = Number(btn.dataset.lufs);
+                // Only highlight a genre pill when custom LUFS is active so a top preset
+                // card and a genre pill never appear doubly selected at the same time.
+                const inRange = customLufs != null && (
+                    (gl === -11 && val >= -13.1 && val <= -10.0)
+                    || (gl === -9 && val > -10.0 && val <= -8.0)
+                    || (gl === -7.5 && val > -8.0)
+                );
+                btn.classList.toggle('active', inRange);
+            });
+        }
+        if (player) player.setTargetLufs(val);
+        if (typeof refDeck !== 'undefined' && refDeck) refDeck.applyGain();
+        if (typeof studioBoard !== 'undefined' && studioBoard) studioBoard.sync();
+        if (typeof syncDockStatus === 'function') syncDockStatus();
+        if (typeof syncInspectorStates === 'function') syncInspectorStates();
+    }
+
+    function setCustomLufsValue(v, { notify = true } = {}) {
+        const clamped = Math.round(Math.max(-16, Math.min(-6, Number(v))) * 10) / 10;
+        if (!Number.isFinite(clamped)) return;
+        // Snap cleanly to a preset card if it matches exactly, else keep custom
+        const matchPreset = (RULES.loudness_targets || []).find((t) => Math.abs(t.lufs - clamped) < 0.05);
+        if (matchPreset) {
+            customLufs = null;
+            if (masterTarget.value !== matchPreset.key) masterTarget.value = matchPreset.key;
+        } else {
+            customLufs = clamped;
+        }
+        if (!masterEnabled.checked) {
+            masterEnabled.checked = true;
+            updateMasteringUI();
+        }
+        syncCustomLufsUI();
+        if (notify) {
+            pushSettings();
+            schedulePreviewRender();
+        }
+    }
+
+    function renderLoudnessHealth(health) {
+        if (!lhCard) return;
+        if (!health || !masterEnabled.checked) {
+            lhCard.hidden = true;
+            return;
+        }
+        const stress = health.stress || 'clean';
+        lhCard.dataset.stress = stress;
+        lhCard.hidden = false;
+        if (lhBadge) {
+            lhBadge.textContent = stress === 'crushed' ? 'Crushed'
+                : stress === 'pushed' ? 'Pushed' : 'Punchy';
+        }
+        const bits = [];
+        if (typeof health.short_term_max_lufs === 'number') {
+            bits.push(`Chorus −${Math.abs(health.short_term_max_lufs).toFixed(1)} LUFS`);
+        }
+        if (typeof health.total_peak_gr_db === 'number') {
+            bits.push(`${health.total_peak_gr_db.toFixed(1)} dB peak GR`);
+        }
+        if (typeof health.plr_db === 'number') {
+            bits.push(`PLR ${health.plr_db.toFixed(1)} dB`);
+        }
+        if (lhMetrics) lhMetrics.textContent = bits.join(' · ');
+        const subNote = health.sub_heavy
+            ? ` Heavy sub-bass (25–60 Hz is +${Number(health.sub_excess_db || 0).toFixed(1)} dB over bass body) may eat headroom.`
+            : '';
+        if (lhNote) lhNote.textContent = (health.stress_note || '') + subNote;
+        if (lhTightenSubBtn) {
+            const eq = eqPanel ? eqPanel.getPayload() : { enabled: false, bands: [] };
+            const hasSubCut = eq.enabled && (eq.bands || []).some(
+                (b) => b && b.enabled !== false && b.type === 'highpass' && Number(b.freq_hz) >= 30 && Number(b.freq_hz) <= 50
+            );
+            lhTightenSubBtn.hidden = hasSubCut || !(health.sub_heavy || stress === 'crushed');
+        }
+    }
+
+    if (customLufsRange) {
+        customLufsRange.addEventListener('input', () => {
+            const v = Number(customLufsRange.value);
+            customLufs = v;
+            syncCustomLufsUI();
+        });
+        customLufsRange.addEventListener('change', () => {
+            setCustomLufsValue(Number(customLufsRange.value), { notify: true });
+        });
+    }
+    if (customLufsGenres) {
+        customLufsGenres.querySelectorAll('.cl-genre').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                setCustomLufsValue(Number(btn.dataset.lufs), { notify: true });
+            });
+        });
+    }
+    if (lhTightenSubBtn) {
+        lhTightenSubBtn.addEventListener('click', () => {
+            if (!eqPanel) return;
+            const cur = eqPanel.getPayload();
+            const bands = Array.isArray(cur.bands) ? [...cur.bands] : [];
+            const already = bands.some((b) => b && b.type === 'highpass' && Number(b.freq_hz) >= 30 && Number(b.freq_hz) <= 50);
+            if (!already) {
+                bands.unshift({ type: 'highpass', freq_hz: 35, gain_db: 0, q: 0.707, enabled: true });
+            }
+            const next = { enabled: true, bands };
+            eqPanel.setPayload(next);
+            applyLiveEqPreview(next);
+            lhTightenSubBtn.hidden = true;
+            pushSettings();
+            schedulePreviewRender();
+        });
+    }
+
+    // Dedicated Key-4 Reference A/B audio deck (independent timeline from your song).
+    const refDeck = {
+        active: false,
+        loaded: false,
+        info: null,
+        audio: null,
+        ctx: null,
+        gainNode: null,
+        needsSeek: true,
+        ensureAudio() {
+            if (this.audio) return;
+            this.audio = new Audio();
+            this.audio.crossOrigin = 'anonymous';
+            this.audio.loop = true;
+            this.audio.addEventListener('loadedmetadata', () => {
+                if (this.needsSeek && Number.isFinite(this.audio.duration) && this.audio.duration > 10) {
+                    this.audio.currentTime = Math.min(this.audio.duration * 0.30, 45);
+                    this.needsSeek = false;
+                }
+            });
+            const syncPlayBtn = () => {
+                if (!this.active) return;
+                const pBtn = $('player-play');
+                if (pBtn) pBtn.textContent = this.audio.paused ? '▶' : '⏸';
+            };
+            this.audio.addEventListener('play', syncPlayBtn);
+            this.audio.addEventListener('pause', syncPlayBtn);
+        },
+        applyGain() {
+            if (!this.audio) return;
+            let db = 0;
+            if (abLoudnessMatch && abLoudnessMatch.checked && this.info && typeof this.info.lufs_i === 'number') {
+                const target = effectiveTargetLufs();
+                const diff = this.info.lufs_i - target;
+                // Attenuate louder reference to match your master (never clip > 0 dB)
+                if (diff > 0.1) db = -Math.min(12, diff);
+            }
+            const lin = Math.pow(10, db / 20);
+            if (this.gainNode) this.gainNode.gain.value = lin;
+            else this.audio.volume = Math.max(0, Math.min(1, lin));
+        },
+        load(info) {
+            if (!info || !previewState.sessionId) { this.clear(); return; }
+            this.ensureAudio();
+            this.info = info;
+            this.loaded = true;
+            this.needsSeek = true;
+            this.audio.pause();
+            this.audio.src = `/api/reference-audio/${encodeURIComponent(previewState.sessionId)}?t=${Date.now()}`;
+            this.audio.load();
+            if (refTrackTab) {
+                refTrackTab.hidden = false;
+                refTrackTab.title = `Listen to reference: ${info.name} (key: 4)`;
+            }
+            this.applyGain();
+        },
+        clear() {
+            this.deactivate();
+            this.loaded = false;
+            this.info = null;
+            if (this.audio) {
+                this.audio.pause();
+                this.audio.removeAttribute('src');
+                this.audio.load();
+            }
+            if (refTrackTab) refTrackTab.hidden = true;
+        },
+        activate() {
+            if (!this.loaded || !this.audio) return;
+            if (player) player.pause();
+            this.active = true;
+            if (refTrackTab) refTrackTab.classList.add('active');
+            document.querySelectorAll('#track-tabs .track-tab:not(#ref-track-tab)').forEach((b) => b.classList.remove('active'));
+            this.applyGain();
+            this.audio.play().catch(() => {});
+        },
+        deactivate() {
+            if (!this.active) return;
+            this.active = false;
+            if (this.audio) this.audio.pause();
+            if (refTrackTab) refTrackTab.classList.remove('active');
+            const pBtn = $('player-play');
+            if (pBtn && player) pBtn.textContent = player.isPlaying() ? '⏸' : '▶';
+            if (player) {
+                const activeBtn = document.querySelector(`#track-tabs .track-tab[data-track="${player.activeTrack}"]`);
+                if (activeBtn) activeBtn.classList.add('active');
+            }
+        },
+    };
+    const mainPlayBtn = $('player-play');
+    if (mainPlayBtn) {
+        // Intercept Play/Pause in capture phase when Key-4 Reference is active
+        // so clicking Play/Pause controls the Reference deck without double audio.
+        mainPlayBtn.addEventListener('click', (ev) => {
+            if (!refDeck.active || !refDeck.audio) return;
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (refDeck.audio.paused) refDeck.audio.play().catch(() => {});
+            else refDeck.audio.pause();
+        }, true);
+    }
+    if (refTrackTab) {
+        refTrackTab.addEventListener('click', () => {
+            if (refDeck.active) {
+                refDeck.deactivate();
+                if (player) player.play();
+            } else {
+                refDeck.activate();
+            }
+        });
+    }
+    document.querySelectorAll('#track-tabs .track-tab:not(#ref-track-tab)').forEach((btn) => {
+        btn.addEventListener('click', () => { if (refDeck.active) refDeck.deactivate(); });
+    });
+    document.addEventListener('keydown', (ev) => {
+        const tag = (ev.target && ev.target.tagName || '').toLowerCase();
+        if (['input', 'select', 'textarea', 'button'].includes(tag)) return;
+        const singleTab = $('tab-single');
+        if (singleTab && !singleTab.classList.contains('active')) return;
+        if (ev.key === '4' && refDeck.loaded) {
+            ev.preventDefault();
+            refDeck.activate();
+        } else if ((ev.key === '1' || ev.key === '2' || ev.key === '3') && refDeck.active) {
+            refDeck.deactivate();
+            if (player) player.play();
+        } else if (ev.code === 'Space' && refDeck.active) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (refDeck.audio.paused) refDeck.audio.play().catch(() => {});
+            else refDeck.audio.pause();
+        }
+    }, true);
+
     // Tone target: Standard, built-in or a reference track. The view asks the engine
     // what the match will do, with the preview's settings.
     let studioBoard = null;
@@ -804,6 +1089,8 @@ export async function initSingleTab() {
             ...picker.payload(),
         }),
         onChange: () => { pushSettings(); schedulePreviewRender(); if (studioBoard) studioBoard.sync(); },
+        onReferenceChange: (info) => { if (info) refDeck.load(info); else refDeck.clear(); },
+        onMatchRefLoudness: (lufs) => { setCustomLufsValue(lufs, { notify: true }); },
     });
 
     const {byName, defaultName} = await initPresetSelect(presetSelect, {
@@ -1131,6 +1418,7 @@ export async function initSingleTab() {
             processed: dd > 0 ? -dd : 0,
             removed:   0,
         });
+        refDeck.applyGain();
     }
 
     // Defaults first; restore only when the user opted in last time.
@@ -1213,6 +1501,7 @@ export async function initSingleTab() {
         return {
             enabled: masterEnabled.checked,
             target: masterTarget.value,
+            custom_lufs: customLufs,
             intensity: masterIntensity.value,
             tilt: masterTilt.value,
             // tone_target: "standard", "builtin", or "reference" with its Amount.
@@ -1234,6 +1523,13 @@ export async function initSingleTab() {
     function updateMasteringUI() {
         const on = masterEnabled.checked;
         $('mastering-options').style.opacity = on ? '1' : '0.5';
+        const clBox = $('custom-lufs-box');
+        if (clBox) clBox.style.opacity = on ? '1' : '0.45';
+        const lCards = masterTarget && masterTarget.previousElementSibling;
+        if (lCards && lCards.classList && lCards.classList.contains('loud-cards')) {
+            lCards.style.opacity = on ? '1' : '0.45';
+        }
+        if (!on) renderLoudnessHealth(null);
         syncProcessLabel();
         // Preserve volume only matters with mastering off. Keep the row in
         // view but greyed while mastering is on, so it can be found when a
@@ -1272,10 +1568,12 @@ export async function initSingleTab() {
         schedulePreviewRender();
     });
     masterTarget.addEventListener('change', () => {
-        if (player) player.setTargetLufs(loudnessLufs(RULES, masterTarget.value));
+        customLufs = null;
+        syncCustomLufsUI();
         pushSettings();
         schedulePreviewRender();
     });
+    syncCustomLufsUI();
     masterIntensity.addEventListener('change', () => {
         pushSettings();
         schedulePreviewRender();
@@ -1341,6 +1639,8 @@ export async function initSingleTab() {
             masterEnabled.checked = true;
             masterIntensity.value = 'med';
             masterTilt.value = 'neutral';
+            customLufs = null;
+            syncCustomLufsUI();
             if (refMatch) {
                 refMatch.reset();
                 refMatch.setStyle('standard', { notify: false });
@@ -1348,6 +1648,7 @@ export async function initSingleTab() {
             }
             updateMasteringUI();
         }
+        renderLoudnessHealth(null);
         syncAnalysisChecklist = null;
         // The previous track's analysis (and its suggested EQ) must not
         // sit under a new file.
@@ -1642,8 +1943,10 @@ export async function initSingleTab() {
             if (typeof m.enabled === 'boolean') masterEnabled.checked = m.enabled;
             if (m.target && Array.from(masterTarget.options).some((o) => o.value === m.target)) {
                 masterTarget.value = m.target;
-                player.setTargetLufs(loudnessLufs(RULES, masterTarget.value));
             }
+            customLufs = (typeof m.custom_lufs === 'number' && Number.isFinite(m.custom_lufs))
+                ? m.custom_lufs : null;
+            syncCustomLufsUI();
             if (m.intensity) masterIntensity.value = m.intensity;
             if (m.tilt) masterTilt.value = m.tilt;
             if (refMatch) {
@@ -2789,9 +3092,12 @@ export async function initSingleTab() {
             if (!masterEnabled.checked) {
                 stateEls.master.textContent = 'off';
             } else {
+                const isCustom = masterTarget && masterTarget.dataset.custom === '1' && masterTarget.dataset.customLufs;
                 const opt = masterTarget.options[masterTarget.selectedIndex];
                 const t = opt ? opt.text : '';
-                const short = t.includes('(') ? t.slice(t.indexOf('(') + 1, t.indexOf(')')) : t;
+                const short = isCustom
+                    ? `−${Math.abs(Number(masterTarget.dataset.customLufs)).toFixed(1)} LUFS`
+                    : (t.includes('(') ? t.slice(t.indexOf('(') + 1, t.indexOf(')')) : t);
                 const iOpt = masterIntensity.options[masterIntensity.selectedIndex];
                 const intensity = iOpt ? iOpt.text.split(' ')[0] : '';
                 const mode = refMatch ? refMatch.mode() : 'standard';
@@ -4102,6 +4408,7 @@ export async function initSingleTab() {
                     } else if (typeof meta.lufs_processed === 'number' && typeof meta.lufs_original === 'number') {
                         previewMatchDb = meta.lufs_processed - meta.lufs_original;
                     }
+                    if (meta.loudness_health) renderLoudnessHealth(meta.loudness_health);
                     applyLoudnessMatch();
                     if (wantTrack) {
                         player.setTrack(wantTrack);
@@ -4157,6 +4464,7 @@ export async function initSingleTab() {
         } else {
             previewMatchDb = null;
         }
+        if (meta.loudness_health) renderLoudnessHealth(meta.loudness_health);
         applyLoudnessMatch();
         setPreviewStatus(`Live · loop ${region} · ${note}`, 'live');
     }
@@ -4761,6 +5069,7 @@ export async function initSingleTab() {
                         }
                     }
                     lastMasteringReport = mast;
+                    if (mast.health) renderLoudnessHealth(mast.health);
                     fullMatchDb = -(mast.ab_match_gain_db || 0);
                     player.setTargetLufs(mast.target_lufs);
                     bannerChips.push(

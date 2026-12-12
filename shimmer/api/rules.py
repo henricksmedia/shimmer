@@ -20,6 +20,11 @@ def rules() -> Dict[str, Any]:
     return {
         "loudness_targets": [dataclasses.asdict(t) for t in catalog.LOUDNESS_TARGETS],
         "default_loudness": catalog.DEFAULT_LOUDNESS,
+        "loudness_limits": dict(catalog.LOUDNESS_LIMITS),
+        "genre_loudness_ranges": [
+            {"key": k, "label": label, "min_lufs": lo, "max_lufs": hi, "default_lufs": rec}
+            for k, label, lo, hi, rec in catalog.GENRE_LOUDNESS_RANGES
+        ],
         "formats": [dataclasses.asdict(f) for f in catalog.FORMATS],
         "default_format": catalog.DEFAULT_FORMAT,
         "cards": [dataclasses.asdict(c) for c in catalog.CARDS],

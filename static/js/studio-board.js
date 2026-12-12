@@ -908,8 +908,14 @@ export async function initStudioBoard({
         if (stEl) stEl.textContent = meta ? meta.label : 'No Mastering';
         const loudEl = $('tel-loud-val');
         if (loudEl && masterTarget) {
-            const opt = masterTarget.options[masterTarget.selectedIndex];
-            loudEl.textContent = masterEnabled.checked ? (opt ? opt.text : masterTarget.value) : 'Off';
+            if (!masterEnabled.checked) {
+                loudEl.textContent = 'Off';
+            } else if (masterTarget.dataset.custom === '1' && masterTarget.dataset.customLufs) {
+                loudEl.textContent = `Custom (−${Math.abs(Number(masterTarget.dataset.customLufs)).toFixed(1)} LUFS)`;
+            } else {
+                const opt = masterTarget.options[masterTarget.selectedIndex];
+                loudEl.textContent = opt ? opt.text : masterTarget.value;
+            }
         }
         const fixEl = $('tel-fixes-val');
         if (fixEl && picker) {
@@ -920,6 +926,9 @@ export async function initStudioBoard({
         }
     }
 
+    if (masterTarget) {
+        masterTarget.addEventListener('loudness-custom-sync', syncTelemetry);
+    }
     [masterEnabled, masterTarget, masterIntensity, masterTilt].forEach((el) => {
         if (el) el.addEventListener('change', () => {
             renderStyleGrid();

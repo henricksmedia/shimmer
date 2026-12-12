@@ -170,6 +170,14 @@ LOUDNESS_TARGETS: Tuple[LoudnessTarget, ...] = (
 
 DEFAULT_LOUDNESS = next(t.key for t in LOUDNESS_TARGETS if t.default)
 
+# Custom LUFS bounds and genre guidance ranges served via GET /api/rules.
+LOUDNESS_LIMITS = {"min_lufs": -16.0, "max_lufs": -6.0, "step": 0.5}
+GENRE_LOUDNESS_RANGES: Tuple[Tuple[str, str, float, float, float], ...] = (
+    ("pop_rock", "Pop / Rock", -13.0, -10.0, -11.0),
+    ("hip_hop", "Hip-Hop", -10.0, -8.0, -9.0),
+    ("edm", "EDM / Club", -8.0, -6.0, -7.5),
+)
+
 
 def loudness_target(key: str) -> LoudnessTarget:
     for t in LOUDNESS_TARGETS:
