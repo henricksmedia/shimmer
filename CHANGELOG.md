@@ -5,6 +5,8 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.5.0] — 2026-12-12
+
 ### Added
 
 - **Dual-Stage Program-Dependent True-Peak Limiter.** A smooth sustained
