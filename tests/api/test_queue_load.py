@@ -151,3 +151,12 @@ def test_save_queue_rejects_bad_paths_and_invalid_payloads(tmp_path):
     assert client.post("/api/save-queue", json={"path": str(tmp_path / "not_json.txt"), "queue": valid_q}).status_code == 400
     assert client.post("/api/save-queue", json={"path": str(tmp_path / "missing_dir" / "q.json"), "queue": valid_q}).status_code == 404
     assert client.post("/api/save-queue", json={"path": str(tmp_path / "q.json"), "queue": {"tracks": []}}).status_code == 400
+
+
+def test_create_desktop_shortcut_in_temp_dir(tmp_path):
+    from shimmer.api.sessions import _create_desktop_shortcut
+
+    res = _create_desktop_shortcut(desktop_dir=tmp_path)
+    assert res["ok"] is True
+    created = tmp_path / os.path.basename(res["path"])
+    assert created.is_file() and created.stat().st_size > 0

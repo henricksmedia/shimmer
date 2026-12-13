@@ -334,6 +334,89 @@ async def save_queue(payload: Dict[str, Any] = Body(...)) -> JSONResponse:
     return JSONResponse({"ok": True, "path": str(dest.resolve()), "tracks": len(queue["tracks"])})
 
 
+def _create_desktop_shortcut(desktop_dir: Optional[Path] = None) -> Dict[str, Any]:
+    """Create a native OS Desktop launcher pointing to this Shimmer checkout
+    with its custom icon (Windows .lnk, macOS .command, Linux .desktop)."""
+    import stat
+    import subprocess
+    import sys
+
+    app_dir = Path(__file__).resolve().parents[2]
+    ico_path = app_dir / "static" / "shimmer.ico"
+
+    if sys.platform.startswith("win"):
+        start_bat = app_dir / "start.bat"
+        if not start_bat.is_file():
+            raise HTTPException(404, "start.bat not found in this Shimmer folder")
+        env = os.environ.copy()
+        env["SHIMMER_APP_DIR"] = str(app_dir)
+        env["SHIMMER_START_BAT"] = str(start_bat)
+        env["SHIMMER_ICO_FILE"] = str(ico_path)
+        if desktop_dir is not None:
+            env["SHIMMER_DESK_DIR"] = str(desktop_dir)
+        ps = (
+            "$desk = if ($env:SHIMMER_DESK_DIR) { $env:SHIMMER_DESK_DIR } "
+            "else { [Environment]::GetFolderPath('Desktop') }; "
+            "if (-not (Test-Path $desk)) { throw 'Desktop folder not found' }; "
+            "$lnkPath = Join-Path $desk 'Shimmer.lnk'; "
+            "$ws = New-Object -ComObject WScript.Shell; "
+            "$lnk = $ws.CreateShortcut($lnkPath); "
+            "$lnk.TargetPath = $env:ComSpec; "
+            "$lnk.Arguments = '/c \"\"' + $env:SHIMMER_START_BAT + '\"\"'; "
+            "$lnk.WorkingDirectory = $env:SHIMMER_APP_DIR; "
+            "if (Test-Path $env:SHIMMER_ICO_FILE) { $lnk.IconLocation = $env:SHIMMER_ICO_FILE + ',0' }; "
+            "$lnk.Description = 'Shimmer by The Treq — clean and master audio'; "
+            "$lnk.Save(); "
+            "Write-Output $lnkPath"
+        )
+        proc = subprocess.run(
+            ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", ps],
+            capture_output=True, text=True, env=env, timeout=15,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout or "PowerShell shortcut creation failed").strip()
+            raise HTTPException(500, f"Could not create Desktop shortcut: {detail}")
+        out_path = proc.stdout.strip().splitlines()[-1].strip()
+        return {"ok": True, "path": out_path, "platform": "windows"}
+
+    desk = desktop_dir if desktop_dir is not None else (Path.home() / "Desktop")
+    if not desk.is_dir():
+        raise HTTPException(404, f"Desktop folder not found: {desk}")
+    start_sh = app_dir / "start.sh"
+    if not start_sh.is_file():
+        raise HTTPException(404, "start.sh not found in this Shimmer folder")
+
+    if sys.platform == "darwin":
+        dest = desk / "Shimmer.command"
+        dest.write_text(f'#!/bin/bash\ncd "{app_dir}" && exec "{start_sh}"\n',
+                        encoding="utf-8", newline="\n")
+        dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+        return {"ok": True, "path": str(dest), "platform": "macos"}
+
+    dest = desk / "Shimmer.desktop"
+    lines = [
+        "[Desktop Entry]",
+        "Type=Application",
+        "Name=Shimmer",
+        "Comment=Clean and master audio",
+        f'Exec=sh -c \'cd "{app_dir}" && "{start_sh}"\'',
+        f"Path={app_dir}",
+        "Terminal=true",
+        "Categories=AudioVideo;Audio;",
+    ]
+    if ico_path.is_file():
+        lines.append(f"Icon={ico_path}")
+    dest.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    dest.chmod(dest.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return {"ok": True, "path": str(dest), "platform": "linux"}
+
+
+@router.post("/api/desktop-shortcut")
+async def desktop_shortcut() -> JSONResponse:
+    """Create a native Desktop app shortcut pointing to this Shimmer install."""
+    return JSONResponse(_create_desktop_shortcut())
+
+
 @router.get("/api/envelope/{session_id}")
 async def envelope(session_id: str, start_s: float = 0.0, end_s: float = 1.0,
                    points: int = 600, kind: str = "peak") -> JSONResponse:

@@ -5,6 +5,17 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.1] — 2026-12-13
+
+### Added
+
+- **Native Desktop App Icon & Browser Favicon.** Added a multi-resolution
+  custom `static/shimmer.ico` app icon + browser tab favicon, a 1-click
+  **Add Shimmer icon to Desktop** button in **Settings**
+  (`POST /api/desktop-shortcut` for Windows, macOS, and Linux), and a portable
+  `Create Desktop Icon.bat` script so every user gets a native desktop launcher
+  pointing to their own Shimmer folder.
+
 ## [2.6.0] — 2026-12-13
 
 ### Added

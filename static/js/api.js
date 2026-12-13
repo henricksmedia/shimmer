@@ -222,6 +222,19 @@ export async function updateJobTags(jobId, {tags, renameTo = null} = {}) {
     return res.json();
 }
 
+export async function createDesktopShortcut() {
+    const res = await fetch('/api/desktop-shortcut', { method: 'POST' });
+    if (!res.ok) {
+        let msg = `Could not create Desktop icon (${res.status})`;
+        try {
+            const j = await res.json();
+            if (j && j.detail) msg = j.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
+}
+
 // Peak envelope in dBFS over a time range of the resident session — the
 // Trim view's drawing data. dB, not linear: the head artifacts this view
 // exists to show sit near -50 dBFS and are invisible on a linear waveform.

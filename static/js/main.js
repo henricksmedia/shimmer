@@ -12,6 +12,7 @@ import { initRecents } from './recents.js';
 import { initLoudnessCards } from './loudness-cards.js';
 import { initTour } from './tour.js';
 import { fillFormatCeilings, loadRules } from './rules.js';
+import { createDesktopShortcut } from './api.js';
 
 const VIEW_TITLES = {
     single: ['Master', 'clean AI artifacts · master for release'],
@@ -77,6 +78,33 @@ async function boot() {
         initMasterView();
         initRecents();
         initTour();
+
+        const deskBtn = document.getElementById('desktop-shortcut-btn');
+        const deskState = document.getElementById('desktop-shortcut-state');
+        if (deskBtn) {
+            deskBtn.addEventListener('click', async () => {
+                deskBtn.disabled = true;
+                deskBtn.textContent = 'Creating icon…';
+                if (deskState) deskState.textContent = '';
+                try {
+                    const res = await createDesktopShortcut();
+                    deskBtn.textContent = 'Shortcut added ✓';
+                    if (deskState) {
+                        deskState.textContent = res && res.path
+                            ? `Saved to ${res.path}`
+                            : 'Shimmer icon added to your Desktop.';
+                    }
+                    setTimeout(() => {
+                        deskBtn.disabled = false;
+                        deskBtn.textContent = 'Add Shimmer icon to Desktop';
+                    }, 2600);
+                } catch (err) {
+                    deskBtn.disabled = false;
+                    deskBtn.textContent = 'Add Shimmer icon to Desktop';
+                    if (deskState) deskState.textContent = err.message || 'Could not create Desktop icon.';
+                }
+            });
+        }
 
         // No first-visit pop-up: the start screen shows the three steps,
         // and Help is a page in the rail.
