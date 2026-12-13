@@ -5,6 +5,15 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.2] — 2026-12-13
+
+### Fixed
+
+- **Pause All Playback When Mastering Starts.** Clicking **Clean & Master** now
+  immediately pauses every active Shimmer audio source (main player stream,
+  Original/Processed decks, Key 4 Reference deck, and Trim fade audition) so
+  nothing keeps playing behind the mastering progress window.
+
 ## [2.6.1] — 2026-12-13
 
 ### Added

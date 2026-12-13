@@ -1096,16 +1096,17 @@ export function createUnifiedPlayer({
             streamPause();
             updatePlayBtn();
             drawFrame();
-            return;
-        }
-        if (state.preview) {
+        } else if (state.preview) {
             previewPause();
             updatePlayBtn();
             drawFrame();
-            return;
         }
-        const el = activeEl();
-        if (el) el.pause();
+        for (const key of TRACK_KEYS) {
+            const el = els[key];
+            if (el && !el.paused) {
+                try { el.pause(); } catch (_) {}
+            }
+        }
     }
 
     function toggle() {

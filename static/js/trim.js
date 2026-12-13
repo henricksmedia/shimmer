@@ -1849,6 +1849,7 @@ export function initTrim({
 
     return {
         getTrim,
+        stopAudition,
 
         reset(blobUrl) {
             stopAudition();

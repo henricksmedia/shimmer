@@ -5072,13 +5072,18 @@ export async function initSingleTab() {
                 preserveVol.dispatchEvent(new Event('change'));
             }
         }
-        // Full-file processing replaces the slice players; turn live
-        // preview off so the loop state doesn't fight the new sources.
+        // Pause any playing audio (main player, Key 4 Reference, Trim audition)
+        // before full-file processing starts, and turn live preview off so the
+        // loop state doesn't fight the new sources.
+        if (refDeck && refDeck.active) refDeck.deactivate();
+        if (trimPanel && trimPanel.stopAudition) trimPanel.stopAudition();
+        if (player) player.pause();
         const wasLivePreview = previewState.active;
         if (previewState.active) {
             previewToggle.checked = false;
             applyPreviewToggle(false);
         }
+        if (player) player.pause();
         processBtn.disabled = true;
         const ranWithMastering = masterEnabled.checked;
         processBtn.textContent = 'Processing…';
