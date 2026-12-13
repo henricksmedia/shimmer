@@ -170,6 +170,58 @@ export async function saveQueueJson(path, queue, {keepalive = false} = {}) {
     return res.json();
 }
 
+export async function scanFolderTags({folder = '', paths = null} = {}) {
+    const body = folder ? {folder} : {paths: paths || []};
+    const res = await fetch('/api/tags/scan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+        let msg = `Could not read tags (${res.status})`;
+        try {
+            const j = await res.json();
+            if (j && j.detail) msg = j.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
+}
+
+export async function updateFilesTags(items) {
+    const res = await fetch('/api/tags/update', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({items}),
+    });
+    if (!res.ok) {
+        let msg = `Could not update tags (${res.status})`;
+        try {
+            const j = await res.json();
+            if (j && j.detail) msg = j.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
+}
+
+export async function updateJobTags(jobId, {tags, renameTo = null} = {}) {
+    const res = await fetch(`/api/tags/job/${encodeURIComponent(jobId)}`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({tags, rename_to: renameTo}),
+    });
+    if (!res.ok) {
+        let msg = `Could not update export tags (${res.status})`;
+        try {
+            const j = await res.json();
+            if (j && j.detail) msg = j.detail;
+        } catch (_) {}
+        throw new Error(msg);
+    }
+    return res.json();
+}
+
 // Peak envelope in dBFS over a time range of the resident session — the
 // Trim view's drawing data. dB, not linear: the head artifacts this view
 // exists to show sit near -50 dBFS and are invisible on a linear waveform.

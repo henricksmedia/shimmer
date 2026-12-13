@@ -20,6 +20,7 @@
 <link rel="stylesheet" href="/static/css/signal-chain.css">
 <link rel="stylesheet" href="/static/css/bento-master.css">
 <link rel="stylesheet" href="/static/css/queue.css">
+<link rel="stylesheet" href="/static/css/tag-editor.css">
 <link rel="stylesheet" href="/static/css/tour.css">
 </head>
 <body>
@@ -42,6 +43,11 @@
     <button class="tab nav-btn" role="tab" data-tab="batch" aria-selected="false">
         <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6a2 2 0 0 1 2-2h3l2 2h5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         <span class="txt">Batch<span class="sub">whole folders</span></span>
+    </button>
+    <button type="button" class="nav-btn" id="tag-editor-launch-btn"
+            title="Edit titles, tags and file names on finished songs without re-mastering">
+        <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 10.2V4.5A1.5 1.5 0 0 1 4.5 3h5.7a1.5 1.5 0 0 1 1.06.44l5.3 5.3a1.5 1.5 0 0 1 0 2.12l-5.7 5.7a1.5 1.5 0 0 1-2.12 0l-5.3-5.3A1.5 1.5 0 0 1 3 10.2z"/><circle cx="7.2" cy="7.2" r="1.1" fill="currentColor" stroke="none"/></svg>
+        <span class="txt">Tag Editor<span class="sub">titles &amp; tags</span></span>
     </button>
     <button class="tab nav-btn" role="tab" data-tab="chain" aria-selected="false">
         <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="7" width="4.5" height="6" rx="1"/><rect x="13.5" y="7" width="4.5" height="6" rx="1"/><path d="M6.5 10h7" stroke-linecap="round"/></svg>
@@ -612,7 +618,22 @@
                             <div class="done-title">✓ Ready to download</div>
                             <div class="done-chips" id="done-chips"></div>
                         </div>
-                        <a id="download-link" class="btn btn-primary done-download" download>Download</a>
+                        <div class="done-actions">
+                            <button type="button" class="btn btn-secondary btn-sm" id="done-fix-title-btn"
+                                    title="Fix the Title tag or filename on this finished export without re-mastering">Edit title / rename</button>
+                            <a id="download-link" class="btn btn-primary done-download" download>Download</a>
+                        </div>
+                        <div class="done-fix-row" id="done-fix-row" hidden>
+                            <input type="text" id="done-fix-input" class="input" autocomplete="off" spellcheck="false"
+                                   placeholder="Clean song title">
+                            <label class="done-fix-chk" title="Also rename the saved file to match this title">
+                                <input type="checkbox" id="done-fix-rename-chk" checked>
+                                <span>Also rename file</span>
+                            </label>
+                            <button type="button" class="btn btn-primary btn-sm" id="done-fix-save-btn">Save title</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="done-fix-folder-btn" hidden>Open folder in Tag Editor…</button>
+                            <span class="done-fix-msg" id="done-fix-msg" hidden></span>
+                        </div>
                     </div>
                     <div class="tel-grid">
                         <div class="tstat"><small>Style</small><b id="tel-style-val">Standard Polish</b></div>
@@ -706,10 +727,17 @@
                         <span class="bz-num">2</span>
                         <span class="bz-title">How should it sound?</span>
                         <span class="bz-sub">Tone, glue, tape &amp; stereo profiles</span>
-                        <button type="button" class="bz-btn cyan" id="bento-auto-style"
-                                title="Apply AI Sweep’s recommended starting style">
-                            <span class="ms" aria-hidden="true">auto_awesome</span> Auto Pick
-                        </button>
+                        <div class="bz-head-acts">
+                            <button type="button" class="bz-btn eq-hdr-btn" id="zone-open-eq-btn" data-open-drawer="eq"
+                                    title="Open 12-Band Parametric EQ &amp; mastering presets">
+                                <span class="ms" aria-hidden="true">equalizer</span>
+                                <span id="zone-eq-lbl">12-Band EQ</span>
+                            </button>
+                            <button type="button" class="bz-btn cyan" id="bento-auto-style"
+                                    title="Apply AI Sweep’s recommended starting style">
+                                <span class="ms" aria-hidden="true">auto_awesome</span> Auto Pick
+                            </button>
+                        </div>
                     </div>
                     <div class="bz-body" id="mastering-card">
                         <!-- Real mastering checkbox & tone-target buttons stay in DOM (driven by style cards) -->
@@ -871,7 +899,11 @@
 
                         <!-- Always-visible Song Title (changes every song!) -->
                         <div class="inline-field">
-                            <label class="label" for="tag-title">Track title (tag)</label>
+                            <div class="tag-title-head">
+                                <label class="label" for="tag-title">Track title (tag)</label>
+                                <button type="button" class="tag-title-link" id="zone-tag-editor-link"
+                                        title="Fix titles &amp; filenames on already-exported songs without re-mastering">Edit saved tags…</button>
+                            </div>
                             <input id="tag-title" class="input" type="text" autocomplete="off" spellcheck="false"
                                    placeholder="The song's real title">
                             <div class="tag-hint" id="tag-title-hint">Filled from the file. Edit if the real title differs.</div>
@@ -1000,10 +1032,68 @@
                     <div class="qm-foot-left">
                         <button type="button" class="btn btn-primary btn-sm" id="qm-save-btn">Save JSON</button>
                         <button type="button" class="btn btn-secondary btn-sm" id="qm-download-btn">Download JSON</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="qm-tag-folder-btn" hidden>Tag output folder…</button>
                         <button type="button" class="btn btn-secondary btn-sm" id="qm-import-btn">Import another…</button>
                     </div>
                     <div class="qm-foot-right">
                         <button type="button" class="btn btn-ghost btn-sm" id="qm-clear-btn">Clear queue</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Lossless Tag & Rename Editor Modal -->
+        <div class="te-backdrop" id="tag-editor-modal" hidden role="dialog" aria-modal="true" aria-labelledby="te-title">
+            <div class="te-modal">
+                <div class="te-head">
+                    <div>
+                        <h2 id="te-title"><span class="ms" aria-hidden="true">sell</span> Tag &amp; Rename Editor</h2>
+                        <div class="te-sub">Change song titles, album tags, and file names on finished files. Zero re-mastering. Your audio stays bit-for-bit the same.</div>
+                    </div>
+                    <button type="button" class="qm-close" id="te-close" aria-label="Close">
+                        <span class="ms" aria-hidden="true">close</span>
+                    </button>
+                </div>
+                <div class="te-folder-bar">
+                    <input type="text" id="te-folder-input" class="input te-folder-input" autocomplete="off" spellcheck="false"
+                           placeholder="Paste a folder path with exported audio files…">
+                    <button type="button" class="btn btn-secondary btn-sm" id="te-browse-btn">Browse…</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="te-load-btn">Load</button>
+                    <button type="button" class="btn btn-secondary btn-sm" id="te-queue-folder-btn" hidden>Queue output folder</button>
+                </div>
+                <div class="te-tools">
+                    <div class="te-tool-group">
+                        <button type="button" class="btn btn-secondary btn-sm" id="te-fill-queue-btn" hidden
+                                title="Match exported files to your active Review Queue and fill clean Title &amp; Track #">Fill titles from Queue</button>
+                        <button type="button" class="btn btn-secondary btn-sm" id="te-clean-titles-btn"
+                                title="Strip _processed_xxxx and draft tags like (BEST) / FINAL from filenames">Clean titles from filenames</button>
+                    </div>
+                    <div class="te-tool-group">
+                        <label class="done-fix-chk" title="Rename each edited file on disk to match its Title">
+                            <input type="checkbox" id="te-rename-chk">
+                            <span>Also rename files to match Title</span>
+                        </label>
+                        <label class="done-fix-chk" title="Prefix renamed files with Track # (e.g. 01 - Song Title.wav)">
+                            <input type="checkbox" id="te-prefix-chk" checked disabled>
+                            <span>01 - Title prefix</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="te-bulk-row">
+                    <span class="te-bulk-lbl">Apply to all:</span>
+                    <input type="text" id="te-bulk-artist" class="input" placeholder="Artist" autocomplete="off">
+                    <input type="text" id="te-bulk-album" class="input" placeholder="Album" autocomplete="off">
+                    <input type="text" id="te-bulk-year" class="input te-w-sm" placeholder="Year" autocomplete="off">
+                    <input type="text" id="te-bulk-genre" class="input" placeholder="Genre" autocomplete="off">
+                    <button type="button" class="btn btn-secondary btn-sm" id="te-bulk-apply-btn">Fill all rows</button>
+                </div>
+                <div class="te-msg" id="te-msg" hidden></div>
+                <div class="te-body" id="te-body"></div>
+                <div class="te-foot">
+                    <div class="te-foot-note" id="te-foot-note">Pick any folder with finished WAV, FLAC, MP3, OGG, or M4A tracks.</div>
+                    <div class="te-foot-acts">
+                        <button type="button" class="btn btn-ghost btn-sm" id="te-cancel-btn">Close</button>
+                        <button type="button" class="btn btn-primary btn-sm" id="te-save-btn" disabled>No changes to save</button>
                     </div>
                 </div>
             </div>
@@ -1511,6 +1601,9 @@
                         hear.</li>
                     <li><b>Stems:</b> the <b>Remix</b> tab splits a song into vocals, drums,
                         bass and more, to rebalance or export.</li>
+                    <li><b>Fix titles without re-mastering:</b> click <b>Tag Editor</b> in the
+                        left menu to change titles, album tags, and file names on finished songs.
+                        Zero audio samples change.</li>
                 </ul>
                 <p class="qs-tip">Click the <span class="help-icon-inline">?</span> next to any
                     card or control for help on that one.</p>
@@ -1858,6 +1951,54 @@
                     its own level, so a cleaning-only file plays as loud as the file
                     you loaded. After export, the <b>Release check</b> shows how loud
                     the file will play on each service.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>I saved a song with the wrong title</h4>
+                    <p>You do not need to run <b>Clean &amp; Master</b> again. Fix the
+                    title and file name in two ways:</p>
+                    <ol>
+                        <li><b>Right after export:</b> click <b>Edit title / rename</b> on
+                        the green Done banner. Type the real title and click <b>Save title</b>.</li>
+                        <li><b>For older exports or a whole folder:</b> click <b>Tag Editor</b>
+                        in the left menu. Pick your folder, or click <b>Queue output folder</b>.
+                        Edit any title, track number, artist, album, year, genre, or ISRC.
+                        Click <b>Fill titles from Queue</b> to match a Review Queue, or
+                        <b>Clean titles from filenames</b> to strip draft words. Check
+                        <b>Also rename files to match Title</b> if you want clean file names
+                        too, then click <b>Save</b>.</li>
+                    </ol>
+                    <p>Shimmer writes only the tag part of WAV, FLAC, MP3, OGG, and M4A
+                    files. The sound stays bit-for-bit the same, and your Shimmer seed
+                    note stays in the comment.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>Do my Review Queue edits save if I close Shimmer?</h4>
+                    <p>Yes. Any change you make to a queue track saves after a short
+                    1.5-second pause. That includes head and tail cuts, fades, cleanup
+                    fixes, EQ, and loudness.</p>
+                    <p>When your queue file lists a <code>queue_path</code>, Shimmer
+                    writes your edits straight back to that JSON file on disk. You can
+                    also click <b>Save JSON</b> in the queue bar at any time.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>How do the 12-Band EQ presets work with Cleanup?</h4>
+                    <p>Click <b>12-Band EQ</b> at the top of section 2 to open the EQ
+                    panel. Cleanup always runs first, so EQ never confuses the Shimmer
+                    or High Sheen detectors.</p>
+                    <ul>
+                        <li><b>Pick a preset:</b> choose a Corrective, Tonal, or Genre
+                        curve as a gentle starting point. Every band stays editable.</li>
+                        <li><b>Stack presets:</b> check <b>Stack</b> to add a second
+                        preset on top of your current bands instead of replacing them.</li>
+                        <li><b>Save your own:</b> click <b>Save preset</b> to keep a
+                        curve you like for other songs.</li>
+                        <li><b>Watch for overlap:</b> if you boost 1&ndash;4.5 kHz while
+                        <b>Shimmer</b> is on, or 5&ndash;12.5 kHz while <b>High Sheen</b>
+                        is on, Shimmer shows a note so you do not lift leftover wash back up.</li>
+                    </ul>
                 </div>
             </section>
 

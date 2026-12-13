@@ -180,6 +180,7 @@ export function initReviewQueue({
     onSeek,
     onStateChange,
     getCurrentRecipe,
+    onOpenTagFolder,
 } = {}) {
     const $ = (id) => document.getElementById(id);
 
@@ -198,6 +199,7 @@ export function initReviewQueue({
     const modalClose = $('qm-close');
     const modalSaveBtn = $('qm-save-btn');
     const modalDownloadBtn = $('qm-download-btn');
+    const modalTagFolderBtn = $('qm-tag-folder-btn');
     const modalImportBtn = $('qm-import-btn');
     const modalClearBtn = $('qm-clear-btn');
 
@@ -621,6 +623,7 @@ export function initReviewQueue({
         if (modalFolderRow) {
             const hasDir = !!state.queue.output_dir;
             modalFolderRow.hidden = !hasDir;
+            if (modalTagFolderBtn) modalTagFolderBtn.hidden = !hasDir;
             if (hasDir) {
                 if (modalFolderPath) modalFolderPath.textContent = state.queue.output_dir;
                 if (modalFolderChk) modalFolderChk.checked = state.useQueueFolder;
@@ -848,6 +851,14 @@ export function initReviewQueue({
     if (modalDownloadBtn) {
         modalDownloadBtn.addEventListener('click', () => downloadQueueJson());
     }
+    if (modalTagFolderBtn) {
+        modalTagFolderBtn.addEventListener('click', () => {
+            if (state.queue && state.queue.output_dir && typeof onOpenTagFolder === 'function') {
+                closeModal();
+                onOpenTagFolder(state.queue.output_dir);
+            }
+        });
+    }
     if (modalImportBtn && fileInput) {
         modalImportBtn.addEventListener('click', () => fileInput.click());
     }
@@ -891,6 +902,7 @@ export function initReviewQueue({
         detachActiveTrack,
         saveQueueToDisk,
         downloadQueueJson,
+        getQueue: () => state.queue,
         hasQueue: () => !!state.queue,
     };
 }

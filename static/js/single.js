@@ -4,9 +4,11 @@ import { renderControls, CONTROL_SPEC as ADV_SPEC, GROUPS as ADV_GROUPS } from '
 import { initPresetSelect, presetToSliderValues, runAutoDetect } from './preset.js';
 import {
     submitProcess, cancelJob, fetchRecipe, fetchRecipes, openSSE, fetchMetrics, resultUrl,
-    fetchTonePlan, fetchToneFamilies, uploadFile, loadLocalFile, dropSession, renderPreview, browseFolder, revealPath,
+    fetchTonePlan, fetchToneFamilies, uploadFile, loadLocalFile, dropSession, renderPreview,
+    browseFolder, revealPath, updateJobTags,
 } from './api.js';
 import { initReviewQueue } from './queue.js';
+import { initTagEditor } from './tag-editor.js';
 import { makeSettingsSaver, loadSettings } from './settings.js';
 import { openHelp } from './help.js';
 import { createUnifiedPlayer, fmtTime } from './visualizer.js';
@@ -456,6 +458,13 @@ export async function initSingleTab() {
     const downloadLink = $('download-link');
     const doneBanner = $('done-banner');
     const doneChips = $('done-chips');
+    const doneFixBtn = $('done-fix-title-btn');
+    const doneFixRow = $('done-fix-row');
+    const doneFixInput = $('done-fix-input');
+    const doneFixRenameChk = $('done-fix-rename-chk');
+    const doneFixSaveBtn = $('done-fix-save-btn');
+    const doneFixFolderBtn = $('done-fix-folder-btn');
+    const doneFixMsg = $('done-fix-msg');
 
     // ── Advanced controls drawer ─────────────────────────────────────
     const advOpenBtn  = $('advanced-open-btn');
@@ -1184,6 +1193,7 @@ export async function initSingleTab() {
         },
         getSpectrum: () => (lastAnalysis && lastAnalysis.spectrum) || null,
         getCutoffHz: () => (lastAnalysis && Number(lastAnalysis.cutoff_hz)) || 0,
+        getActiveFixes: () => (picker ? picker.payload().fixes : {}),
     });
 
     // Top & tail. Live post-limiter Trim & Fades run at 0 ms in Web Audio
@@ -1596,6 +1606,8 @@ export async function initSingleTab() {
     function hideDoneBanner() {
         doneBanner.hidden = true;
         doneBanner.classList.remove('flash');
+        if (doneFixRow) doneFixRow.hidden = true;
+        if (doneFixMsg) { doneFixMsg.hidden = true; doneFixMsg.textContent = ''; doneFixMsg.classList.remove('is-err'); }
         processBtn.classList.remove('btn-secondary');
         processBtn.classList.add('btn-primary');
     }
@@ -1875,7 +1887,7 @@ export async function initSingleTab() {
             renderAnalysisReadout(r.analysis);
             eqPanel.refreshSpectrum();
         }
-        prefillTags(r.source_tags || {}, track.title || r.title_hint || null);
+        prefillTags(r.source_tags || {}, track.title || r.title_hint || null, { preferHint: !!track.title });
 
         // Apply this queue track's unique pre-analyzed recipe (fixes, Heavy sheen,
         // Balanced -11 LUFS, format, etc.) without letting auto-sweep overwrite it.
@@ -2218,6 +2230,8 @@ export async function initSingleTab() {
         return out;
     }
 
+    let tagEditor = null;
+
     reviewQueue = initReviewQueue({
         onLoadTrack: async (track) => {
             const r = await loadLocalFile(track.source_path);
@@ -2231,7 +2245,94 @@ export async function initSingleTab() {
             if (typeof syncDownloadControls === 'function') syncDownloadControls();
         },
         getCurrentRecipe: captureCurrentRecipe,
+        onOpenTagFolder: (folder) => {
+            if (tagEditor) tagEditor.open({ folder });
+        },
     });
+
+    tagEditor = initTagEditor({
+        getQueue: () => (reviewQueue ? reviewQueue.getQueue() : null),
+        getDefaultFolder: () => (
+            (lastRun && lastRun.savedFolder)
+            || (typeof activeSaveFolder === 'function' ? activeSaveFolder() : '')
+        ),
+    });
+
+    $('tag-editor-launch-btn')?.addEventListener('click', () => {
+        if (tagEditor) tagEditor.open();
+    });
+    $('zone-tag-editor-link')?.addEventListener('click', () => {
+        if (tagEditor) tagEditor.open();
+    });
+
+    if (doneFixBtn && doneFixRow) {
+        doneFixBtn.addEventListener('click', () => {
+            doneFixRow.hidden = !doneFixRow.hidden;
+            if (!doneFixRow.hidden) {
+                if (doneFixInput) {
+                    doneFixInput.value = (tagTitle && tagTitle.value.trim()) || '';
+                    doneFixInput.focus();
+                    doneFixInput.select();
+                }
+                if (doneFixMsg) { doneFixMsg.hidden = true; doneFixMsg.textContent = ''; }
+                if (doneFixFolderBtn) doneFixFolderBtn.hidden = !(lastRun && lastRun.savedFolder);
+            }
+        });
+    }
+    if (doneFixFolderBtn) {
+        doneFixFolderBtn.addEventListener('click', () => {
+            if (tagEditor && lastRun && lastRun.savedFolder) {
+                tagEditor.open({ folder: lastRun.savedFolder, highlight: lastRun.savedPath || '' });
+            }
+        });
+    }
+    async function saveDoneBannerTitle() {
+        if (!lastRun || !lastRun.jobId || !doneFixInput) return;
+        const nextTitle = doneFixInput.value.trim();
+        if (!nextTitle) return;
+        if (doneFixSaveBtn) { doneFixSaveBtn.disabled = true; doneFixSaveBtn.textContent = 'Saving…'; }
+        if (doneFixMsg) { doneFixMsg.hidden = true; doneFixMsg.classList.remove('is-err'); }
+        try {
+            const wantRename = !!(doneFixRenameChk && doneFixRenameChk.checked);
+            const res = await updateJobTags(lastRun.jobId, {
+                tags: { title: nextTitle },
+                renameTo: wantRename ? nextTitle : null,
+            });
+            if (res && res.saved_path) lastRun.savedPath = res.saved_path;
+            if (tagTitle) {
+                tagTitle.value = nextTitle;
+                tagTitle.dataset.user = '1';
+                if (tagTitleHint) {
+                    tagTitleHint.textContent = 'Your title.';
+                    tagTitleHint.classList.remove('warn');
+                }
+            }
+            if (doneFixMsg) {
+                doneFixMsg.textContent = res && res.saved_name
+                    ? `✓ Updated title & saved as ${res.saved_name}`
+                    : '✓ Title tag updated (audio untouched — click Download for updated file)';
+                doneFixMsg.classList.remove('is-err');
+                doneFixMsg.hidden = false;
+            }
+        } catch (e) {
+            if (doneFixMsg) {
+                doneFixMsg.textContent = e.message || 'Could not update title';
+                doneFixMsg.classList.add('is-err');
+                doneFixMsg.hidden = false;
+            }
+        } finally {
+            if (doneFixSaveBtn) { doneFixSaveBtn.disabled = false; doneFixSaveBtn.textContent = 'Save title'; }
+        }
+    }
+    if (doneFixSaveBtn) doneFixSaveBtn.addEventListener('click', saveDoneBannerTitle);
+    if (doneFixInput) {
+        doneFixInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                saveDoneBannerTitle();
+            }
+        });
+    }
 
     // ── Auto-detect ──────────────────────────────────────────────────
     const labelOf = (key) => {
@@ -3137,11 +3238,16 @@ export async function initSingleTab() {
     // pane reads at a glance even when the sections are closed.
     function syncInspectorStates() {
         const eq = eqPanel.getPayload();
+        const eqCount = eq.bands.filter((b) => b.enabled !== false).length;
+        const eqActive = !!(eq.enabled && eqCount > 0);
         if (stateEls.eq) {
-            const n = eq.bands.filter((b) => b.enabled !== false).length;
-            stateEls.eq.textContent = !eq.enabled || n === 0 ? 'off'
-                : `${n} band${n === 1 ? '' : 's'}${toneApplied ? ' · suggested' : ''}`;
+            stateEls.eq.textContent = !eqActive ? 'off'
+                : `${eqCount} band${eqCount === 1 ? '' : 's'}${toneApplied ? ' · suggested' : ''}`;
         }
+        const zEqBtn = $('zone-open-eq-btn');
+        const zEqLbl = $('zone-eq-lbl');
+        if (zEqBtn) zEqBtn.classList.toggle('is-active', eqActive);
+        if (zEqLbl) zEqLbl.textContent = eqActive ? `EQ · ${eqCount}` : '12-Band EQ';
         if (stateEls.master) {
             if (!masterEnabled.checked) {
                 stateEls.master.textContent = 'off';
@@ -3253,13 +3359,15 @@ export async function initSingleTab() {
         if (tagFields.track) tagFields.track.value = '';
         Object.values(tagFields).forEach((el) => { if (el) el.placeholder = ''; });
     }
-    function prefillTags(source, hint) {
+    function prefillTags(source, hint, { preferHint = false } = {}) {
         if (!tagTitle) return;
         const src = source || {};
         if (tagTitle.dataset.user !== '1') {
-            const auto = src.title || hint || (currentFile ? titleFromName(currentFile.name) : '');
+            const auto = preferHint
+                ? (hint || src.title || (currentFile ? titleFromName(currentFile.name) : ''))
+                : (src.title || hint || (currentFile ? titleFromName(currentFile.name) : ''));
             if (auto) tagTitle.value = auto;
-            setTitleHint(!!src.title);
+            setTitleHint(preferHint ? !!hint : !!src.title);
         }
         for (const [key, el] of Object.entries(tagFields)) {
             if (!el) continue;
@@ -3937,6 +4045,7 @@ export async function initSingleTab() {
         document.dispatchEvent(new CustomEvent('shimmer:settings-changed'));
         syncDockStatus();
         syncInspectorStates();
+        if (eqPanel && eqPanel.refreshNotices) eqPanel.refreshNotices();
         scheduleSizeCheck();
         saveSettings({
             remember_settings: !!(rememberSettings && rememberSettings.checked),
@@ -5272,6 +5381,10 @@ export async function initSingleTab() {
             if (exportSeed) bannerChips.push(`seed #${exportSeed}`);
             const savedInfo = m && m.metrics && m.metrics.export && m.metrics.export.saved;
             const savedOk = !!(savedInfo && savedInfo.enabled && !savedInfo.error);
+            if (lastRun) {
+                lastRun.savedPath = savedOk ? (savedInfo.path || '') : '';
+                lastRun.savedFolder = savedOk ? (savedInfo.folder || '') : '';
+            }
             if (savedOk) bannerChips.push(`saved to ${folderLabel(savedInfo.folder)}`);
             downloadLink.textContent =
                 `Download ${formatLabel(outputFormat.value)}`;

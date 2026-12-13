@@ -5,6 +5,29 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [2.6.0] — 2026-12-13
+
+### Added
+
+- **Expanded 12-Band Mastering EQ Presets, Stack Mode & Zone 2 Header Button.**
+  Promoted a live **`12-Band EQ`** button (showing `EQ · N` when active) into
+  Zone 2's top header, expanded the EQ preset menu with standard mastering and
+  genre starting curves (**Sub headroom 35 Hz**, **De-harsh 3 kHz**,
+  **Clean & balance**, **Low-end punch (Pultec)**, **Smile curve**, **Pop**,
+  **Hip-Hop / 808**, **EDM / Club**, **Rock / Guitars**, **Acoustic / Folk**,
+  **Tape roll-off**), added **Stack** mode and reusable **My Presets** saving,
+  and added an inline heads-up whenever a manual EQ boost overlaps an active
+  **Shimmer** or **High Sheen** cleanup band.
+- **Lossless Tag & Rename Editor (`Tag Editor` modal + Done Banner quick fix).**
+  Edit Track Title, Track #, Artist, Album, Year, Genre, ISRC, and filenames on
+  finished WAV, FLAC, MP3, OGG, and M4A tracks in-place (`POST /api/tags/scan`,
+  `POST /api/tags/update`, `POST /api/tags/job/{job_id}`) with **zero audio
+  re-encoding** and full preservation of Shimmer's provenance note/seed.
+  Includes 1-click **Fill titles from Queue**, **Clean titles from filenames**,
+  **Apply to all**, optional **`01 - Title` filename sync**, an inline
+  **Edit title / rename** button right on the export Done Banner, and clean
+  Review Queue title pre-fill in Zone 3.
+
 ## [2.5.2] — 2026-12-12
 
 ### Fixed
