@@ -3,6 +3,39 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.7.1] — 2026-12-13
+
+### Added
+
+- **Live AI Vocoder Shield Visualizer & Fix Chips in Clean & Master Modal.**
+  When the AI Detector triggers, the processing modal opens a compact `1–8 kHz`
+  micro-spectrum visualizer that animates a cyan sweep flattening the detected
+  comb spikes into an emerald floor, paired with live status pills for every
+  active AI fix and a server-verified before → after score on the Download step.
+- **Full Schema-v2 Seed JSON Archives & UI Controls.** Exports now record
+  `comb_clean`, `ai_detector` before/after scores, `mastering.match_amount`,
+  measured LUFS/True Peak/LRA, and clean release tags in both
+  `%APPDATA%\Shimmer\recipes\` and readable `<save_folder>\_Shimmer_Seeds\`
+  sidecar files, with **Save seed JSON**, **Load .json…** (plus drag-and-drop),
+  and **Open Seeds folder** controls in Master and Settings.
+- **Automatic AI Generator Metadata Stripping.** Strips third-party generator
+  provenance stamps from exported audio comments on both **Clean & Master** and
+  **AI Detector** clean-only runs by default, with an opt-in **Keep original AI
+  generator comments in audio tags** toggle in **Settings → Metadata & Seed
+  Archive**.
+
+### Changed & Fixed
+
+- **Granular Live Progress Feedback.** Eliminated "dead air" during Clean &
+  Master with immediate upload/start status, a live elapsed timer, step-by-step
+  AI scan / Vocoder Shield / verification / loudness-measurement events, and
+  post-export player decode status.
+- **Signal Chain Sync.** Updated the Signal Chain tab and progress modal for
+  vocoder comb frequency range & Off state, cleanup-aware Tone EQ guard,
+  Mastering Style labels, and the `≤1 kHz` Side width guard.
+- **Settings Label Polish.** Reworded the custom save-folder option to
+  *A custom folder I choose…* for clarity.
+
 ## [2.7.0] — 2026-12-13
 
 ### Added
