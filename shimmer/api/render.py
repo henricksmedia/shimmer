@@ -97,6 +97,8 @@ def settings_from_request(params: Optional[Dict[str, Any]], *, output_format: Op
         changes["fixes"] = p["fixes"]
     if "auto" in p:
         changes["auto"] = bool(p["auto"])
+    if "comb_clean" in p:
+        changes["comb_clean"] = bool(p["comb_clean"])
     if isinstance(p.get("fix_modes"), dict):
         changes["fix_modes"] = p["fix_modes"]
     master = p.get("mastering") if isinstance(p.get("mastering"), dict) else {}
@@ -267,8 +269,14 @@ def _note(pass_label: str, rendered: core.Rendered, eq_moves: List[str],
     if isinstance(tones, dict) and tones.get("enabled"):
         n = int(tones.get("notches") or 0)
         ran.append(f"Fixed tones {n} notch{'es' if n != 1 else ''}")
+    comb = fixes.get("comb")
+    if isinstance(comb, dict) and comb.get("enabled"):
+        sp = comb.get("spacing_hz")
+        nt = int(comb.get("teeth") or 0)
+        sp_s = f" {sp:g}Hz" if sp else ""
+        ran.append(f"Spectral comb{sp_s} ({nt} teeth)")
     for card, rep in fixes.items():
-        if card != "tones" and isinstance(rep, dict) and rep.get("enabled"):
+        if card not in ("tones", "comb") and isinstance(rep, dict) and rep.get("enabled"):
             ran.append(f"{core.catalog.card(card).label} {round(float(rep.get('amount', 0.0)) * 100)}%")
     parts.extend(ran or ["no fixes"])
     if eq_moves:
@@ -1049,7 +1057,9 @@ async def chain(payload: Dict[str, Any]) -> JSONResponse:
     if gain is None and sess is not None:
         gain = core.known_gain(sess.source, s, notches=notches, reference=ref)
     view = core.describe_chain(
-        s, song=_song_facts(sess) if sess is not None else None, notches=notches, trim=trim,
+        s, song=_song_facts(sess) if sess is not None else None, notches=notches,
+        comb=sess.comb_analysis if sess is not None else None,
+        trim=trim,
         fades=fades, gain_checked=gain_checked,
         reference=sess.reference_info if ref is not None else None,
         cards_on=[str(k) for k in on] if on is not None else None,

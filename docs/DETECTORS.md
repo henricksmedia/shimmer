@@ -106,6 +106,37 @@ chorus-only detections surface as plain-English `listen_hints` with
 | Shimmer | Dominant of (a) rapid 5–12 kHz narrowband flicker (`>= 9 dB` excess & `>= 5 dB` hop swing) or (b) sustained 2–10 kHz Mid+Side metallic comb roughness above critical-band power floor | 18 % | 32 % | 6 % / 10 % | `0.6–1.9 %` whole, `4.6–9.8 %` peak (below hint line) |
 | Phasiness | High-band (3–12 kHz) falling-vs-rising Side-share collapse (`>= 0.155`) or severe narrowband Side comb chatter in decaying tails; mono reads `0 %` | 16 % | 28 % | 9 % / 14 % | `4.4–4.5 %` whole, `8.6–8.7 %` peak (below hint line) |
 
+## Local AI Detector (Neural-Vocoder Spectral Comb, added 2026-12-13)
+
+Code: `shimmer/core/analyze/comb.py` (`analyze_comb`), repair:
+`shimmer/core/repair/comb.py` (`plan`, `apply`, `clean_comb_only`), routes:
+`shimmer/api/comb.py`, UI: **AI Detector** left-rail tab (`static/js/detector.js`),
+CLI: `--comb-check` and `--comb-clean-only`.
+
+Detects periodic deconvolution comb lattices across 1–8 kHz (and 8–20 kHz) left
+by transposed-convolution upsampling layers in neural audio codecs / vocoders
+(lattice-agnostic across 50–450 Hz spacings plus verified `Δf / 2` sub-grids,
+alongside Afchar et al. lower-hull autocorrelation `1x / 2x / 3x`).
+
+Four independent gates prevent false positives on clean human studio recordings
+(pink noise, 60 Hz mains hum, vibrato harmonic chords, non-stationary synth
+sections, and chord progressions all read `detected=False`):
+
+1. **Grid vs. shifted off-grid control excess** on the same song (`+0.37 Δf` and
+   `+0.63 Δf` controls): requires `>= 0.55 dB` Mid (or `>= 0.90 dB` Side with
+   `>= 0.35 dB` Mid).
+2. **Outer half-height peak width (`FWHM <= 7.0 Hz`):** separates crystal-locked
+   vocoder spikes (1.5–3.0 Hz) from musical notes/vibrato/FM sidebands (8–25 Hz).
+3. **Upper-band persistence (`>= 4` verified teeth in 3–8 kHz, `>= 6` in 1–8 kHz,
+   `>= 20%` lattice hit share)** plus a musical harmonic-drone guard rejecting
+   strong `< 1 kHz` fundamentals whose harmonics decay above 4 kHz.
+4. **Time-split stationarity:** every counted tooth must appear at the exact
+   same frequency bin in both the first and second halves of active frames.
+
+Verdicts: `none`, `faint` (diagnostic only, never auto-cleaned), `moderate`,
+`strong`. Only `moderate` and `strong` trigger `Settings.comb_clean` (on by
+default; bit-exact bypass when clean or on pass 2).
+
 ## Not yet
 
 - **Clicks and crackle.** The de-click still finds too few pops in dense

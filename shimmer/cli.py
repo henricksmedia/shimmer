@@ -74,6 +74,8 @@ def _build_parser() -> argparse.ArgumentParser:
             "  python -m shimmer input.wav output.wav --fix tones=0.5 --no-auto\n"
             "  python -m shimmer input.wav release.wav --master --release\n"
             "  python -m shimmer --suggest input.mp3\n"
+            "  python -m shimmer --comb-check \"path/to/track_or_folder\"\n"
+            "  python -m shimmer --comb-clean-only \"path/to/track_or_folder\" --out-dir \"path/to/out\"\n"
             "  python -m shimmer --list\n"
         ),
     )
@@ -91,12 +93,20 @@ def _build_parser() -> argparse.ArgumentParser:
                           "analysis finds (Fixed tones today)")
     fix.add_argument("--no-static-repair", action="store_true",
                      help="No Fixed tones at all, found or named (1.x's name)")
+    fix.add_argument("--no-comb", action="store_true",
+                     help="Disable automatic pre-master spectral comb cleaning")
     fix.add_argument("--preset", type=str, default=None,
                      help="A 1.x preset name: turns on the card it became")
     fix.add_argument("--list", "--list-presets", dest="list", action="store_true",
                      help="List the cards, loudness targets and formats, then exit")
     fix.add_argument("--suggest", type=str, default=None, metavar="INPUT",
                      help="Analyze INPUT and print what it finds, then exit")
+    fix.add_argument("--comb-check", type=str, default=None, metavar="PATH",
+                     help="Run local 4-gate spectral comb detector on a file or folder, then exit")
+    fix.add_argument("--comb-clean-only", type=str, default=None, metavar="PATH",
+                     help="Clean ONLY vocoder comb artifacts (no mastering/EQ/other fixes) on a file or folder")
+    fix.add_argument("--out-dir", type=str, default=None, metavar="DIR",
+                     help="Output folder for --comb-clean-only (defaults to <folder>/_Comb_Cleaned)")
 
     mst = ap.add_argument_group("mastering")
     mst.add_argument("--master", action="store_true",
@@ -201,7 +211,8 @@ def settings_from_args(args: argparse.Namespace) -> core.Settings:
     auto = not (args.no_auto or args.no_static_repair)
     if args.no_static_repair:
         fixes.pop("tones", None)
-    changes = {"fixes": fixes, "auto": auto}
+    comb_clean = not (getattr(args, "no_comb", False) or args.no_static_repair)
+    changes = {"fixes": fixes, "auto": auto, "comb_clean": comb_clean}
     # Lack of air and Loudness are fixed by mastering (the tone and loudness
     # targets): naming one turns mastering on, unless --no-master says no.
     by_mastering = [k for k in fixes
@@ -239,12 +250,105 @@ def _print_list() -> None:
 def _print_suggest(path: str) -> int:
     src = core.Source.load(path)
     found = core.findings(src)
+    comb = core.analyze_comb(src.audio, src.sr)
     labels = {c.key: c.label for c in core.catalog.CARDS}
     print(f"Analyzed: {path}\n")
-    if not found:
+    if not found and not comb.detected:
         print("  Nothing measurable to fix. Listen, and turn on a card for what you hear.")
     for f in found:
         print(f"  {labels.get(f.card, f.card)}: {f.detail}")
+    if comb.detected:
+        sp = f"{comb.spacing_hz:.1f} Hz" if comb.spacing_hz else "periodic"
+        print(f"  Spectral comb: {comb.verdict} ({sp} grid, {comb.teeth_1_8k}/{comb.teeth_1_8k_total} "
+              f"teeth in 1-8 kHz, +{comb.mid_net_db:.2f} dB Mid / +{comb.side_net_db:.2f} dB Side; "
+              f"auto-cleaned pre-master)")
+    return 0
+
+
+_COMB_AUDIO_EXTS = {".wav", ".flac", ".mp3", ".ogg", ".m4a", ".aac", ".aif", ".aiff"}
+
+
+def _print_comb_check(target: str) -> int:
+    p = Path(target)
+    if not p.exists():
+        print(f"shimmer: path not found: {target}", file=sys.stderr)
+        return 1
+    if p.is_file():
+        files = [p]
+    else:
+        files = sorted(f for f in p.iterdir()
+                       if f.is_file() and f.suffix.lower() in _COMB_AUDIO_EXTS)
+        if not files:
+            files = sorted(f for f in p.rglob("*")
+                           if f.is_file() and f.suffix.lower() in _COMB_AUDIO_EXTS)
+    if not files:
+        print(f"No audio files found in: {target}")
+        return 0
+    print(f"Local Spectral Comb Check ({len(files)} file{'s' if len(files) != 1 else ''}):\n")
+    n_det = 0
+    for fpath in files:
+        try:
+            x, sr = core.load_audio(str(fpath))
+        except core.AudioIOError as e:
+            print(f"  {fpath.name}: ERROR ({e})")
+            continue
+        r = core.analyze_comb(x, sr)
+        if r.detected:
+            n_det += 1
+        sp = f"{r.spacing_hz:6.1f} Hz" if r.spacing_hz else "     -   "
+        tag = r.verdict.upper()
+        print(f"  [{tag:8s}] score={r.score:5.1f} | grid={sp} | "
+              f"1-8k teeth={r.teeth_1_8k:2d}/{r.teeth_1_8k_total:2d} | "
+              f"net Mid={r.mid_net_db:+.2f} dB Side={r.side_net_db:+.2f} dB | "
+              f"ac={r.hull_ac_1x:.2f}/{r.hull_ac_2x:.2f} | {fpath.name}")
+    print(f"\nSummary: {n_det}/{len(files)} detected for auto-cleaning (moderate/strong).")
+    return 0
+
+
+def _run_comb_clean_only(target: str, out_dir: Optional[str]) -> int:
+    p = Path(target)
+    if not p.exists():
+        print(f"shimmer: path not found: {target}", file=sys.stderr)
+        return 1
+    if p.is_file():
+        files = [p]
+        root = p.parent
+    else:
+        root = p
+        files = sorted(f for f in p.iterdir()
+                       if f.is_file() and f.suffix.lower() in _COMB_AUDIO_EXTS)
+        if not files:
+            files = sorted(f for f in p.rglob("*")
+                           if f.is_file() and f.suffix.lower() in _COMB_AUDIO_EXTS)
+    if not files:
+        print(f"No audio files found in: {target}")
+        return 0
+    dest_root = Path(out_dir) if out_dir else (root / "_Comb_Cleaned")
+    dest_root.mkdir(parents=True, exist_ok=True)
+    print(f"Vocoder Comb Clean-Only ({len(files)} file{'s' if len(files) != 1 else ''}) -> {dest_root}\n")
+    cleaned = skipped = 0
+    for fpath in files:
+        try:
+            rel = fpath.relative_to(root)
+            out_path = dest_root / rel
+        except ValueError:
+            out_path = dest_root / fpath.name
+        if out_path.resolve() == fpath.resolve():
+            out_path = out_path.with_name(f"{out_path.stem}_cleaned{out_path.suffix}")
+        try:
+            res = core.clean_comb_only(str(fpath), str(out_path))
+        except Exception as e:  # noqa: BLE001
+            print(f"  [ERROR   ] {fpath.name}: {e}")
+            continue
+        b, a = res["before"], res["after"]
+        if res["skipped"]:
+            skipped += 1
+            print(f"  [SKIPPED ] {b['verdict'].upper():8s} ({b['score']:5.1f}) | {fpath.name} (already clean)")
+        else:
+            cleaned += 1
+            print(f"  [CLEANED ] {b['verdict'].upper():8s} ({b['score']:5.1f}) -> "
+                  f"{a['verdict'].upper():8s} ({a['score']:5.1f}) | {fpath.name}")
+    print(f"\nDone: {cleaned} cleaned, {skipped} skipped (untouched). Output: {dest_root}")
     return 0
 
 
@@ -271,6 +375,10 @@ def main(argv: Optional[List[str]] = None) -> int:
         _print_list()
         return 0
     try:
+        if args.comb_check:
+            return _print_comb_check(args.comb_check)
+        if args.comb_clean_only:
+            return _run_comb_clean_only(args.comb_clean_only, args.out_dir)
         if args.suggest:
             return _print_suggest(args.suggest)
         if not args.input or not args.output:
@@ -323,8 +431,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     tones = fixes.get("tones")
     if isinstance(tones, dict):
         print(f"  Fixed tones: {tones['notches']} notched, deepest {tones['deepest_db']:.0f} dB")
+    comb_rep = fixes.get("comb")
+    if isinstance(comb_rep, dict) and comb_rep.get("enabled"):
+        sp = comb_rep.get("spacing_hz")
+        sp_s = f" ({sp:g} Hz grid)" if sp else ""
+        print(f"  Spectral comb: {comb_rep['teeth']} teeth leveled{sp_s}, "
+              f"deepest {comb_rep['max_cut_db']:.1f} dB")
     ran = [core.catalog.card(k).label for k, v in fixes.items()
-           if k != "tones" and isinstance(v, dict) and v.get("enabled")]
+           if k not in ("tones", "comb") and isinstance(v, dict) and v.get("enabled")]
     if ran:
         print(f"  Also fixed: {', '.join(ran)}")
     waiting = [k for k, v in fixes.items() if v == "not built yet"]

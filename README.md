@@ -92,6 +92,15 @@ the same single-path 2.x audio engine:
   filename (and comment tag) plus the source file's hash — re-drop an
   original file to restore settings in one click, or paste any seed into the
   top-bar **Seed** button.
+- **Local AI Detector tab & pre-master vocoder comb cleaner.** A dedicated
+  **AI Detector** tab in the left menu scans individual tracks or whole folders
+  (with subfolder support) 100% locally using a 4-gate neural-vocoder spectral
+  comb detector (zero uploads, zero limits). Clean past mastered tracks in bulk
+  with **Clean vocoder artifacts only** (zero mastering, zero EQ, zero
+  re-limiting, preserving tags and originals) or let **Auto-clean vocoder
+  artifacts** (on by default in Master/Batch) automatically level verified
+  1–20 kHz vocoder combs before mastering and auto-bypass bit-exact on clean
+  songs.
 - **Cancelable export modal.** Live progress across every stage, truthful
   per-style subtitles, and **Cancel (Esc)** support.
 
@@ -532,9 +541,11 @@ Every tab sends your song through one function, `render()`, in this order:
    release copies are 44.1 kHz), the song is resampled first. That way the
    limiter's ceiling holds at the rate that is written.
 2. **Fixes.** One tool per card that is on: the notch filter first, then
-   the spectral de-noise, the de-esser, and the dynamic EQ. Each tool works
-   out its plan once from the whole song, so a preview window gets the same
-   treatment as the export.
+   the pre-master **spectral comb cleaner** (on by default, auto-bypasses
+   bit-exact whenever no verified periodic vocoder comb is detected), then the
+   spectral de-noise, the de-esser, and the dynamic EQ. Each tool works out its
+   plan once from the whole song, so a preview window gets the same treatment
+   as the export.
 3. **Tone.** With mastering on, the tone curve moves the song toward
    finished masters (Standard), the built-in target, or your reference
    track.
@@ -639,6 +650,8 @@ python -m shimmer input.wav output.wav --target cd
 python -m shimmer input.wav output.wav --fix tones=0.5 --no-auto
 python -m shimmer input.wav release.wav --master --release
 python -m shimmer --suggest input.mp3
+python -m shimmer --comb-check "path/to/track_or_folder"
+python -m shimmer --comb-clean-only "path/to/folder" --out-dir "path/to/out"
 python -m shimmer --list
 ```
 

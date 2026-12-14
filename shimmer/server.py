@@ -94,6 +94,7 @@ app.mount("/static", _NoCacheStaticFiles(directory=str(STATIC_DIR), html=True),
 # Routes of the new engine (shimmer.api), included as each area moves over
 # (docs/REBUILD-TRACKER.md Step 4).
 from . import __version__ as _shimmer_version  # noqa: E402
+from .api import comb as _api_comb  # noqa: E402
 from .api import render as _api_render  # noqa: E402
 from .api import rules as _api_rules  # noqa: E402
 from .api import sessions as _api_sessions  # noqa: E402
@@ -104,6 +105,7 @@ app.include_router(_api_rules.router)
 app.include_router(_api_sessions.router)
 app.include_router(_api_render.router)
 app.include_router(_api_tags.router)
+app.include_router(_api_comb.router)
 
 
 # ───────────────────────────────────────────────────────────────────────────

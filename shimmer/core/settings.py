@@ -77,9 +77,13 @@ class Settings:
     fix_modes        {card key: mode}: how a card's fix works, for a card with
                      more than one way (catalog.Card.modes); a card left out
                      uses its first mode
+    comb_clean       auto-clean periodic neural-vocoder spectral combs in
+                     Stage 2 (Fixes, before mastering); auto-bypasses bit-exact
+                     whenever no statistically verified comb is found
     """
     fixes: Dict[str, float] = field(default_factory=dict)
     auto: bool = True
+    comb_clean: bool = True
     mastering: bool = True
     loudness_target: str = catalog.DEFAULT_LOUDNESS
     custom_lufs: Optional[float] = None
@@ -117,6 +121,7 @@ class Settings:
         bands = [b for b in (_band(r) for r in (self.eq_bands or ())) if b is not None]
         self.eq_bands = tuple(bands[:int(catalog.EQ_LIMITS["max_bands"])])
         self.auto, self.mastering = bool(self.auto), bool(self.mastering)
+        self.comb_clean = bool(self.comb_clean)
         self.eq_enabled, self.trim_silence = bool(self.eq_enabled), bool(self.trim_silence)
         self.preserve_volume = bool(self.preserve_volume)
         self.reference_dynamics = bool(self.reference_dynamics)
@@ -157,7 +162,7 @@ class Settings:
     @classmethod
     def bypass(cls) -> "Settings":
         """Nothing on: render() returns the input unchanged."""
-        return cls(fixes={}, auto=False, mastering=False, eq_enabled=False,
+        return cls(fixes={}, auto=False, comb_clean=False, mastering=False, eq_enabled=False,
                    eq_bands=(), trim_silence=False)
 
     def replace(self, **changes: Any) -> "Settings":
@@ -173,6 +178,7 @@ class Settings:
         out: Dict[str, Any] = {
             "fixes": dict(self.fixes),
             "auto": self.auto,
+            "comb_clean": self.comb_clean,
             "mastering": self.mastering,
             "loudness_target": self.loudness_target,
             "format": self.format,
@@ -200,6 +206,7 @@ class Settings:
         return cls(
             fixes=d.get("fixes") if isinstance(d.get("fixes"), Mapping) else {},
             auto=d.get("auto", default.auto),
+            comb_clean=d.get("comb_clean", default.comb_clean),
             mastering=d.get("mastering", default.mastering),
             loudness_target=d.get("loudness_target", default.loudness_target),
             custom_lufs=d.get("custom_lufs"),

@@ -302,7 +302,7 @@ def _rate(fmt: catalog.Format, song_sr: Optional[int]) -> Dict[str, Any]:
 
 
 def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
-           noted: List[str]) -> Dict[str, Any]:
+           noted: List[str], comb: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     # Fixed tones, as render() plans them (_tones_plan): the card's amount
     # scales each notch; "auto" applies them at full depth when the card has
     # not been set.
@@ -401,7 +401,28 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
     not_built -= muted_on
 
     notch_on = on
-    on = notch_on or bool(runs)
+    comb_detected = bool(comb and comb.get("detected"))
+    comb_on = bool(s.comb_clean and comb_detected)
+    if comb is not None:
+        if comb_on:
+            sp = comb.get("spacing_hz")
+            sp_txt = f"{_num(sp)} Hz grid" if sp else "periodic grid"
+            n_t = int(comb.get("teeth_1_8k") or 0)
+            rows.append({
+                "key": "comb", "icon": "tune", "label": "Spectral comb",
+                "tool": "Comb cleaner",
+                "text": (f"Levels {n_t} razor-narrow comb teeth ({sp_txt}) in 1–8 kHz "
+                         f"and highs before mastering, leaving musical notes untouched."),
+                "tag": _tag("on", "On"), "muted": False,
+            })
+        elif s.comb_clean:
+            rows.append({
+                "key": "comb", "icon": "tune", "label": "Spectral comb",
+                "tool": "Comb cleaner",
+                "text": "No periodic spectral comb detected — auto-bypassed (audio untouched).",
+                "tag": _tag("nb", "Bypassed"), "muted": True,
+            })
+    on = notch_on or comb_on or bool(runs)
     # Two cards can share a tool (Harshness and Low-mid build-up both run
     # the dynamic EQ): name the tool once, with the cards it runs for.
     labels: List[str] = []
@@ -411,9 +432,15 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
         label = f"{tool} ({_join(share)})" if len(share) > 1 else tool
         if label not in labels:
             labels.append(label)
-    running = (["Notch filter"] if notch_on else []) + labels
+    running = (
+        (["Notch filter"] if notch_on else [])
+        + (["Spectral comb cleaner"] if comb_on else [])
+        + labels
+    )
     if len(running) > 1:
         name, gloss = ", ".join(running), "Runs the fix for each card that is on."
+    elif comb_on and not notch_on and not runs:
+        name, gloss = "Spectral comb cleaner", "Levels periodic neural-vocoder comb peaks before mastering."
     elif runs and not notch_on:
         name, gloss = running[0], _TOOL_GLOSS.get(catalog.card(runs[0]).tool, "")
     else:
@@ -444,6 +471,12 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
             badges += [_count(len(plan), "notch", "notches"), f"deepest −{_num(deepest)} dB"]
         if notch_on:
             badges.append(f"Amount {round(a * 100)}%")
+        if comb_on and comb is not None:
+            sp = comb.get("spacing_hz")
+            n_t = int(comb.get("teeth_1_8k") or 0)
+            badges.append(f"{_num(sp)} Hz comb" if sp else "Spectral comb")
+            if n_t:
+                badges.append(f"{n_t} teeth (1–8 kHz)")
         for k in runs:
             tool = catalog.card(k).tool
             shared = sum(1 for j in runs if catalog.card(j).tool == tool) > 1
@@ -459,7 +492,7 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
         badges += nb
         d["badges"], d["nb_badges"] = badges, nb
         if others:
-            n_run = int(notch_on) + len(runs)
+            n_run = int(notch_on) + int(comb_on) + len(runs)
             parts = [f"{n_run} fix{'es' if n_run != 1 else ''} run{'s' if n_run == 1 else ''}"]
             if to_mastering:
                 parts.append(f"{to_mastering} go{'es' if to_mastering == 1 else ''} to mastering")
@@ -829,6 +862,7 @@ def _report(s: Settings) -> Dict[str, Any]:
 def describe_chain(settings: Optional[Settings] = None, *,
                    song: Optional[Mapping[str, Any]] = None,
                    notches: Optional[Sequence[Notch]] = None,
+                   comb: Optional[Mapping[str, Any]] = None,
                    trim: Optional[Tuple[float, Optional[float]]] = None,
                    fades: Optional[Tuple[float, float]] = None,
                    reference: Optional[Mapping[str, Any]] = None,
@@ -871,7 +905,7 @@ def describe_chain(settings: Optional[Settings] = None, *,
     on_keys = [c.key for c in catalog.CARDS if c.key in picked]
     noted_keys = [c.key for c in catalog.CARDS if c.key in set(noted) and c.key not in picked]
 
-    fixes = _fixes(s, notches, on_keys, noted_keys)
+    fixes = _fixes(s, notches, on_keys, noted_keys, comb=comb)
     eq = _eq(s, int(out_sr or 48000))
     stages = [
         _read(song),

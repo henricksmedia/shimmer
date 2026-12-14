@@ -1,0 +1,695 @@
+/* detector.css — AI Detector tab: clean 1 → 2 → 3 workflow */
+
+/* Hide Master/Remix bottom transport bridge on AI Detector so there is never
+   a second, unrelated player sitting at the bottom of the screen. */
+body[data-tab="detector"] .bridge {
+    display: none;
+}
+
+/* Flush bottom padding so the sticky Step 3 bar docks cleanly at the bottom
+   with no table rows peeking underneath it. */
+body[data-tab="detector"] .page {
+    padding-bottom: 0;
+}
+
+.det-page {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    max-width: 1180px;
+    width: 100%;
+    min-height: 100%;
+}
+
+/* ── Numbered Step Headers ─────────────────────────────────────────── */
+.det-step-card {
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.det-step-card.is-over {
+    border-color: var(--cyan, #38bdf8);
+    background: rgba(56, 189, 248, 0.06);
+}
+
+.det-step-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px 0;
+    flex-wrap: wrap;
+}
+
+.det-step-head-plain {
+    padding: 2px 2px 0;
+}
+
+.det-step-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    background: rgba(56, 189, 248, 0.16);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+    font-size: 12px;
+    font-weight: 700;
+    flex: none;
+}
+
+.det-step-num.accent {
+    background: rgba(245, 165, 36, 0.18);
+    border-color: rgba(245, 165, 36, 0.55);
+    color: #fbbf24;
+}
+
+.det-step-num.muted {
+    background: rgba(255, 255, 255, 0.06);
+    border-color: rgba(255, 255, 255, 0.16);
+    color: var(--fg-2);
+}
+
+.det-step-title {
+    font-size: 14px;
+    font-weight: 650;
+    color: var(--fg-0, #f3f4f6);
+}
+
+.det-step-sub {
+    font-size: 12px;
+    color: var(--fg-3);
+}
+
+.det-step-body {
+    padding: 12px 16px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* ── Step 1: Folder & File Picker ──────────────────────────────────── */
+.det-folder-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+
+.det-folder-row .input {
+    flex: 1 1 280px;
+    min-width: 0;
+}
+
+.det-or {
+    font-size: 11.5px;
+    color: var(--fg-3);
+    padding: 0 2px;
+}
+
+.det-step1-foot {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 12px;
+    color: var(--fg-2);
+}
+
+.det-scan-status {
+    margin-left: auto;
+    color: var(--fg-2);
+}
+
+.det-scan-pct {
+    color: var(--fg-3);
+    font-size: 11.5px;
+}
+
+.det-progress-bar {
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+
+.det-progress-bar > i {
+    display: block;
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, var(--cyan, #38bdf8), #818cf8);
+    transition: width 0.15s ease;
+}
+
+.det-error-card {
+    padding: 10px 14px;
+    border-color: rgba(248, 113, 113, 0.45);
+    color: #fca5a5;
+    font-size: 12.5px;
+}
+
+/* ── Empty-state 3-step guide ──────────────────────────────────────── */
+.det-guide {
+    padding: 18px 20px;
+}
+
+.det-guide-title {
+    font-size: 12px;
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--fg-3);
+    margin-bottom: 12px;
+}
+
+.det-guide-steps {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+}
+
+@media (max-width: 820px) {
+    .det-guide-steps { grid-template-columns: 1fr; }
+}
+
+.det-guide-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+}
+
+.det-guide-item b {
+    display: block;
+    font-size: 13px;
+    color: var(--fg-0, #f3f4f6);
+    margin-bottom: 3px;
+}
+
+.det-guide-item span {
+    display: block;
+    font-size: 12px;
+    color: var(--fg-3);
+    line-height: 1.45;
+}
+
+/* ── Step 2: Compact Filter Pills & Results ────────────────────────── */
+.det-results-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.det-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.det-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.det-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.10);
+    background: rgba(255, 255, 255, 0.03);
+    color: var(--fg-2);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background 0.12s ease, color 0.12s ease;
+}
+
+.det-pill b {
+    font-variant-numeric: tabular-nums;
+    font-weight: 700;
+    color: var(--fg-1);
+}
+
+.det-pill:hover {
+    border-color: rgba(255, 255, 255, 0.22);
+    color: var(--fg-0, #fff);
+}
+
+.det-pill.active {
+    border-color: var(--cyan, #38bdf8);
+    background: rgba(56, 189, 248, 0.12);
+    color: var(--fg-0, #fff);
+}
+
+.det-pill.st-flagged b  { color: #fbbf24; }
+.det-pill.st-strong b   { color: #f87171; }
+.det-pill.st-moderate b { color: #fbbf24; }
+.det-pill.st-faint b    { color: #38bdf8; }
+.det-pill.st-none b     { color: #4ade80; }
+
+.det-toolbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: nowrap;
+}
+
+.det-toolbar-right .det-search-sm {
+    width: 180px;
+    flex: none;
+    padding: 5px 9px;
+    font-size: 12px;
+}
+
+.det-toolbar-right .det-sort-sm {
+    width: auto;
+    flex: none;
+    padding: 5px 24px 5px 9px;
+    font-size: 12px;
+}
+
+.det-ab-boost-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--fg-2);
+    white-space: nowrap;
+}
+
+.det-ab-boost-wrap .select {
+    width: auto;
+    flex: none;
+    padding: 4px 24px 4px 8px;
+    font-size: 12px;
+}
+
+/* ── Clean 4-Column Results Table ──────────────────────────────────── */
+.det-table-wrap {
+    overflow-x: auto;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    background: rgba(0, 0, 0, 0.18);
+}
+
+.det-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
+
+.det-table th {
+    text-align: left;
+    padding: 9px 12px;
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--fg-3);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    white-space: nowrap;
+}
+
+.det-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    vertical-align: middle;
+    color: var(--fg-1);
+}
+
+.det-table tr.det-row {
+    cursor: pointer;
+    transition: background 0.12s ease;
+}
+
+.det-table tr.det-row:hover {
+    background: rgba(255, 255, 255, 0.035);
+}
+
+.det-table tr.det-row.is-listening {
+    background: rgba(245, 165, 36, 0.07);
+}
+
+.det-table tr.det-detail-row td {
+    background: rgba(0, 0, 0, 0.28);
+    padding: 10px 16px 12px;
+    color: var(--fg-2);
+    font-size: 12px;
+}
+
+.det-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.det-badge.b-strong   { background: rgba(248, 113, 113, 0.16); color: #fca5a5; border: 1px solid rgba(248, 113, 113, 0.35); }
+.det-badge.b-moderate { background: rgba(251, 191, 36, 0.15);  color: #fde68a; border: 1px solid rgba(251, 191, 36, 0.35); }
+.det-badge.b-faint    { background: rgba(56, 189, 248, 0.14);  color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.3); }
+.det-badge.b-none     { background: rgba(74, 222, 128, 0.14);  color: #86efac; border: 1px solid rgba(74, 222, 128, 0.3); }
+.det-badge.b-error    { background: rgba(248, 113, 113, 0.12); color: #f87171; border: 1px solid rgba(248, 113, 113, 0.25); }
+
+.det-track-name {
+    font-weight: 600;
+    color: var(--fg-0, #f3f4f6);
+    word-break: break-word;
+}
+
+.det-track-sub {
+    font-size: 11.5px;
+    color: var(--fg-3);
+    margin-top: 2px;
+}
+
+.det-cleaned-pill {
+    display: inline-block;
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: #4ade80;
+    font-weight: 500;
+}
+
+.det-score-cell {
+    width: 110px;
+    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
+}
+
+.det-meter {
+    height: 4px;
+    width: 78px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.09);
+    margin-top: 5px;
+    overflow: hidden;
+}
+
+.det-meter > i {
+    display: block;
+    height: 100%;
+    border-radius: 999px;
+}
+
+.det-mono {
+    font-family: var(--font-mono, monospace);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.det-actions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+    align-items: center;
+    white-space: nowrap;
+}
+
+.det-filter-empty {
+    padding: 28px 16px;
+    text-align: center;
+    color: var(--fg-3);
+    font-size: 13px;
+    border: 1px dashed rgba(255, 255, 255, 0.09);
+    border-radius: 10px;
+}
+
+.det-detail-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 22px;
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--fg-2);
+}
+
+.det-peaks {
+    margin-top: 6px;
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+    color: var(--fg-3);
+}
+
+/* ── Inline Simple A/B Compare Drawer ──────────────────────────────── */
+.det-ab-card {
+    border: 1px solid rgba(245, 165, 36, 0.35);
+    background: linear-gradient(180deg, rgba(20, 24, 33, 0.98), rgba(14, 17, 24, 0.98));
+}
+
+.det-ab-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.det-ab-title {
+    font-size: 15px;
+    font-weight: 700;
+    color: var(--fg-0, #f3f4f6);
+    margin: 0;
+}
+
+.det-ab-sub {
+    font-size: 12px;
+    color: var(--fg-3);
+    margin-top: 3px;
+}
+
+.det-ab-sub.is-error {
+    color: #fca5a5;
+}
+
+.det-ab-switcher {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+
+@media (max-width: 640px) {
+    .det-ab-switcher { grid-template-columns: 1fr; }
+}
+
+.det-arm-btn {
+    position: relative;
+    background: rgba(255, 255, 255, 0.035);
+    border: 2px solid rgba(255, 255, 255, 0.10);
+    border-radius: 10px;
+    padding: 12px 10px;
+    color: var(--fg-1);
+    cursor: pointer;
+    text-align: center;
+    transition: border-color 0.12s, background 0.12s, transform 0.08s;
+}
+
+.det-arm-btn:hover { border-color: rgba(255, 255, 255, 0.24); }
+.det-arm-btn:active { transform: scale(0.99); }
+
+.det-arm-btn .kbd {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    font-size: 11px;
+    color: var(--fg-3);
+    background: rgba(255, 255, 255, 0.06);
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-family: var(--font-mono, monospace);
+}
+
+.det-arm-btn .arm-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    display: block;
+    margin-top: 2px;
+}
+
+.det-arm-btn .arm-sub {
+    font-size: 11.5px;
+    color: var(--fg-3);
+    display: block;
+    margin-top: 3px;
+}
+
+.det-arm-btn.active.kind-orig {
+    border-color: #8ea3c1;
+    background: rgba(142, 163, 193, 0.14);
+}
+.det-arm-btn.active.kind-clean {
+    border-color: #f5a524;
+    background: rgba(245, 165, 36, 0.14);
+}
+.det-arm-btn.active.kind-clean .arm-name { color: #f5a524; }
+
+.det-arm-btn.active.kind-rem {
+    border-color: #f0526b;
+    background: rgba(240, 82, 107, 0.14);
+}
+.det-arm-btn.active.kind-rem .arm-name { color: #f0526b; }
+
+.det-wave-wrap {
+    position: relative;
+    height: 60px;
+    background: #0b0e14;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 8px;
+    overflow: hidden;
+    cursor: pointer;
+    margin-bottom: 10px;
+}
+
+.det-wave-wrap canvas {
+    display: block;
+    width: 100%;
+    height: 100%;
+}
+
+.det-ab-transport {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.det-ab-tleft,
+.det-ab-tright {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.det-ab-play {
+    background: #f5a524;
+    color: #111;
+    border: none;
+    border-radius: 8px;
+    padding: 7px 16px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 88px;
+}
+
+.det-ab-play:hover { filter: brightness(1.08); }
+.det-ab-play:disabled { opacity: 0.45; cursor: default; }
+
+.det-ab-clock {
+    font-family: var(--font-mono, monospace);
+    font-size: 12.5px;
+    color: var(--fg-2);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Step 3: Sticky Clean & Export Bar ─────────────────────────────── */
+.det-export-bar {
+    position: sticky;
+    bottom: 0;
+    z-index: 6;
+    margin-top: auto;
+    background: #14120f;
+    border: 1px solid rgba(245, 165, 36, 0.38);
+    border-bottom: none;
+    border-radius: 12px 12px 0 0;
+    padding: 13px 16px 15px;
+    box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.det-export-main {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+}
+
+.det-export-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+    flex: 1 1 320px;
+}
+
+.det-export-info {
+    min-width: 0;
+}
+
+.det-export-title {
+    font-size: 13.5px;
+    font-weight: 650;
+    color: var(--fg-0, #f3f4f6);
+}
+
+.det-export-dest {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    font-size: 12px;
+    color: var(--fg-3);
+    flex-wrap: wrap;
+}
+
+.det-export-dest code {
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+    color: var(--fg-2);
+    background: rgba(255, 255, 255, 0.05);
+    padding: 1px 6px;
+    border-radius: 4px;
+    max-width: 480px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.det-link-btn {
+    background: none;
+    border: none;
+    padding: 0 4px;
+    font: inherit;
+    font-size: 12px;
+    color: var(--cyan, #38bdf8);
+    cursor: pointer;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.det-link-btn:hover { color: #bae6fd; }
+
+.det-export-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex: none;
+}
+
+.det-clean-progress {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+.det-clean-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--fg-2);
+}

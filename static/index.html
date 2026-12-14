@@ -22,6 +22,7 @@
 <link rel="stylesheet" href="/static/css/bento-master.css">
 <link rel="stylesheet" href="/static/css/queue.css">
 <link rel="stylesheet" href="/static/css/tag-editor.css">
+<link rel="stylesheet" href="/static/css/detector.css">
 <link rel="stylesheet" href="/static/css/tour.css">
 </head>
 <body>
@@ -44,6 +45,10 @@
     <button class="tab nav-btn" role="tab" data-tab="batch" aria-selected="false">
         <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6a2 2 0 0 1 2-2h3l2 2h5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         <span class="txt">Batch<span class="sub">whole folders</span></span>
+    </button>
+    <button class="tab nav-btn" role="tab" data-tab="detector" aria-selected="false" title="Scan files or folders locally for AI vocoder artifacts">
+        <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9.2" cy="9.2" r="5.7"/><path d="M13.6 13.6L17 17" stroke-linecap="round"/><path d="M6.8 10.6V7.8M9.2 11.4V6.8M11.6 10.2V8.2" stroke-linecap="round"/></svg>
+        <span class="txt">AI Detector<span class="sub">scan files &amp; folders</span></span>
     </button>
     <button type="button" class="nav-btn" id="tag-editor-launch-btn"
             title="Edit titles, tags and file names on finished songs without re-mastering">
@@ -702,6 +707,15 @@
 
                             <!-- Real active fix sliders from fault-picker.js -->
                             <div class="pb-effect hear-fixes" id="hear-fixes"></div>
+
+                            <div class="comb-guard-row" id="comb-guard-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);font-size:12px;">
+                                <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;color:var(--fg-1);"
+                                       title="Automatically levels periodic neural-vocoder artifacts (1–20 kHz) before mastering. Auto-bypasses (0.00 dB change) whenever a track is clean.">
+                                    <input type="checkbox" id="comb-clean-toggle" checked>
+                                    <span>Auto-clean vocoder artifacts</span>
+                                </label>
+                                <span id="comb-guard-badge" style="font-size:11px;color:var(--fg-3);white-space:nowrap;">Pre-master · auto-bypass</span>
+                            </div>
 
                             <div class="safety-removed">
                                 <div>
@@ -1457,6 +1471,206 @@
                     <pre class="batch-log" id="batch-log"></pre>
                 </div>
             </div>
+        </div>
+    </section>
+
+    <!-- ───────────── AI Detector tab ───────────── -->
+    <section id="tab-detector" class="tab-panel" role="tabpanel">
+        <div class="det-page">
+
+            <!-- STEP 1: Pick & Scan -->
+            <section class="card det-step-card" id="det-step-1">
+                <div class="det-step-head">
+                    <span class="det-step-num">1</span>
+                    <span class="det-step-title">Pick a folder or files to scan</span>
+                    <span class="det-step-sub">100% local · unlimited tracks · originals are never changed</span>
+                </div>
+                <div class="det-step-body">
+                    <div class="det-folder-row">
+                        <input type="text" id="det-folder-input" class="input"
+                               placeholder="Choose a folder of songs (e.g. your masters or distribute folder)…"
+                               autocomplete="off" spellcheck="false">
+                        <button type="button" class="btn btn-secondary" id="det-browse-btn">Browse…</button>
+                        <button type="button" class="btn btn-primary" id="det-scan-btn">Scan folder</button>
+                        <span class="det-or">or</span>
+                        <button type="button" class="btn btn-ghost" id="det-drop" title="Pick or drop 1 or more audio files">
+                            Pick / drop files…
+                        </button>
+                        <input type="file" id="det-file-input" multiple
+                               accept=".wav,.flac,.mp3,.ogg,.m4a,.aac,.aif,.aiff,audio/*" hidden>
+                    </div>
+                    <div class="det-step1-foot">
+                        <label class="checkbox-row" style="padding:0;">
+                            <input type="checkbox" id="det-recursive-chk">
+                            <span>Include subfolders</span>
+                        </label>
+                        <span class="det-scan-status" id="det-progress-text" hidden></span>
+                        <span class="det-mono det-scan-pct" id="det-progress-pct" hidden></span>
+                    </div>
+                    <div class="det-progress-bar" id="det-progress-wrap" hidden><i id="det-progress-fill"></i></div>
+                </div>
+            </section>
+
+            <div class="card det-error-card" id="det-error" hidden></div>
+
+            <!-- Empty state: explains the 3-step flow before first scan -->
+            <div class="card det-guide" id="det-empty">
+                <div class="det-guide-title">How this works</div>
+                <div class="det-guide-steps">
+                    <div class="det-guide-item">
+                        <span class="det-step-num muted">1</span>
+                        <div><b>Scan a folder</b><span>Pick any folder of past or current tracks (or drop files right onto Step 1).</span></div>
+                    </div>
+                    <div class="det-guide-item">
+                        <span class="det-step-num muted">2</span>
+                        <div><b>Listen A/B</b><span>Click <b>Listen</b> on any track to flip between <b>Original</b>, <b>Cleaned</b>, and <b>Removed</b>.</span></div>
+                    </div>
+                    <div class="det-guide-item">
+                        <span class="det-step-num muted">3</span>
+                        <div><b>Clean flagged tracks</b><span>Export cleaned copies with zero mastering or EQ — your originals stay untouched.</span></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- STEP 2: Review & Listen (shown once results exist) -->
+            <section class="det-results-section" id="det-results-section" hidden>
+                <div class="det-step-head det-step-head-plain">
+                    <span class="det-step-num">2</span>
+                    <span class="det-step-title">Review &amp; listen</span>
+                    <span class="det-step-sub">Click <b>Listen</b> to compare Original, Cleaned &amp; Removed · click any row for details</span>
+                </div>
+
+                <!-- Inline Simple A/B Compare drawer (opens when you click Listen on a track) -->
+                <div class="card det-ab-card" id="det-ab-card" hidden>
+                    <div class="card-body">
+                        <div class="det-ab-head">
+                            <div>
+                                <h3 class="det-ab-title" id="det-ab-title">Listen A/B</h3>
+                                <div class="det-ab-sub" id="det-ab-sub">Press 1 Original · 2 Cleaned · 3 Removed · Space Play/Pause</div>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:8px;">
+                                <span class="det-badge b-none" id="det-ab-delta" hidden></span>
+                                <button type="button" class="btn btn-ghost btn-sm" id="det-ab-close">Close</button>
+                            </div>
+                        </div>
+
+                        <div class="det-ab-switcher" role="group" aria-label="Switch audio version">
+                            <button type="button" class="det-arm-btn kind-orig active" data-ab-arm="orig">
+                                <span class="kbd">1</span>
+                                <span class="arm-name">Original</span>
+                                <span class="arm-sub">Untouched file</span>
+                            </button>
+                            <button type="button" class="det-arm-btn kind-clean" data-ab-arm="clean">
+                                <span class="kbd">2</span>
+                                <span class="arm-name">Cleaned</span>
+                                <span class="arm-sub">Vocoder artifacts removed</span>
+                            </button>
+                            <button type="button" class="det-arm-btn kind-rem" data-ab-arm="removed">
+                                <span class="kbd">3</span>
+                                <span class="arm-name">Removed</span>
+                                <span class="arm-sub" id="det-ab-rem-sub">Only what was taken out</span>
+                            </button>
+                        </div>
+
+                        <div class="det-wave-wrap" id="det-ab-wave-wrap" title="Click anywhere to seek">
+                            <canvas id="det-ab-wave"></canvas>
+                        </div>
+
+                        <div class="det-ab-transport">
+                            <div class="det-ab-tleft">
+                                <button type="button" class="det-ab-play" id="det-ab-play">Play</button>
+                                <button type="button" class="btn btn-secondary btn-sm" id="det-ab-back">−5s</button>
+                                <button type="button" class="btn btn-secondary btn-sm" id="det-ab-fwd">+5s</button>
+                                <span class="det-ab-clock" id="det-ab-clock">0:00 / 0:00</span>
+                            </div>
+                            <div class="det-ab-tright">
+                                <label class="checkbox-row" style="padding:0;font-size:12px;">
+                                    <input type="checkbox" id="det-ab-loop" checked>
+                                    <span>Loop</span>
+                                </label>
+                                <label class="det-ab-boost-wrap">
+                                    <span>Removed boost</span>
+                                    <select id="det-ab-boost" class="select">
+                                        <option value="auto" selected>Auto</option>
+                                        <option value="24">+24 dB</option>
+                                        <option value="18">+18 dB</option>
+                                        <option value="12">+12 dB</option>
+                                        <option value="0">0 dB</option>
+                                    </select>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Single-row compact filter pills + search + sort -->
+                <div class="det-toolbar">
+                    <div class="det-pills" role="group" aria-label="Filter results by verdict">
+                        <button type="button" class="det-pill active" data-filter="all">All <b id="det-stat-all">0</b></button>
+                        <button type="button" class="det-pill st-flagged" data-filter="detected">Flagged <b id="det-stat-flagged">0</b></button>
+                        <button type="button" class="det-pill st-strong" data-filter="strong">Strong <b id="det-stat-strong">0</b></button>
+                        <button type="button" class="det-pill st-moderate" data-filter="moderate">Moderate <b id="det-stat-moderate">0</b></button>
+                        <button type="button" class="det-pill st-faint" data-filter="faint">Faint <b id="det-stat-faint">0</b></button>
+                        <button type="button" class="det-pill st-none" data-filter="none">Clean <b id="det-stat-none">0</b></button>
+                    </div>
+                    <div class="det-toolbar-right">
+                        <input type="search" id="det-search" class="input det-search-sm" placeholder="Filter tracks…">
+                        <select id="det-sort" class="select det-sort-sm" aria-label="Sort results">
+                            <option value="severity">Worst first</option>
+                            <option value="name">Filename</option>
+                            <option value="order">Scan order</option>
+                        </select>
+                        <button type="button" class="btn btn-ghost btn-sm" id="det-clear-btn">Clear</button>
+                    </div>
+                </div>
+
+                <div class="det-table-wrap" id="det-table-wrap" hidden>
+                    <table class="det-table">
+                        <thead>
+                            <tr>
+                                <th>Result</th>
+                                <th>Track</th>
+                                <th>Strength</th>
+                                <th style="text-align:right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="det-tbody"></tbody>
+                    </table>
+                </div>
+
+                <div class="det-filter-empty" id="det-filter-empty" hidden>
+                    No tracks match this filter.
+                </div>
+            </section>
+
+            <!-- STEP 3: Sticky Clean & Export bar (pinned at bottom once folder results exist) -->
+            <section class="det-export-bar" id="det-clean-bar" hidden>
+                <div class="det-export-main">
+                    <div class="det-export-left">
+                        <span class="det-step-num accent">3</span>
+                        <div class="det-export-info">
+                            <div class="det-export-title" id="det-clean-summary">Clean flagged tracks (vocoder artifacts only)</div>
+                            <div class="det-export-dest">
+                                <span>Saves to:</span>
+                                <code id="det-out-display">&lt;folder&gt;\_Comb_Cleaned</code>
+                                <button type="button" class="det-link-btn" id="det-out-browse-btn">Change…</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="det-export-actions">
+                        <button type="button" class="btn btn-ghost btn-sm" id="det-open-out-btn" hidden>Open output folder</button>
+                        <button type="button" class="btn btn-primary" id="det-clean-all-btn">Clean all flagged</button>
+                    </div>
+                </div>
+                <div class="det-clean-progress" id="det-clean-progress" hidden>
+                    <div class="det-clean-progress-meta">
+                        <span id="det-clean-progress-text">Cleaning…</span>
+                        <span class="det-mono" id="det-clean-progress-pct">0%</span>
+                    </div>
+                    <div class="det-progress-bar"><i id="det-clean-progress-fill"></i></div>
+                </div>
+            </section>
+
         </div>
     </section>
 

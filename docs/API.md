@@ -502,3 +502,16 @@ reference library) are used by:
 - tests/test_abtest_*.py
 
 The rebuild is judged on the bench, so these routes stay as they are.
+
+## 12. Local AI Detector & Comb-Only Cleaning (`shimmer/api/comb.py`)
+
+| Route | Method | Sends | Returns |
+|---|---|---|---|
+| `/api/comb/scan-folder` | POST | `{"folder": str, "recursive": bool}` | SSE stream: `start`, per-file `file` (`name, rel_path, path, sr, duration_s, result`), `done` (`total, detected, counts, elapsed_s`) |
+| `/api/comb/scan-upload` | POST | multipart `file` | `{"name", "sr", "duration_s", "result": CombAnalysis.as_dict()}` |
+| `/api/comb/clean-only` | POST | `{"paths": [str], "root_folder": str, "output_folder": str}` | SSE stream: `start`, per-file `file` (`skipped, before, after, out_path`), `done` (`cleaned, skipped, errors, output_folder, elapsed_s`). Runs ONLY `comb_repair` (zero mastering/EQ/other fixes), skips clean tracks, preserves tags, and never overwrites originals. |
+| `/api/comb/audition` | POST | `{"path": str, "cleaned_path": str?}` | Prepares synchronized Original / Cleaned / Removed WAV streams (`audition_id, duration_s, before, after, removed_rel_db, auto_boost_db, peaks, urls.{orig,clean,removed}`) for the inline Simple A/B Compare player |
+| `/api/comb/audition/{id}/{kind}` | GET | `kind` = `orig` \| `clean` \| `removed` | Streams the synchronized WAV deck for gapless Web Audio 1/2/3 switching |
+
+`/api/upload` and `/api/load-local` also include `"comb": CombAnalysis.as_dict()`,
+and preview/process/chain payloads accept `"comb_clean": bool` (default `true`).

@@ -61,6 +61,7 @@ class Session:
     last_used: float = field(default_factory=time.time)
     track_analysis: Dict[str, Any] = field(default_factory=dict)
     repair_lines: list = field(default_factory=list)
+    comb_analysis: Optional[Dict[str, Any]] = None
     digest: str = ""
     stems: Optional[Dict[str, np.ndarray]] = None
     stems_info: Dict[str, Any] = field(default_factory=dict)
@@ -191,6 +192,7 @@ async def _open_session_from_file(original: str, name: str, sid: str,
     smart_trim = await loop.run_in_executor(None, core.smart_trim_plan, x, sr, edges, level_dips)
     digest = await loop.run_in_executor(None, core.file_digest, original)
     lines = await loop.run_in_executor(None, core.scan_fixed_lines, x, sr)
+    comb_info = await loop.run_in_executor(None, lambda: core.analyze_comb(x, sr).as_dict())
     source_tags = await loop.run_in_executor(None, core.tags.read_tags, original)
 
     sess = SESSIONS.create(samples=x, sr=sr, original_path=original,
@@ -198,6 +200,7 @@ async def _open_session_from_file(original: str, name: str, sid: str,
     sess.track_analysis = analysis
     sess.digest = digest
     sess.repair_lines = lines
+    sess.comb_analysis = comb_info
     # What the "What do you hear?" card shows as found, from the first drop.
     found = await loop.run_in_executor(None, core.findings, sess.source)
     project = projects_store.load_project(digest)
@@ -233,6 +236,7 @@ async def _open_session_from_file(original: str, name: str, sid: str,
         "level_dips": level_dips,
         "smart_trim": smart_trim,
         "repair": {"lines": lines, "plan": core.plan_from_lines(lines, sr).as_dict()},
+        "comb": comb_info,
         "findings": [dataclasses.asdict(f) for f in found],
         "digest": digest,
         # Any tier with a finished stem set for this exact file: the Remix

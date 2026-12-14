@@ -2,6 +2,7 @@
 
 import { initSingleTab } from './single.js';
 import { initBatchTab }  from './batch.js';
+import { initDetectorTab } from './detector.js';
 import { initRemixTab } from './remix.js';
 import { initHelp } from './help.js';
 import { initChainTab } from './chain.js';
@@ -18,6 +19,7 @@ const VIEW_TITLES = {
     single: ['Master', 'clean AI artifacts · master for release'],
     remix:  ['Remix', 'split into stems · rebalance · render the mix or export the parts'],
     batch:  ['Batch', 'whole folders, one pass'],
+    detector: ['AI Detector', '1. scan tracks · 2. listen A/B · 3. clean vocoder artifacts only'],
     chain:  ['Signal Chain', 'what actually happens to your audio'],
     settings: ['Settings', 'downloads · where finished files go'],
     help: ['Help', 'guides, controls and fixes'],
@@ -67,6 +69,7 @@ async function boot() {
         }
         await initSingleTab();
         await initBatchTab();
+        initDetectorTab();
         await initRemixTab();
         initChainTab();
         initHelp({ presetSelect: document.getElementById('preset-select') });

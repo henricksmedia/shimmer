@@ -3,7 +3,33 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.7.0] — 2026-12-13
+
+### Added
+
+- **Local AI Detector Tab (`AI Detector` in left menu) & Comb-Only Cleaner.**
+  Scan individual audio files or entire folders (with optional subfolder
+  recursion) 100% locally with a 4-gate neural-vocoder spectral comb detector
+  (`shimmer/core/analyze/comb.py`, `POST /api/comb/scan-folder`,
+  `POST /api/comb/scan-upload`) — zero uploads, zero rate limits, and four
+  false-positive guards (grid vs. off-grid control, `FWHM <= 7 Hz` narrow-spike
+  width, upper-band/harmonic-drone check, and whole-song time-split
+  stationarity).
+- **Standalone Clean-Only Mode for Past Mastered Tracks (`Clean vocoder
+  artifacts only` in AI Detector + `--comb-clean-only` CLI).** Run *only* the
+  surgical comb cleaner on flagged files (`POST /api/comb/clean-only`,
+  `shimmer.core.clean_comb_only`) with zero mastering, zero EQ, zero
+  re-limiting, preserved tags/format/sample rate, automatic clean-track
+  skipping, original-file protection, live before/after verification, and an
+  inline **Simple A/B Compare** player (**`1` Original · `2` Cleaned · `3`
+  Removed** with gapless Web Audio switching, clickable waveform, loop, and
+  configurable Removed boost, matching `static/ab/simple.html`).
+- **Pre-Master Auto-Clean Vocoder Artifacts (`Settings.comb_clean`, on by
+  default).** Runs in Stage 2 (`Fixes`) right after Fixed tones notches and
+  before Tone EQ, compression, tape saturation, and limiting
+  (`shimmer/core/repair/comb.py`), auto-bypassing bit-exact whenever no
+  verified comb is present, surfaced in Zone 1 Cleanup, Signal Chain, `3
+  Removed`, and CLI (`--comb-check`, `--comb-clean-only`, `--no-comb`).
 
 ## [2.6.2] — 2026-12-13
 

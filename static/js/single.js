@@ -105,6 +105,7 @@ export async function initSingleTab() {
             mastering: masteringPayload(),
             eq: eqPanel.getPayload(),
             repair: repairPayload(),
+            comb_clean: combCleanEnabled(),
             ...picker.payload(),
         };
         const key = JSON.stringify(payload);
@@ -1451,6 +1452,9 @@ export async function initSingleTab() {
         if (typeof saved.preserve_volume === 'boolean') {
             preserveVol.checked = saved.preserve_volume;
         }
+        if (typeof saved.comb_clean === 'boolean' && combCleanToggle) {
+            combCleanToggle.checked = saved.comb_clean;
+        }
         if (typeof saved.trim_silence === 'boolean') {
             trimSilence.checked = saved.trim_silence;
         }
@@ -1874,6 +1878,7 @@ export async function initSingleTab() {
         trimPanel?.setSession(r.session_id, r.duration_s, lastEdges, lastDips, lastSmartTrim);
 
         if (r.repair && r.repair.plan) setRepairPlan(r.repair.plan);
+        setCombAnalysis(r.comb || null);
         uploadFindings = r.findings || [];
         if (quick) quick.newSong();
         picker.setFindings(uploadFindings);
@@ -1996,6 +2001,10 @@ export async function initSingleTab() {
         }
         if (typeof recipe.preserve_volume === 'boolean') preserveVol.checked = recipe.preserve_volume;
         if (typeof recipe.trim_silence === 'boolean') trimSilence.checked = recipe.trim_silence;
+        if (typeof recipe.comb_clean === 'boolean' && combCleanToggle) {
+            combCleanToggle.checked = recipe.comb_clean;
+            renderCombBadge();
+        }
 
         // 5. Trim & Fades (opt-in when loading a seed from a different song, ON when restoring same song)
         if (includeTrim && recipe.trim && trimPanel && typeof trimPanel.setTrim === 'function') {
@@ -2224,6 +2233,7 @@ export async function initSingleTab() {
             output_format: outputFormat ? outputFormat.value : 'wav',
             preserve_volume: !!(preserveVol && preserveVol.checked),
             trim_silence: !!(trimSilence && trimSilence.checked),
+            comb_clean: combCleanEnabled(),
             tone_family: toneState.family || 'neutral',
         };
         if (trim) out.trim = trim;
@@ -2248,6 +2258,19 @@ export async function initSingleTab() {
         onOpenTagFolder: (folder) => {
             if (tagEditor) tagEditor.open({ folder });
         },
+    });
+
+    // Allow the AI Detector tab (or other tabs) to open a local file directly in Master.
+    document.addEventListener('shimmer:open-local-path', async (ev) => {
+        const path = ev && ev.detail && ev.detail.path;
+        if (!path) return;
+        document.querySelector('.tab[data-tab="single"]')?.click();
+        try {
+            const r = await loadLocalFile(path);
+            adoptLocalSession(r, { source_path: path, title: ev.detail.name || r.name });
+        } catch (err) {
+            setMetrics((err && err.message) || 'Could not open track in Master.');
+        }
     });
 
     tagEditor = initTagEditor({
@@ -2357,6 +2380,49 @@ export async function initSingleTab() {
 
     // ── Static repair (fixed lines) ─────────────────────────────────────
     const repairListEl = $('repair-list');
+
+    const combCleanToggle = $('comb-clean-toggle');
+    const combGuardBadge = $('comb-guard-badge');
+    let lastCombAnalysis = null;
+    function combCleanEnabled() {
+        return !combCleanToggle || !!combCleanToggle.checked;
+    }
+    function renderCombBadge() {
+        if (!combGuardBadge) return;
+        const on = combCleanEnabled();
+        const c = lastCombAnalysis;
+        if (!on) {
+            combGuardBadge.textContent = 'Off';
+            combGuardBadge.style.color = 'var(--fg-3)';
+            return;
+        }
+        if (!c) {
+            combGuardBadge.textContent = 'Pre-master · auto-bypass';
+            combGuardBadge.style.color = 'var(--fg-3)';
+            return;
+        }
+        if (c.detected) {
+            const sp = c.spacing_hz ? `${Math.round(c.spacing_hz)} Hz` : 'Comb';
+            const nt = c.teeth_1_8k || 0;
+            combGuardBadge.textContent = `${sp} · ${nt} teeth (active)`;
+            combGuardBadge.style.color = 'var(--cyan, #38bdf8)';
+        } else {
+            combGuardBadge.textContent = 'Clean · auto-bypassed';
+            combGuardBadge.style.color = 'var(--fg-3)';
+        }
+    }
+    function setCombAnalysis(info) {
+        lastCombAnalysis = info || null;
+        renderCombBadge();
+    }
+    if (combCleanToggle) {
+        combCleanToggle.addEventListener('change', () => {
+            renderCombBadge();
+            pushSettings();
+            previewCache.clear();
+            schedulePreviewRender();
+        });
+    }
 
     function setRepairPlan(plan) {
         const notches = Array.isArray(plan && plan.notches) ? plan.notches : [];
@@ -4000,6 +4066,7 @@ export async function initSingleTab() {
                 : null,
             tags_enabled: !tagsEnabled || tagsEnabled.checked,
             repair: repairPayload(),
+            comb_clean: combCleanEnabled(),
         };
     };
 
@@ -4056,6 +4123,7 @@ export async function initSingleTab() {
             sliders: controls.getValues(),
             preserve_volume: preserveVol.checked,
             trim_silence: trimSilence.checked,
+            comb_clean: combCleanEnabled(),
             output_format: outputFormat.value,
             mastering: masteringPayload(),
             eq: eqPanel.getPayload(),
@@ -4303,6 +4371,7 @@ export async function initSingleTab() {
             lastDips = r.level_dips || [];
             lastSmartTrim = r.smart_trim || null;
             if (r.repair && r.repair.plan) setRepairPlan(r.repair.plan);
+            setCombAnalysis(r.comb || null);
             uploadFindings = r.findings || [];
             if (quick) quick.newSong();
             picker.setFindings(uploadFindings);
@@ -4403,12 +4472,14 @@ export async function initSingleTab() {
             mastering: masteringPayload(),
             eq: eqPanel.getPayload(),
             repair: repairPayload(),
+            comb_clean: combCleanEnabled(),
             ...picker.payload(),
         };
         const paramsKey = JSON.stringify([
             payload.preset, payload.preset_strength, overrides,
             payload.preserve_volume, payload.mastering, payload.repair,
             payload.eq, payload.fixes, payload.fix_modes, payload.auto,
+            payload.comb_clean,
         ]);
         return { payload, paramsKey };
     }
@@ -5124,6 +5195,7 @@ export async function initSingleTab() {
                 mastering: masteringPayload(),
                 eq: eqPanel.getPayload(),
                 repair: repairPayload(),
+                comb_clean: combCleanEnabled(),
                 tags: tagsPayload(),
                 tone_family: toneState.family,
                 ...picker.payload(),

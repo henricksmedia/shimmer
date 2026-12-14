@@ -62,7 +62,8 @@ flowchart TD
   B --> C["Resample: only for the 16-bit release copies, to 44.1 kHz"]
   C --> D["De-click: Clicks and crackle (command line only in 2.0.0)"]
   D --> E["Notch filter: Fixed tones"]
-  E --> F0["Mid-shimmer cleaner: Shimmer (1-4.5 kHz)"]
+  E --> EC["Spectral comb cleaner: Auto-clean vocoder artifacts (auto-bypasses if clean)"]
+  EC --> F0["Mid-shimmer cleaner: Shimmer (1-4.5 kHz)"]
   F0 --> F["Spectral de-noise: High Sheen (5-12.5 kHz)"]
   F --> F2["Voice de-noise: Vocal grain"]
   F2 --> G["De-esser: Sibilance"]
@@ -112,8 +113,8 @@ steps, shown at the top: **1 Upload**, **2 Analyze**, **3 Clean & Master**.
 
 ### 2.1 The app around it
 
-- **Side rail:** Master, Remix, Batch, Signal Chain, Settings and Help. Below
-  them, a card shows the loaded song's name.
+- **Side rail:** Master, Remix, Batch, AI Detector, Tag Editor, Signal Chain,
+  Settings and Help. Below them, a card shows the loaded song's name.
 - **Transport bar** (along the bottom, on Master and Remix):
   - **Transport:** back to the start, back 5 s, play/pause, forward 5 s,
     and a scrubber you can click or drag. The amber band on the scrubber is

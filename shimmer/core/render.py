@@ -59,6 +59,7 @@ from .audio import eq as user_eq
 from .audio import filters, io, meters
 from .master import limiter, loudness, standard, tone
 from .progress import Progress
+from .repair import comb as comb_repair
 from .repair import declick, deesser, dynamic_eq, mid_shimmer, notch, phasiness, sheen, vocal_grain
 from .settings import EqBand, Settings
 
@@ -200,6 +201,18 @@ def _tones_amount(s: Settings) -> float:
     return max(0.0, float(amount))
 
 
+def _comb_plan(source: Source, sr: int, s: Settings) -> Optional[comb_repair.Plan]:
+    """The whole-song surgical spectral comb plan, or None when disabled or
+    auto-bypassed (no verified periodic vocoder comb found)."""
+    if not s.comb_clean:
+        return None
+    p = source._remember(
+        ("comb_plan", sr),
+        lambda: comb_repair.plan(source.at_rate(sr), sr),
+    )
+    return p if p.enabled else None
+
+
 def _tools(source: Source, sr: int, s: Settings,
            progress: Optional[Progress] = None) -> List[Tuple[str, Any, Any, float]]:
     """The fixes after the notch this render applies, in chain order:
@@ -334,14 +347,18 @@ def _tools_key(s: Settings) -> Tuple:
 
 
 def _fix(x: np.ndarray, sr: int, plan: List[notch.Notch],
-         tools: Sequence[Tuple[str, Any, Any, float]] = (), offset: int = 0) -> np.ndarray:
-    """The fixes: the de-click, the notch, then each other tool. Returns x
-    itself when nothing applies, so a bypass render is bit-exact."""
+         tools: Sequence[Tuple[str, Any, Any, float]] = (), offset: int = 0,
+         comb_plan: Optional[comb_repair.Plan] = None) -> np.ndarray:
+    """The fixes: de-click, Fixed tones notch, surgical spectral comb cleaner
+    (when a verified periodic comb is present), then each other tool. Returns
+    `x` itself when nothing applies, so a bypass render is bit-exact."""
     y = x
     for card, mod, p, amount in tools:
         if card in _BEFORE_NOTCH:
             y = mod.apply(y, sr, p, amount, offset)
     y = notch.apply(y, sr, plan) if plan else y
+    if comb_plan is not None and comb_plan.enabled:
+        y = comb_repair.apply(y, sr, comb_plan, 1.0, offset)
     for card, mod, p, amount in tools:
         if card not in _BEFORE_NOTCH:
             y = mod.apply(y, sr, p, amount, offset)
@@ -454,7 +471,7 @@ def _premaster(x: np.ndarray, sr: int, s: Settings) -> np.ndarray:
 
 def _whole_key(s: Settings, sr: int, plan: List[notch.Notch], what: str,
                reference: Optional[Source] = None) -> Tuple:
-    return (what, sr, s.eq_enabled, s.eq_bands, s.mastering,
+    return (what, sr, s.eq_enabled, s.eq_bands, s.mastering, bool(s.comb_clean),
             s.master_style, bool(s.reference_dynamics)) + _tone_key(s, reference) + (
         tuple((n.hz, n.depth_db, n.bw_hz) for n in plan), _tools_key(s))
 
@@ -469,7 +486,8 @@ def _gain_key(s: Settings, sr: int, plan: List[notch.Notch],
 def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                      reference: Optional[Source] = None) -> np.ndarray:
     x = source.at_rate(sr)
-    fixed = _fix(x, sr, plan, _tools(source, sr, s))
+    cplan = _comb_plan(source, sr, s)
+    fixed = _fix(x, sr, plan, _tools(source, sr, s), comb_plan=cplan)
     return _premaster(_toned(fixed, sr, _tone_curve(source, sr, s, reference),
                              _cutoff(source, sr), s.fixes), sr, s)
 
@@ -725,6 +743,7 @@ def tone_plan(source: Source, settings: Optional[Settings] = None, *,
     sr = catalog.output_format(s.format).rate_for(source.sr)
     x = source.at_rate(sr)
     plan = _tones_plan(source, sr, s, notches)
+    cplan = _comb_plan(source, sr, s)
     tools = _tools(source, sr, s)
     curve = None
     if s.mastering:
@@ -739,7 +758,7 @@ def tone_plan(source: Source, settings: Optional[Settings] = None, *,
         cutoff_hz=estimate_cutoff_hz(x, sr).get("cutoff_hz"),
         tone_curve_db=curve,
         notches=[{"hz": n.hz} for n in plan],
-        cleaner=(lambda ex: _fix(ex, sr, plan, tools)) if (plan or tools) else None,
+        cleaner=(lambda ex: _fix(ex, sr, plan, tools, comb_plan=cplan)) if (plan or cplan or tools) else None,
         no_boost_regions=no_boost)
     out["mastering_on"] = s.mastering
     return out
@@ -849,17 +868,26 @@ def render(source: Source, settings: Optional[Settings] = None,
 
     # 2. Fixes.
     plan = _tones_plan(source, sr, s, notches)
+    cplan = _comb_plan(source, sr, s)
     tools = _tools(source, sr, s, progress)
-    if plan or tools:
+    if plan or cplan or tools:
         _frac(progress, 0.60)
-        names = (["Fixed tones"] if plan else []) + [catalog.card(c).label for c, _, _, _ in tools]
+        names = (
+            (["Fixed tones"] if plan else [])
+            + (["Spectral comb"] if cplan else [])
+            + [catalog.card(c).label for c, _, _, _ in tools]
+        )
         details = []
         if plan:
             details.append(f"{len(plan)} notch{'es' if len(plan) != 1 else ''}")
+        if cplan and cplan.analysis is not None:
+            sp = cplan.analysis.spacing_hz
+            sp_txt = f"{sp:g} Hz · " if sp else ""
+            details.append(f"{sp_txt}{cplan.teeth_mid} comb teeth")
         for c, _, _, amt in tools:
             details.append(f"{catalog.card(c).label} {int(round(amt * 100))}%")
         _stage(progress, "fixes", ", ".join(names), " · ".join(details))
-    fixed = _fix(seg, sr, plan, tools, offset=a)
+    fixed = _fix(seg, sr, plan, tools, offset=a, comb_plan=cplan)
     if plan:
         report["fixes"]["tones"] = {
             "enabled": True, "notches": len(plan),
@@ -867,6 +895,8 @@ def render(source: Source, settings: Optional[Settings] = None,
                       for p in plan],
             "deepest_db": round(max(p.depth_db for p in plan), 1),
         }
+    if cplan:
+        report["fixes"]["comb"] = comb_repair.summary(cplan, 1.0)
     for card, mod, p, amount in tools:
         report["fixes"][card] = {"enabled": True, "amount": amount, **mod.summary(p, amount)}
     for key in s.fixes:

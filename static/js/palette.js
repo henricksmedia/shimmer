@@ -12,6 +12,7 @@ function buildActions() {
         { label: 'Go to Master',        cat: 'view', run: () => clickTab('single') },
         { label: 'Go to Remix (Stems)', cat: 'view', run: () => clickTab('remix') },
         { label: 'Go to Batch',         cat: 'view', run: () => clickTab('batch') },
+        { label: 'Go to AI Detector',   cat: 'view', run: () => clickTab('detector') },
         { label: 'Open Tag Editor (titles & file names)', cat: 'view', run: () => document.getElementById('tag-editor-launch-btn')?.click() },
         { label: 'Go to Signal Chain',  cat: 'view', run: () => clickTab('chain') },
         { label: 'Play / Pause',        cat: 'transport', run: () => document.getElementById('player-play')?.click() },

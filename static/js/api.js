@@ -410,3 +410,106 @@ export function postBatchStream(payload, {onMessage, onError, onDone} = {}) {
     })();
     return () => ctrl.abort();
 }
+
+export function scanCombFolderStream(payload, {onMessage, onError, onDone} = {}) {
+    const ctrl = new AbortController();
+    fetch('/api/comb/scan-folder', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+    }).then(async r => {
+        if (!r.ok) {
+            const txt = await r.text().catch(() => '');
+            let msg = `Scan failed (${r.status})`;
+            try { const d = JSON.parse(txt); if (d && d.detail) msg = d.detail; } catch (_) {}
+            throw new Error(msg);
+        }
+        const reader = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, {stream: true});
+            const parts = buf.split('\n\n');
+            buf = parts.pop();
+            for (const p of parts) {
+                const line = p.trim();
+                if (!line.startsWith('data:')) continue;
+                try { onMessage?.(JSON.parse(line.slice(5).trim())); } catch (_) {}
+            }
+        }
+        onDone?.();
+    }).catch(err => {
+        if (err.name !== 'AbortError') onError?.(err);
+    });
+    return { abort: () => ctrl.abort() };
+}
+
+export async function scanCombUpload(file) {
+    const fd = new FormData();
+    fd.append('file', file);
+    const r = await fetch('/api/comb/scan-upload', { method: 'POST', body: fd });
+    if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        throw new Error(d.detail || `Scan failed (${r.status})`);
+    }
+    return r.json();
+}
+
+export function cleanCombOnlyStream(payload, {onMessage, onError, onDone} = {}) {
+    const ctrl = new AbortController();
+    fetch('/api/comb/clean-only', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+        signal: ctrl.signal,
+    }).then(async r => {
+        if (!r.ok) {
+            const txt = await r.text().catch(() => '');
+            let msg = `Clean failed (${r.status})`;
+            try { const d = JSON.parse(txt); if (d && d.detail) msg = d.detail; } catch (_) {}
+            if (r.status === 404 && (msg === 'Not Found' || msg.startsWith('Clean failed'))) {
+                msg = 'Server update not loaded yet — close and restart Shimmer (start.bat), then try again.';
+            }
+            throw new Error(msg);
+        }
+        const reader = r.body.getReader();
+        const dec = new TextDecoder();
+        let buf = '';
+        while (true) {
+            const {value, done} = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, {stream: true});
+            const parts = buf.split('\n\n');
+            buf = parts.pop();
+            for (const p of parts) {
+                const line = p.trim();
+                if (!line.startsWith('data:')) continue;
+                try { onMessage?.(JSON.parse(line.slice(5).trim())); } catch (_) {}
+            }
+        }
+        onDone?.();
+    }).catch(err => {
+        if (err.name !== 'AbortError') onError?.(err);
+    });
+    return { abort: () => ctrl.abort() };
+}
+
+export async function prepareCombAudition({path, cleanedPath = ''} = {}) {
+    const r = await fetch('/api/comb/audition', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ path, cleaned_path: cleanedPath }),
+    });
+    if (!r.ok) {
+        const d = await r.json().catch(() => ({}));
+        let msg = d.detail || `Audition failed (${r.status})`;
+        if (r.status === 404 && (!d.detail || d.detail === 'Not Found')) {
+            msg = 'A/B audio player needs a quick restart — close and re-run Shimmer (start.bat), then click Listen again.';
+        }
+        throw new Error(msg);
+    }
+    return r.json();
+}
