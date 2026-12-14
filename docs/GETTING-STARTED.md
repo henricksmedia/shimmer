@@ -1,4 +1,4 @@
-# Getting started with Shimmer 2.5.0
+# Getting started with Shimmer 2.7.2
 
 Shimmer is a free app that cleans and masters songs made with AI music
 tools such as Suno and Udio. It runs on your own computer, on Windows,
@@ -8,7 +8,7 @@ never uploaded.
 This guide is for you if you have just downloaded Shimmer. You do not need
 to know how to master a song. The steps are in the order you will do them.
 
-Version 2.5.0 came out on 2026-12-12. Shimmer is made by The Treq.
+Version 2.7.2 came out on 2026-12-13. Shimmer is made by The Treq.
 
 **How to read this guide.** Words in **bold** are the words you will see on
 the screen: buttons, menus, cards and switches. When a sound term comes up
@@ -28,7 +28,7 @@ For every feature in detail, see [FEATURES.md](FEATURES.md).
 8. [The Settings tab and "Remember delivery defaults"](#8-the-settings-tab-and-remember-settings)
 9. [The command line in three examples](#9-the-command-line-in-three-examples)
 10. [If something goes wrong](#10-if-something-goes-wrong)
-11. [What is not in 2.5.0 yet](#11-what-is-not-in-250-yet)
+11. [What is not in 2.7.2 yet](#11-what-is-not-in-272-yet)
 
 ---
 
@@ -910,7 +910,7 @@ what the black window says.
 | Stems you split | `stem_cache` in the Shimmer folder |
 | Your settings | `settings.json` in `%APPDATA%\Shimmer\` on Windows, or `~/.config/shimmer/` on macOS and Linux |
 | Remix projects & source-hash links | The `projects` folder, in the same place as your settings |
-| Exported Recipe Seeds | The `recipes` folder (`<seed>.json`), in the same place as your settings |
+| Exported Recipe Seeds | The `recipes` folder (`<seed>.json`) next to your settings, plus readable `<save_folder>\_Shimmer_Seeds\` sidecar copies when saving to a folder |
 | Recent sessions, and "noted" card picks | Your browser's own storage |
 | Songs and exports while you work | Temporary folders, removed after one hour unused |
 | Finished files | Your browser's Downloads folder, or the folder you set in **Settings** |
@@ -921,7 +921,7 @@ installed.
 
 ---
 
-## 11. What is not in 2.5.0 yet
+## 11. What is not in 2.7.2 yet
 
 - **Clicks and crackle stays held back on screen.** The de-click is built
   but has not passed its dense-music tests yet, so the card says **Not built

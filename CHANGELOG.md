@@ -3,6 +3,38 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.7.2] — 2026-12-13
+
+### Added
+
+- **Trim & Fades Click-to-Play & Drag-to-Loop.** Replaced the `+` crosshair on
+  the zoomed Trim & Fades waveform with proper studio cursors (`pointer` on
+  empty space, `ew-resize` on handles and loop edges, `ns-resize` on the curve
+  bend diamond). Single-click anywhere to jump and play immediately from that
+  millisecond, or click and drag to sweep out a highlighted section and loop it
+  continuously while tweaking **IN / OUT / Fade / Curve** or A/B switching
+  `1 / 2 / 3` (press `Esc`, click `LOOP ×`, or single-click elsewhere to clear).
+
+### Changed & Fixed
+
+- **3×–5× Faster Live Audition & Export Caching.** Added a 1-slot whole-song
+  stage cache in `shimmer/core/render.py` (`whole_comb`, `whole_fixed`,
+  `whole_prelevel`) so tweaking EQ, Mastering Style, or loudness re-renders
+  rapidly without repeating earlier cleanup stages or growing RAM.
+- **Fixed `2 Processed` Staying Disabled After Prepare Jobs.** Resolved an
+  `ensurePrepared` / `pumpStreamQueue` race where stem-separation prepare jobs
+  skipped `enterStream(epoch)` and dropped rendered chunks, leaving **`2
+  Processed`** dimmed even after Live Audition reported ready.
+- **Web Audio Playback & Play-Button Recovery.** Synchronously unlocks
+  `AudioContext` on play, waits for resume before reporting active playback, and
+  keeps the Play/Pause icon accurate if audio stalls.
+- **1.5-Second Edit Grace Window & Smarter Completion Flash.** Raised the Live
+  Audition edit debounce to **1.5 seconds** so accidental clicks or rapid knob
+  tweaks don't immediately trigger renders, held Live Audition while the
+  **Restore Settings / Start Fresh** banner is open, and deduplicated the
+  centered *"Your track has been Shimmered."* flash so it fires once per new
+  processed mix (never on clicking `2 Processed`, `3 Removed`, or seeking).
+
 ## [2.7.1] — 2026-12-13
 
 ### Added
