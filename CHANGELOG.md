@@ -7,6 +7,13 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- **Live Audition Ambient Screen Shimmer, Top Action HUD & Completion Flash.**
+  While Live Audition or AI Sweep runs in the background on the Master tab, a
+  soft non-blocking full-viewport aurora shimmer (`pointer-events: none`) plus
+  a top-center live action pill (`AI SWEEP` / `PREPARING FIXES` / `LIVE
+  AUDITION` + elapsed timer) shows exactly what Shimmer is doing without
+  interrupting your work, finishing with a centered **`LIVE AUDITION READY` ·
+  Your track has been Shimmered.** flash.
 - **Live AI Vocoder Shield Visualizer & Fix Chips in Clean & Master Modal.**
   When the AI Detector triggers, the processing modal opens a compact `1–8 kHz`
   micro-spectrum visualizer that animates a cyan sweep flattening the detected
@@ -35,6 +42,15 @@ Versions follow [Semantic Versioning](https://semver.org/).
   Mastering Style labels, and the `≤1 kHz` Side width guard.
 - **Settings Label Polish.** Reworded the custom save-folder option to
   *A custom folder I choose…* for clarity.
+- **Skip Duplicate AI Sweep on Restored Recipes.** Dropping a track with a
+  saved master now holds AI Sweep while offering **Restore Settings** vs.
+  **Start Fresh**, skipping AI Sweep immediately when you restore your recipe.
+- **Lower-Right Live Audition Layout Fix.** Hidden the idle explainer text
+  whenever the Live Audition status pill is active so status text gets full
+  width and never squeezes or clips off-screen.
+- **Interactive Tour Updated.** Updated `static/js/tour.js` to cover the
+  **AI Detector** tab, **Auto-clean vocoder artifacts**, **Seed JSON**
+  archives, automatic generator-tag stripping, and Live Audition visual cues.
 
 ## [2.7.0] — 2026-12-13
 

@@ -515,3 +515,17 @@ The rebuild is judged on the bench, so these routes stay as they are.
 
 `/api/upload` and `/api/load-local` also include `"comb": CombAnalysis.as_dict()`,
 and preview/process/chain payloads accept `"comb_clean": bool` (default `true`).
+`GET /api/settings` / `POST /api/settings` also support `"keep_generator_tags": bool`
+(default `false` — third-party generator comments are stripped automatically on
+Master and AI Detector clean-only exports unless enabled).
+
+## 13. Seed JSON Archives (`shimmer/api/render.py`, `shimmer/projects_store.py`)
+
+| Route | Method | Returns |
+|---|---|---|
+| `/api/recipes` | GET | `{"recipes": [...], "recipes_dir": str}` — recent Schema-v2 Seed recipes + central archive folder path |
+| `/api/recipe/{seed}` | GET | `{"recipe": {...}}` — full Schema-v2 recipe (`comb_clean`, `ai_detector`, `fixes`, `mastering`, `eq`, `trim`, `metrics`, `tags`) |
+| `/api/recipe/{seed}/download` | GET | Downloadable `<song>_seed-<seed>.json` archive attachment |
+
+Saving a Master export to a custom folder (or running `/api/comb/clean-only`) also
+automatically writes a readable sidecar copy into `<output_folder>/_Shimmer_Seeds/`.

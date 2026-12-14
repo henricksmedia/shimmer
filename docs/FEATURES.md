@@ -874,12 +874,23 @@ Remix render. During a Master tab export it lights each stage as the server
 reports it, in chain order: read, trim, sample rate, fixes, tone, EQ,
 master, export, report. Stages that do not run in this export are dashed.
 Under the chain are the current stage, a short detail (for example the
-notches found, or the loudness target and ceiling) and a percentage.
+notches found, or the loudness target and ceiling), a percentage, and a live
+elapsed timer.
+
+When the AI Detector or AI cleanup fixes trigger on a track, the modal also
+opens the **AI Vocoder Shield** micro-spectrum visualizer (animating a cyan
+sweep that flattens the track's `1–8 kHz` comb spikes into an emerald floor)
+plus live emerald clearance chips for every active AI fix, finishing with the
+server-verified before → after score on the **Download** step.
 
 When the file is written, the window ends on the **Download** step: "Your
-file is ready", with **Download** and **Close**. When the file is saved to
-a folder (see [8.1](#81-settings-tab)), the step offers **Show in folder**
-and **Download a copy**.
+file is ready", with **Download**, **Save seed JSON**, and **Close**. When the
+file is saved to a custom folder (see [8.1](#81-settings-tab)), Shimmer also
+archives a readable `<song>_seed-<seed>.json` copy in `_Shimmer_Seeds\`, and
+the step offers **Show in folder** and **Download a copy**. Third-party AI
+generator provenance comments are stripped automatically from exported audio
+tags unless **Keep original AI generator comments in audio tags** is enabled
+in **Settings → Metadata & Seed Archive**.
 
 The server can stop a Master tab or Remix export between stages
 (`POST /api/cancel/{job_id}`). In 2.0.0 no screen has a Cancel button for

@@ -42,9 +42,9 @@ const STEPS = [
         preferred: 'bottom',
         body: [
             'Drop a WAV, MP3, FLAC, OGG, or M4A song here, or click <strong>Queue</strong> to import a <code>.json</code> review list and step through an album one track at a time.',
-            'Pick <strong>AI Track</strong> so AI Sweep scans for artifacts right away. Pick <strong>Regular Mix</strong> for normal recordings. Click <strong>Seed</strong> anytime to reload a recipe from a previous export.',
+            'Pick <strong>AI Track</strong> so AI Sweep scans for artifacts right away. Pick <strong>Regular Mix</strong> for normal recordings. Click <strong>Seed</strong> anytime to reload a recipe by 8-char code or load/save a Seed <code>.json</code> archive file.',
         ],
-        tip: 'Re-dropping an original song you mastered before offers a 1-click Restore Settings banner.',
+        tip: 'Re-dropping an original song you mastered before offers a 1-click Restore Settings banner and skips re-running AI Sweep. You can also drop any Seed .json file straight onto Master.',
     },
     {
         id: 'hero-stage',
@@ -85,6 +85,7 @@ const STEPS = [
         preferred: 'right',
         body: [
             'Click any chip to switch a fix on or off, then tap <strong>Gentle, Strong, or Heavy</strong> (or drag the slider) to dial it in.',
+            '<strong>Auto-clean vocoder artifacts</strong> stays on by default&mdash;it levels periodic AI vocoder spikes pre-master (auto-bypassing bit-exact on clean tracks) and lights up the live <strong>AI Vocoder Shield</strong> during export.',
             '<strong>Shimmer (1&ndash;4.5 kHz)</strong> removes metallic &ldquo;shhh&rdquo; wash in vocals and mids. <strong>High Sheen (5&ndash;12.5 kHz)</strong> tames glassy cymbal fizz up top. <strong>Notch</strong>, <strong>de-esser</strong>, and <strong>dynamic EQ</strong> handle whistles, sharp &ldquo;s&rdquo; sounds, and harsh or muddy bands.',
         ],
         tip: 'Dial in Cleanup first, then shape tone with EQ afterwards so EQ boosts never lift noise.',
@@ -148,7 +149,7 @@ const STEPS = [
             'Pick a loudness target in <strong>LUFS</strong> (how streaming apps measure volume). <strong>Commercial (&minus;9)</strong> matches most loud releases. <strong>Balanced (&minus;11)</strong> keeps more punch. <strong>Streaming (&minus;14)</strong> matches app playback.',
             'A <strong>true-peak limiter</strong> holds peaks under a safe <strong>dBTP ceiling</strong>. MP3, OGG, and M4A files are checked after encoding so they do not clip.',
         ],
-        tip: 'Open Tags & Options to save your artist name, album, copyright, and ISRC. Press Esc anytime to cancel an export.',
+        tip: 'Shimmer automatically strips AI generator metadata stamps from comments (configurable in Settings) and archives a full Seed JSON in _Shimmer_Seeds\\. Press Esc anytime to cancel an export.',
     },
     {
         id: 'player-bridge',
@@ -160,7 +161,7 @@ const STEPS = [
         preferred: 'top',
         body: [
             'Press <strong>Space</strong> to play. Press <strong>1</strong>, <strong>2</strong>, or <strong>3</strong> to flip between <strong>Original</strong>, <strong>Processed</strong>, and <strong>Removed</strong> right as the track plays.',
-            '<strong>Live</strong> streams your entire processed song automatically. Tick <strong>Loudness-matched A/B</strong> whenever you want both tracks at the exact same volume so your ears judge tone, not loudness.',
+            '<strong>Live</strong> streams your entire processed song automatically&mdash;the screen softly shimmers with a top status pill while rendering, then flashes <strong>Your track has been Shimmered.</strong> when ready. Tick <strong>Loudness-matched A/B</strong> to compare tone at equal volume.',
         ],
         tip: 'Switch Live from Full song to a 10 s, 20 s, or 30 s loop anytime to focus on one section.',
     },
@@ -168,13 +169,13 @@ const STEPS = [
         id: 'left-rail',
         kicker: 'More in Shimmer',
         accent: 'purple',
-        title: 'Remix, Batch, Signal Chain & Help',
+        title: 'AI Detector, Remix, Batch, Tags & More',
         target: '.rail',
         studio: true,
         preferred: 'right',
         body: [
-            '<strong>Remix</strong> splits a song into <strong>stems</strong> (vocals, drums, bass, and more) so you can mix and add effects. <strong>Batch</strong> runs a whole folder at once&mdash;with <strong>Album mode</strong> to keep quiet songs naturally softer than loud singles.',
-            '<strong>Signal Chain</strong> maps every active stage in order. <strong>Help</strong> holds full guides and troubleshooting.',
+            '<strong>AI Detector</strong> scans whole folders offline in 3 simple steps&mdash;listen with <strong>1 / 2 / 3 A/B</strong> (Original, Cleaned, Removed) and clean vocoder artifacts only without touching mastering or originals.',
+            '<strong>Remix</strong> splits stems, <strong>Batch</strong> runs folders with Album mode, <strong>Tag Editor</strong> edits titles &amp; metadata losslessly, and <strong>Signal Chain</strong> maps every active stage in order.',
         ],
         tip: 'Press Ctrl+K anytime to jump to any screen, action, or restart this tour.',
     },

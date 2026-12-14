@@ -154,29 +154,66 @@
     padding-top: 0;
     flex: 0 1 auto;
     min-width: 0;
-    flex-wrap: nowrap;
-    white-space: nowrap;
+    max-width: 100%;
+    flex-wrap: wrap;
+    column-gap: 8px;
+    row-gap: 4px;
+}
+.bridge .preview-controls {
+    min-width: 0;
+    flex-wrap: wrap;
+    gap: 6px;
 }
 /* The global .btn hover is a cool grey; on the warm deck it stays warm. */
 .bridge .btn-ghost:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); border-color: var(--line-2); }
-.bridge .preview-toggle-row { font-size: 12px; }
-.bridge .preview-select { padding: 4px 6px; }
-.bridge .preview-here-btn { padding: 4px 10px; }
+.bridge .preview-toggle-row { font-size: 12px; white-space: nowrap; flex: none; }
+.bridge .preview-select { padding: 3px 6px; width: auto; flex: none; }
+.bridge .preview-here-btn { padding: 3px 8px; font-size: 11px; white-space: nowrap; flex: none; }
+.bridge .bz-loop .bz-sub {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+}
+/* Never show the idle explainer alongside an active status pill — let the
+   status pill take the full width of the Live audition zone cleanly. */
+.bridge .bz-loop .bz-sub:has(.preview-status.busy) .preview-explainer,
+.bridge .bz-loop .bz-sub:has(.preview-status.live) .preview-explainer,
+.bridge .bz-loop .bz-sub:has(.preview-status.error) .preview-explainer {
+    display: none;
+}
 /* Idle instruction text is redundant (Live preview auto-enables on file
    load) and collides with the toggle at some widths — show the status
    only when it carries state (rendering / live / error). */
 .bridge .preview-status:not(.busy):not(.live):not(.error) { display: none; }
-/* Lives on its own sub-row under the loop controls (mirrors the Monitor
-   zone's loudness-match line). Its own line means the render/live status no
-   longer collides with the Live toggle, so it can't shove the controls
-   around at narrow widths. nowrap + ellipsis keeps it to one line so a
-   completed render never grows the bridge height. */
-.bridge .preview-status {
+/* Real ellipsis truncation inside the Live Audition pill: `inline-flex`
+   cannot ellipsis a bare text node, so use `inline-block` with the dot /
+   spinner anchored on the left so long status text truncates cleanly and
+   never pushes controls off-screen. */
+.bridge .preview-status.busy,
+.bridge .preview-status.live,
+.bridge .preview-status.error {
+    display: inline-block;
+    position: relative;
+    vertical-align: middle;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     max-width: 100%;
     min-width: 0;
+}
+.bridge .preview-status.busy { padding-left: 25px; }
+.bridge .preview-status.live { padding-left: 21px; }
+.bridge .preview-status.busy::before {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    margin-top: -5.5px;
+}
+.bridge .preview-status.live::before {
+    position: absolute;
+    left: 9px;
+    top: 50%;
+    transform: translateY(-50%);
 }
 /* Always-on orientation line: explains what Live does while it's off.
    Hidden by JS once Live is on, where the status pill takes over the row. */
@@ -527,6 +564,196 @@
     animation: process-backdrop-in 280ms ease both;   /* soft fade-in */
 }
 .process-modal-backdrop[hidden] { display: none; }
+
+/* ── Ambient Live Audition screen shimmer ──────────────────────────────
+   Soft, non-blocking full-viewport aurora wash + glowing edge halo while
+   Live Audition is rendering in the background. Uses the same aurora
+   palette as the mastering modal at a calmer opacity so you can feel
+   background rendering in peripheral vision while continuing to work. */
+.live-shimmer-wash {
+    position: fixed;
+    inset: 0;
+    z-index: 40;
+    pointer-events: none;
+    user-select: none;
+    overflow: hidden;
+    opacity: 0;
+    transition: opacity 280ms ease;
+}
+body[data-tab="single"].is-live-busy .live-shimmer-wash {
+    opacity: 1;
+}
+/* Subtle sweeping aurora wash (softer cousin of .process-modal-backdrop::before) */
+.live-shimmer-wash::before {
+    content: "";
+    position: absolute;
+    inset: -20%;
+    background: linear-gradient(100deg,
+        var(--amber) 0%, #ffd97a 18%, var(--gold) 38%,
+        #f472b6 55%, var(--amber) 75%, #ffd97a 100%);
+    background-size: 220% 100%;
+    filter: blur(52px);
+    opacity: 0.08;
+    animation: aurora-sweep 7s linear infinite, live-wash-pulse 2.2s ease-in-out infinite;
+    pointer-events: none;
+}
+/* Gentle pulsing viewport edge halo + top hairline so peripheral vision
+   catches background rendering immediately without ever getting in the way. */
+.live-shimmer-wash::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-top: 2px solid rgba(245, 165, 36, 0.55);
+    box-shadow: inset 0 0 64px rgba(245, 165, 36, 0.16),
+                inset 0 0 0 1.5px rgba(245, 165, 36, 0.24);
+    animation: live-edge-pulse 2.2s ease-in-out infinite;
+    pointer-events: none;
+}
+@keyframes live-wash-pulse {
+    0%, 100% { opacity: 0.045; }
+    50%      { opacity: 0.115; }
+}
+@keyframes live-edge-pulse {
+    0%, 100% { opacity: 0.45; }
+    50%      { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .live-shimmer-wash::before { animation: none; opacity: 0.06; }
+    .live-shimmer-wash::after  { animation: none; opacity: 0.7; }
+}
+
+/* ── Live Action HUD pill (top-center, non-blocking, tells you WHY it's busy) ── */
+.live-action-pill {
+    position: fixed;
+    top: 12px;
+    left: 50%;
+    transform: translate(-50%, -14px);
+    z-index: 41;
+    pointer-events: none;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    max-width: min(88vw, 680px);
+    padding: 7px 16px;
+    border-radius: 999px;
+    background: rgba(13, 16, 23, 0.90);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(245, 165, 36, 0.42);
+    box-shadow: 0 8px 26px rgba(0, 0, 0, 0.48),
+                0 0 18px rgba(245, 165, 36, 0.14);
+    opacity: 0;
+    transition: opacity 220ms ease, transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+body[data-tab="single"].is-live-busy .live-action-pill.show {
+    opacity: 1;
+    transform: translate(-50%, 0);
+}
+.live-action-pill .lap-spin {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    flex: none;
+    border: 2px solid rgba(245, 165, 36, 0.28);
+    border-top-color: var(--amber);
+    animation: preview-spin 700ms linear infinite;
+}
+.live-action-pill .lap-kicker {
+    font-size: 10.5px;
+    font-weight: 800;
+    letter-spacing: 0.10em;
+    text-transform: uppercase;
+    color: var(--amber);
+    white-space: nowrap;
+    flex: none;
+}
+.live-action-pill .lap-sep {
+    color: var(--fg-3);
+    flex: none;
+}
+.live-action-pill .lap-detail {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+}
+.live-action-pill .lap-elapsed {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-3);
+    white-space: nowrap;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ── Live Audition completion center flash ("Your track has been Shimmered.") ── */
+.live-shimmer-toast {
+    position: fixed;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -48%) scale(0.94);
+    z-index: 42;
+    pointer-events: none;
+    user-select: none;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    max-width: min(92vw, 960px);
+    padding: 30px 52px;
+    border-radius: 28px;
+    background: radial-gradient(ellipse at center,
+        rgba(8, 10, 15, 0.88) 0%,
+        rgba(8, 10, 15, 0.58) 58%,
+        rgba(8, 10, 15, 0) 100%);
+    opacity: 0;
+    transition: opacity 300ms ease, transform 320ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.live-shimmer-toast.show {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+}
+.live-shimmer-toast .lst-kicker {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: 12px;
+    font-weight: 800;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--success, #4ade80);
+    text-shadow: 0 2px 16px rgba(74, 222, 128, 0.45);
+}
+.live-shimmer-toast .lst-text {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    font-size: clamp(34px, 4.8vw, 64px);
+    font-weight: 800;
+    letter-spacing: -0.035em;
+    line-height: 1.08;
+    text-align: center;
+    color: #f8fafc;
+    text-shadow: 0 8px 34px rgba(0, 0, 0, 0.78);
+}
+.live-shimmer-toast .lst-brand {
+    background: linear-gradient(100deg,
+        var(--amber) 0%, #ffd97a 24%, var(--gold) 50%,
+        #f472b6 76%, var(--amber) 100%);
+    background-size: 220% 100%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    filter: drop-shadow(0 0 22px rgba(245, 165, 36, 0.35));
+    animation: aurora-sweep 5s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+    .live-action-pill { transform: translate(-50%, 0); transition: opacity 160ms ease; }
+    .live-action-pill .lap-spin { animation: none; }
+    .live-shimmer-toast { transform: translate(-50%, -50%); transition: opacity 180ms ease; }
+    .live-shimmer-toast .lst-brand { animation: none; }
+}
 /* Shimmer wash — the logomark's aurora gradient, blurred into a soft glow
    and slow-swept behind the card. Purely decorative; the card is z-indexed
    above it. Reuses the wordmark's own `aurora-sweep` keyframe. */

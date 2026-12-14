@@ -1990,6 +1990,7 @@ export async function initSingleTab() {
     function applyRecipe(recipe, { includeTrim = true } = {}) {
         if (!recipe || typeof recipe !== 'object') return;
         recipeRestoredSid = previewState.sessionId || 'manual';
+        autoSweptSid = previewState.sessionId || 'manual';
 
         // 1. Cleanup fixes & modes
         picker.reset({ keepPicks: false });
@@ -2058,10 +2059,16 @@ export async function initSingleTab() {
         if (studioBoard) {
             studioBoard.userEdit();
             studioBoard.sync();
+            const tag = recipe.seed ? ` #${recipe.seed}` : '';
+            studioBoard.setSweepStatus('done', `Restored recipe${tag} · skipped AI Sweep`);
         }
         pushSettings();
         previewCache.clear();
-        if (previewState.active) schedulePreviewRender(0);
+        if (previewState.active) {
+            schedulePreviewRender(0);
+        } else if (previewToggle && previewToggle.checked && currentFile) {
+            applyPreviewToggle(true);
+        }
     }
 
     function showRecipeBanner(match) {
@@ -2120,7 +2127,14 @@ export async function initSingleTab() {
                 dismissBtn.type = 'button';
                 dismissBtn.className = 'btn btn-ghost btn-sm';
                 dismissBtn.textContent = 'Start Fresh';
-                dismissBtn.addEventListener('click', hideRecipeBanner);
+                dismissBtn.addEventListener('click', () => {
+                    hideRecipeBanner();
+                    const sid = previewState.sessionId;
+                    if (studioBoard && studioBoard.getIntent() === 'ai' && sid && autoSweptSid !== sid && !autoBtn.disabled) {
+                        autoSweptSid = sid;
+                        autoBtn.click();
+                    }
+                });
                 recipeBannerActions.append(restoreBtn, dismissBtn);
             }
         }
@@ -4100,6 +4114,7 @@ export async function initSingleTab() {
         autoBtn.textContent = 'Scanning…';
         autoBtn.disabled = true;
         setAnalyzeDock('busy');
+        setBgActivity('sweep', 'AI Sweep', 'Scanning shimmer, fixed tones, vocal grain, sibilance & harshness…');
         if (studioBoard) studioBoard.setSweepStatus('scanning', 'Scanning shimmer, fixed tones, vocal grain, sibilance & harshness…');
         const busyEl = $('analysis-busy');
         const hintEl = $('analysis-hint');
@@ -4115,6 +4130,7 @@ export async function initSingleTab() {
                 slowDetectStatus = (detail) => {
                     if (currentFile !== fileAtStart) return;
                     if (busyText) busyText.innerHTML = `<b>Listening…</b> ${detail}`;
+                    setBgActivity('sweep', 'AI Sweep', `Listening · ${detail}`);
                     if (studioBoard) studioBoard.setSweepStatus('scanning', `Listening · ${detail}`);
                 };
                 const slow = await slowDetect(previewState.sessionId);
@@ -4140,6 +4156,7 @@ export async function initSingleTab() {
                 : `${labelOf(r.preset)} ${pct}%`);
             done = true;
             if (studioBoard) studioBoard.setSweepStatus('done', '');
+            clearBgActivity('sweep', { flashKicker: (!previewToggle || !previewToggle.checked) ? 'AI SWEEP COMPLETE' : '' });
             if (r.timeline && Array.isArray(r.timeline.intensity) &&
                 r.timeline.intensity.length > 0) {
                 lastTimeline = r.timeline.intensity;
@@ -4169,7 +4186,10 @@ export async function initSingleTab() {
             autoBtn.disabled = false;
             if (busyEl) busyEl.hidden = true;
             if (hintEl && !done) hintEl.hidden = false;
-            if (!done) setAnalyzeDock('idle');
+            if (!done) {
+                setAnalyzeDock('idle');
+                clearBgActivity('sweep');
+            }
         }
     });
 
@@ -4405,10 +4425,92 @@ export async function initSingleTab() {
         if (lbl) lbl.innerHTML = full ? '<b>Live</b> · full song' : '<b>Live</b> · loop edits';
     }
 
+    const liveShimmerToast = $('live-shimmer-toast');
+    const liveShimmerKicker = $('live-shimmer-kicker');
+    const liveActionPill = $('live-action-pill');
+    const liveActionKicker = $('live-action-kicker');
+    const liveActionDetail = $('live-action-detail');
+    const liveActionElapsed = $('live-action-elapsed');
+    let liveToastTimer = null;
+    let wasLiveBusy = false;
+    const bgTasks = new Map(); // key -> { kicker, detail }
+    let bgStartAt = 0;
+    let bgClockTimer = null;
+
+    function syncBgHud() {
+        const busy = bgTasks.size > 0;
+        document.body.classList.toggle('is-live-busy', busy);
+        if (!busy) {
+            if (bgClockTimer) { clearInterval(bgClockTimer); bgClockTimer = null; }
+            bgStartAt = 0;
+            if (liveActionPill) liveActionPill.classList.remove('show');
+            if (liveActionElapsed) liveActionElapsed.textContent = '';
+            return;
+        }
+        const cur = bgTasks.get('live') || bgTasks.get('sweep') || [...bgTasks.values()][0];
+        if (liveActionKicker) liveActionKicker.textContent = cur.kicker;
+        if (liveActionDetail) liveActionDetail.textContent = cur.detail;
+        if (liveActionPill) liveActionPill.classList.add('show');
+        if (!bgStartAt) {
+            bgStartAt = Date.now();
+            if (liveActionElapsed) liveActionElapsed.textContent = '';
+            if (bgClockTimer) clearInterval(bgClockTimer);
+            bgClockTimer = setInterval(() => {
+                if (!bgStartAt || !liveActionElapsed) return;
+                const s = Math.floor((Date.now() - bgStartAt) / 1000);
+                liveActionElapsed.textContent = s >= 1 ? `${s}s` : '';
+            }, 1000);
+        }
+    }
+
+    function setBgActivity(key, kicker, detail) {
+        bgTasks.set(key, { kicker, detail });
+        if (liveToastTimer) { clearTimeout(liveToastTimer); liveToastTimer = null; }
+        if (liveShimmerToast) liveShimmerToast.classList.remove('show');
+        syncBgHud();
+    }
+
+    function clearBgActivity(key, { flashKicker = '' } = {}) {
+        const had = bgTasks.delete(key);
+        syncBgHud();
+        if (had && bgTasks.size === 0 && flashKicker) {
+            flashShimmeredToast(flashKicker);
+        }
+    }
+
+    function flashShimmeredToast(kicker = 'LIVE AUDITION READY') {
+        if (!liveShimmerToast) return;
+        if (document.body.dataset.tab !== 'single') return;
+        if (processModal && processModal.isOpen && processModal.isOpen()) return;
+        if (liveShimmerKicker) liveShimmerKicker.textContent = kicker;
+        if (liveToastTimer) clearTimeout(liveToastTimer);
+        liveShimmerToast.classList.add('show');
+        liveToastTimer = setTimeout(() => {
+            liveShimmerToast.classList.remove('show');
+            liveToastTimer = null;
+        }, 1450);
+    }
+
     function setPreviewStatus(text, kind = '') {
         previewStatus.textContent = text;
         previewStatus.classList.remove('live', 'error', 'busy');
         if (kind) previewStatus.classList.add(kind);
+        if (previewExplainer) {
+            previewExplainer.hidden = (kind === 'busy' || kind === 'live' || kind === 'error');
+        }
+        const isBusy = kind === 'busy';
+        if (isBusy) {
+            const lower = String(text || '').toLowerCase();
+            const kicker = (lower.includes('reading the whole song') || lower.includes('getting ready') || lower.includes('preparing'))
+                ? 'PREPARING FIXES'
+                : 'LIVE AUDITION';
+            setBgActivity('live', kicker, text || 'Rendering preview…');
+        } else if (kind === 'live' && wasLiveBusy) {
+            clearBgActivity('live', { flashKicker: 'LIVE AUDITION READY' });
+        } else {
+            clearBgActivity('live');
+        }
+        wasLiveBusy = isBusy;
     }
 
     function stopStreamEngine() {
@@ -4515,14 +4617,24 @@ export async function initSingleTab() {
             if (studioBoard) studioBoard.setFindings(uploadFindings);
             {
                 const sid = r.session_id;
-                if (studioBoard && studioBoard.getIntent() === 'ai' && autoSweptSid !== sid && !autoBtn.disabled) {
+                if (r.recipe_match) {
+                    // Hold AI Sweep while the user chooses Restore Settings vs. Start Fresh!
+                    if (studioBoard) {
+                        const mSeed = r.recipe_match.seed ? ` #${r.recipe_match.seed}` : '';
+                        studioBoard.setSweepStatus(
+                            'idle',
+                            `Previous recipe${mSeed} found — Restore Settings or Start Fresh`,
+                        );
+                    }
+                } else if (studioBoard && studioBoard.getIntent() === 'ai' && autoSweptSid !== sid && !autoBtn.disabled) {
                     // Unified automatic AI Sweep: runs deep analysis + awaits the single shared
                     // slowDetect(sid) pass + builds Suggested EQ and the noise timeline.
                     autoSweptSid = sid;
                     autoBtn.click();
                 } else {
                     slowDetect(sid).then((slow) => {
-                        if (slow.length && previewState.sessionId === sid) {
+                        if (slow.length && previewState.sessionId === sid
+                            && !(recipeRestoredSid && recipeRestoredSid === sid)) {
                             const all = [...uploadFindings, ...slow];
                             picker.setFindings(all);
                             if (quick) quick.setFindings(all);
