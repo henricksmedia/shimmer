@@ -165,14 +165,33 @@ def test_render_integrates_comb_pre_master_with_preview_match_and_bypass():
 
 def test_signal_chain_shows_comb_active_and_auto_bypassed():
     s = Settings(auto=False, comb_clean=True, mastering=True)
-    # Active comb
+    # Active comb: populates Fixes row AND spectrum bar
     v_on = describe_chain(s, comb={"detected": True, "spacing_hz": 200.0, "teeth_1_8k": 24})
     fixes_on = next(st for st in v_on["stages"] if st["key"] == "fixes")
     assert fixes_on["on"] is True
     assert any(r["key"] == "comb" and r["tag"]["kind"] == "on" for r in fixes_on["fixes"])
+    assert [800.0, 19500.0] in (fixes_on["band"].get("ranges") or [])
 
     # Clean track -> auto-bypassed
     v_off = describe_chain(s, comb={"detected": False, "spacing_hz": None, "teeth_1_8k": 0})
     fixes_off = next(st for st in v_off["stages"] if st["key"] == "fixes")
     assert fixes_off["on"] is False
     assert any(r["key"] == "comb" and r["tag"]["text"] == "Bypassed" for r in fixes_off["fixes"])
+
+    # Detected comb with comb_clean=False -> explicitly shown as Off
+    s_disabled = Settings(auto=False, comb_clean=False, mastering=True)
+    v_dis = describe_chain(s_disabled, comb={"detected": True, "spacing_hz": 200.0, "teeth_1_8k": 24})
+    fixes_dis = next(st for st in v_dis["stages"] if st["key"] == "fixes")
+    assert fixes_dis["on"] is False
+    assert any(r["key"] == "comb" and r["tag"]["text"] == "Off" for r in fixes_dis["fixes"])
+
+    # Cleanup-aware Tone EQ guard + 1 kHz Side guard + non-default Mastering Style
+    s_guarded = Settings(auto=False, fixes={"shimmer": 0.6}, master_style="warm_analog", mastering=True)
+    v_g = describe_chain(s_guarded)
+    tone_g = next(st for st in v_g["stages"] if st["key"] == "tone")
+    master_g = next(st for st in v_g["stages"] if st["key"] == "master")
+    assert "cleanup guard" in tone_g["badges"]
+    assert "Warm Analog" in master_g["badges"]
+    assert "side guard ≤1 kHz" in master_g["badges"]
+    width_step = next(txt for title, txt in master_g["steps"] if title == "Mono bass and width")
+    assert "1 kHz" in width_step

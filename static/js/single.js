@@ -4951,7 +4951,8 @@ export async function initSingleTab() {
         if (rate && song && rate !== song) set.add('rate');
         const p = picker.payload();
         if (Object.values(p.fixes).some((v) => v > 0)
-            || (lastRepair && lastRepair.notches.some((n) => n.on !== false))) set.add('fixes');
+            || (lastRepair && lastRepair.notches.some((n) => n.on !== false))
+            || (combCleanEnabled() && lastComb && lastComb.detected)) set.add('fixes');
         const eq = eqPanel.getPayload();
         if (eq && eq.enabled && (eq.bands || []).some((b) => b.enabled !== false)) set.add('eq');
         if (masterOn) { set.add('tone'); set.add('master'); }

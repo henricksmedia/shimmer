@@ -409,7 +409,7 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
             sp_txt = f"{_num(sp)} Hz grid" if sp else "periodic grid"
             n_t = int(comb.get("teeth_1_8k") or 0)
             rows.append({
-                "key": "comb", "icon": "tune", "label": "Spectral comb",
+                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
                 "tool": "Comb cleaner",
                 "text": (f"Levels {n_t} razor-narrow comb teeth ({sp_txt}) in 1–8 kHz "
                          f"and highs before mastering, leaving musical notes untouched."),
@@ -417,10 +417,17 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
             })
         elif s.comb_clean:
             rows.append({
-                "key": "comb", "icon": "tune", "label": "Spectral comb",
+                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
                 "tool": "Comb cleaner",
                 "text": "No periodic spectral comb detected — auto-bypassed (audio untouched).",
                 "tag": _tag("nb", "Bypassed"), "muted": True,
+            })
+        elif comb_detected:
+            rows.append({
+                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
+                "tool": "Comb cleaner",
+                "text": "Periodic vocoder comb detected, but Auto-clean vocoder artifacts is turned off.",
+                "tag": _tag("nb", "Off"), "muted": True,
             })
     on = notch_on or comb_on or bool(runs)
     # Two cards can share a tool (Harshness and Low-mid build-up both run
@@ -452,10 +459,14 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
     ranges = [(k, _card_band(k)) for k in runs]
     ranges = [(k, r) for k, r in ranges if r]
     spans = [f"{catalog.card(k).label} {_hz(lo)}–{_hz(hi)}" for k, (lo, hi) in ranges]
-    if plan or ranges:
+    band_ranges = [[lo, hi] for _, (lo, hi) in ranges]
+    if comb_on:
+        band_ranges.insert(0, [800.0, 19500.0])
+        spans.insert(0, "Vocoder artifacts 800 Hz–19.5 kHz")
+    if plan or band_ranges:
         d["band"] = {"notches": [hz for hz, _ in (plan or [])]}
-        if ranges:
-            d["band"]["ranges"] = [[lo, hi] for _, (lo, hi) in ranges]
+        if band_ranges:
+            d["band"]["ranges"] = band_ranges
         parts = ([f"Notches at {_join([_hz(hz) for hz, _ in plan])}"] if plan else []) + spans
         d["band_text"] = "; ".join(parts) + "."
     else:
@@ -548,13 +559,21 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
     top = (f"Nothing is boosted at or above 90% of the frequency where the song’s top end "
            f"stops, or above {_hz(tone.boost_limit_hz(None))} when that point can’t be "
            "found. Up there it is mostly noise.")
+    guard_cards = [catalog.card(k).label for k in ("shimmer", "sheen", "harshness", "sibilance")
+                   if float(s.fixes.get(k, 0.0)) > 0.0]
+    guard_words = (
+        f"Cleanup guard is active for {_join(guard_cards)}: Tone match restrains boosts in "
+        "those bands so it never puts back artifacts Cleanup just removed."
+        if guard_cards else ""
+    )
+    guard_badge = ["cleanup guard"] if guard_cards else []
     if reference is not None:
         pct = round(s.match_amount * 100)
         name = reference.get("name") or "your reference"
         return _stage(
             "tone", "Reference match", "Moves the tone toward your reference track.", on=True,
             verdict=f"On · matching {name}, Amount {pct}%",
-            badges=[f"Amount {pct}%", f"{tilt} tilt", f"±{limit} dB max"],
+            badges=[f"Amount {pct}%", f"{tilt} tilt", f"±{limit} dB max"] + guard_badge,
             band=band, band_text=band_text,
             paras=["Mastering shapes the tone toward your reference track, band by band. Both "
                    "songs are matched in level first, so only the tone is compared. The "
@@ -565,7 +584,8 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
                    f"{_num(tone._HARSH_MAX_BOOST_DB)} dB.",
                    "Where either song has no top end to compare, that part is not matched. "
                    + top]
-            + ([tilt_words] if tilt_words else []),
+            + ([tilt_words] if tilt_words else [])
+            + ([guard_words] if guard_words else []),
             action=act)
     inten = _INTENSITY.get(s.intensity, s.intensity.title())
     if s.tone_target != "builtin":
@@ -574,7 +594,7 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
         return _stage(
             "tone", "Tone match", "Moves the tone toward the tone of finished masters.",
             on=True, verdict=f"On · Standard, Tone match {inten}, Tilt {tilt}",
-            badges=["Standard", inten, f"{tilt} tilt", f"±{limit} dB max"],
+            badges=["Standard", inten, f"{tilt} tilt", f"±{limit} dB max"] + guard_badge,
             band=band, band_text=band_text,
             paras=["Standard mastering starts the way online mastering services do: a broad, "
                    "gentle EQ toward the tone of finished masters. The curve is worked out "
@@ -586,6 +606,7 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
                    f"{_num(tone._HARSH_MAX_BOOST_DB)} dB.",
                    top]
             + ([tilt_words] if tilt_words else [])
+            + ([guard_words] if guard_words else [])
             + ["Compression, saturation and stereo come after the EQ, in the Master stage."],
             action=act)
     share = round(tone.INTENSITY_STRENGTH.get(s.intensity, 0.55) * 100)
@@ -593,7 +614,7 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
     return _stage(
         "tone", "Tone match", "Moves the tone toward Shimmer’s built-in target.", on=True,
         verdict=f"On · Tone match {inten}, Tilt {tilt}",
-        badges=[inten, f"{tilt} tilt", f"+{boost} / −{cut} dB max"],
+        badges=[inten, f"{tilt} tilt", f"+{boost} / −{cut} dB max"] + guard_badge,
         band=band, band_text=band_text,
         paras=["Mastering shapes the tone toward Shimmer’s tone target, band by band. The "
                "curve is worked out from the song as it came in, before the fixes.",
@@ -601,6 +622,7 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
                f"85%). No band is boosted more than {boost} dB or cut more than {cut} dB.",
                top]
         + ([tilt_words] if tilt_words else [])
+        + ([guard_words] if guard_words else [])
         + ["To move toward a reference track instead, set the tone target to Reference "
            f"track and load one. It moves by the Amount you set, within ±{limit} dB."],
         action=act)
@@ -672,19 +694,25 @@ def _signed(v: float) -> str:
 _UNKNOWN_GAIN = "The amount shows here once the preview has played with these settings."
 
 
-def _standard_steps(profile: Optional[standard.StyleProfile] = None) -> List[List[str]]:
+def _standard_steps(profile: Optional[standard.StyleProfile] = None,
+                    shimmer_on: bool = False) -> List[List[str]]:
     """Standard mastering's steps before the gain (master.standard)."""
     p = profile if profile is not None else standard.PROFILES["standard"]
     lo, hi = _hz(standard.XOVER_LOW_HZ), _hz(standard.XOVER_HIGH_HZ)
+    width_hi = _hz(1000.0) if shimmer_on else hi
+    width_guard_note = (
+        f" (capped at {width_hi} while Shimmer cleanup is on so side sheen is never amplified)"
+        if shimmer_on else f" (leaving highs above {hi} clean of sheen)"
+    )
     mono_hz = _hz(p.mono_bass_hz)
     width_text = (
         f"Below {mono_hz} the song is made mono, so the low end stays solid on any speaker. "
-        + (f"Adds up to {_num(p.width_boost_db)} dB of stereo width across {mono_hz}–{hi} "
-           f"(leaving highs above {hi} clean of sheen) while holding mono correlation at or "
+        + (f"Adds up to {_num(p.width_boost_db)} dB of stereo width across {mono_hz}–{width_hi}"
+           f"{width_guard_note} while holding mono correlation at or "
            f"above +{_num(p.min_corr, 2)}."
            if p.width_boost_db > 0
            else f"A narrow mix gets up to {_num(p.width_max_db)} dB more side across "
-                f"{mono_hz}–{hi}, leaving highs above {hi} untouched. A wide one is left alone.")
+                f"{mono_hz}–{width_hi}{width_guard_note}. A wide one is left alone.")
     )
     steps = [
         ["Multiband compressor", f"Splits the song into three bands, at {lo} and {hi}. "
@@ -724,23 +752,34 @@ def _master(s: Settings, fmt: catalog.Format, changed: bool,
         t_label = "Custom" if s.custom_lufs is not None else t.label
         lufs, ceil, cut = _num(s.effective_target_lufs()), _db1(fmt.ceiling_dbtp), _num(LOW_CUT_HZ)
         std = standard_on
+        shimmer_on = float(s.fixes.get("shimmer", 0.0)) > 0.0
+        style_label = None
+        if std and profile is not None and profile.key != "standard":
+            try:
+                style_label = catalog.master_style(profile.key).label
+            except KeyError:
+                style_label = profile.key.replace("_", " ").title()
         return _stage(
             "master", "Compression, loudness and limiter" if std else "Loudness and limiter",
             ("Holds the mix together, sets the release level and keeps peaks under the "
              "ceiling.") if std else "Sets the release level and keeps peaks under the ceiling.",
             on=True,
-            verdict=(f"On · {t_label}, {lufs} LUFS"
+            verdict=(f"On · "
+                     + (f"{style_label}, " if style_label else "")
+                     + f"{t_label}, {lufs} LUFS"
                      + ((f", {gain} gain" if gain_checked else f", about {gain} gain")
                         if gain else "") + f", ceiling {ceil} dBTP"),
-            badges=([f"{gain} gain" if gain_checked else f"about {gain} gain"] if gain else [])
+            badges=([style_label] if style_label else [])
+            + ([f"{gain} gain" if gain_checked else f"about {gain} gain"] if gain else [])
             + (["multiband", "glue", "mono bass"] if std else [])
+            + (["side guard ≤1 kHz"] if (std and shimmer_on) else [])
             + [f"{lufs} LUFS", f"{ceil} dBTP", f"{cut} Hz low-cut", "one static gain"],
             band={"whole": True, "from": LOW_CUT_HZ, "tick": LOW_CUT_HZ},
             band_text=f"Works on the whole signal. The mark is the low-cut at {cut} Hz.",
             steps=[[f"Low-cut at {cut} Hz", f"Removes rumble below {cut} Hz: 12 dB per "
                                             f"octave, 3 dB down at {cut} Hz. It runs one way, "
                                             "so it adds no pre-echo."]]
-            + (_standard_steps(profile) if std else [])
+            + (_standard_steps(profile, shimmer_on=shimmer_on) if std else [])
             + [[f"Gain to {lufs} LUFS",
                     ("One static gain for the whole song"
                      + (f": {gain}." if gain and gain_checked

@@ -852,10 +852,10 @@ It shows nine stages, in the order the sound goes through them:
 | Read | Original file | The file's rate, bit depth, channels and length |
 | Trim | Edge cuts | Your in and out points, how much is kept, and your fades |
 | Sample rate | Resample | Whether the format needs a new rate |
-| Fixes | the tools that run | One row per card: on, nothing to cut, needs mastering, not built yet or no fix yet. Each notch, and each fix's deepest cut at its Amount |
-| Tone | Tone match or Reference match | Tone match and Tilt, or the reference and its Amount |
-| EQ | Parametric EQ | Your bands |
-| Master | Loudness and limiter (or Preserve volume) | The target, the ceiling, the 25 Hz low-cut and the gain |
+| Fixes | the tools that run | Pre-master **Vocoder artifacts** auto-cleaner (active when a periodic comb is detected, or **Bypassed** bit-exact when clean), plus one row per active card with its frequency range and deepest cut at its Amount |
+| Tone | Tone match or Reference match | Tone match and Tilt (or reference and Amount), plus the **cleanup guard** badge whenever Shimmer, High Sheen, Harshness, or Sibilance cleanup is active so Tone EQ never puts removed artifacts back |
+| EQ | Parametric EQ | Your active EQ bands (including 12-band presets or Suggested EQ moves) |
+| Master | Compression, loudness and limiter (or Preserve volume) | Selected Mastering Style (e.g. Standard Polish, Warm Analog, Crisp & Punchy), multiband/glue/saturation/stereo steps (with the `≤1 kHz` side guard when Shimmer cleanup is on), loudness target, true-peak ceiling, 25 Hz low-cut, and static gain |
 | Export | the format | Rate, dither, tags, silence trim, save folder |
 | Report | Release check | The checks it will run |
 
