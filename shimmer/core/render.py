@@ -52,6 +52,7 @@ import numpy as np
 
 from . import catalog
 from .analyze import tone_plan as _planner
+from .analyze.comb import analyze_comb
 from .analyze.percussion import percussive_share
 from .analyze.track import REF_FREQS
 from .analyze.tones import estimate_cutoff_hz, scan_fixed_lines
@@ -874,7 +875,7 @@ def render(source: Source, settings: Optional[Settings] = None,
         _frac(progress, 0.60)
         names = (
             (["Fixed tones"] if plan else [])
-            + (["Spectral comb"] if cplan else [])
+            + (["Vocoder artifacts"] if cplan else [])
             + [catalog.card(c).label for c, _, _, _ in tools]
         )
         details = []
@@ -883,7 +884,7 @@ def render(source: Source, settings: Optional[Settings] = None,
         if cplan and cplan.analysis is not None:
             sp = cplan.analysis.spacing_hz
             sp_txt = f"{sp:g} Hz · " if sp else ""
-            details.append(f"{sp_txt}{cplan.teeth_mid} comb teeth")
+            details.append(f"{sp_txt}{cplan.teeth_mid} comb peaks")
         for c, _, _, amt in tools:
             details.append(f"{catalog.card(c).label} {int(round(amt * 100))}%")
         _stage(progress, "fixes", ", ".join(names), " · ".join(details))
@@ -896,7 +897,13 @@ def render(source: Source, settings: Optional[Settings] = None,
             "deepest_db": round(max(p.depth_db for p in plan), 1),
         }
     if cplan:
-        report["fixes"]["comb"] = comb_repair.summary(cplan, 1.0)
+        comb_rep = comb_repair.summary(cplan, 1.0)
+        if window is None:
+            after_comb = analyze_comb(fixed[start - a:end - a], sr)
+            comb_rep["after_score"] = round(float(after_comb.score), 1)
+            comb_rep["after_verdict"] = after_comb.verdict
+            comb_rep["after_detected"] = bool(after_comb.detected)
+        report["fixes"]["comb"] = comb_rep
     for card, mod, p, amount in tools:
         report["fixes"][card] = {"enabled": True, "amount": amount, **mod.summary(p, amount)}
     for key in s.fixes:

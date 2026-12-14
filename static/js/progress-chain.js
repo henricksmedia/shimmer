@@ -73,6 +73,13 @@ function createProcessModal() {
         dlSub: $('process-modal-dl-sub'), dlPrimary: $('process-modal-dl-primary'),
         dlSecondary: $('process-modal-dl-secondary'), dlClose: $('process-modal-dl-close'),
         dlExtra: $('process-modal-dl-extra'),   // the size limit's suggestions
+        // Live AI Cleanup Shield (comb flatten visualizer + live fix chips).
+        aiWrap: $('process-modal-ai'),
+        combViz: $('pm-comb-viz'),
+        combMeta: $('pm-comb-meta'),
+        combBadge: $('pm-comb-badge'),
+        combCanvas: $('pm-comb-canvas'),
+        fixChips: $('pm-fix-chips'),
     };
     const st = {
         phases: [], nodes: new Map(), current: null, packet: null, wire: null, finished: false,
@@ -81,6 +88,16 @@ function createProcessModal() {
         dlCleanup: null,      // unwires the Download step's buttons and Escape
         onCancel: null,       // active run's cancel handler (button + Esc)
         cancelling: false,
+        ai: {
+            active: false,
+            state: 'armed',   // 'armed' | 'cleaning' | 'cleared'
+            comb: null,
+            teeth: [],        // [{ frac, amp }] normalized 0..1 across 1..8 kHz log axis
+            sweep: 0,         // 0..1 laser sweep progress
+            raf: 0,
+            lastTs: 0,
+            t0: 0,
+        },
     };
 
     function setCancel(fn) {
@@ -115,6 +132,7 @@ function createProcessModal() {
         if (!els.modal || els.modal.hidden || !st.nodes.size) return;
         syncDensity();
         movePacket(st.finished ? 'out' : (st.current || 'in'));
+        if (st.ai.active && st.ai.comb) drawCombCanvas();
     });
 
     // Eleven or thirteen stages in one row: when a slot gets narrower than
@@ -222,7 +240,268 @@ function createProcessModal() {
         if (els.track) els.track.classList.remove('busy');
     }
 
-    function open({ title, phases, planned, stage, detail, outLabel, onCancel = null } = {}) {
+    // ── Live AI Cleanup Shield (comb flatten visualizer + fix chips) ──
+    const REDUCED_MOTION = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+    function buildCombTeeth(comb) {
+        if (!comb) return [];
+        const lo = 1000, hi = 8000;
+        const logLo = Math.log10(lo), logSpan = Math.log10(hi) - logLo;
+        const spacing = Number(comb.spacing_hz) > 30 ? Number(comb.spacing_hz) : 200;
+        const topSet = (comb.top_teeth_hz || []).map(Number).filter(Number.isFinite);
+        const sev = Math.max(0.45, Math.min(1.0, Number(comb.score || 75) / 95));
+        const teeth = [];
+        for (let f = Math.ceil(lo / spacing) * spacing; f <= hi; f += spacing) {
+            const frac = (Math.log10(f) - logLo) / logSpan;
+            const isTop = topSet.some((tf) => Math.abs(tf - f) < spacing * 0.35);
+            // Natural deterministic variation across the 1-8 kHz comb lattice
+            const wave = 0.55 + 0.35 * Math.sin(f * 0.0023 + 0.7);
+            const amp = Math.min(1.0, sev * (isTop ? 0.96 : 0.42 + 0.38 * wave));
+            teeth.push({ frac, amp });
+        }
+        return teeth;
+    }
+
+    function stopAiAnim() {
+        if (st.ai.raf) { cancelAnimationFrame(st.ai.raf); st.ai.raf = 0; }
+        st.ai.lastTs = 0;
+    }
+
+    function drawCombCanvas(now = performance.now()) {
+        const canvas = els.combCanvas;
+        if (!canvas || !st.ai.comb) return;
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth || 540;
+        const h = canvas.clientHeight || 54;
+        if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+            canvas.width = Math.round(w * dpr);
+            canvas.height = Math.round(h * dpr);
+        }
+        const ctx = canvas.getContext('2d');
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.clearRect(0, 0, w, h);
+
+        const padX = 10;
+        const plotW = Math.max(20, w - padX * 2);
+        const baseY = h - 14;
+        const maxH = h - 22;
+
+        // Subtle log-frequency grid ticks (1k, 2k, 4k, 8k)
+        const lo = 1000, hi = 8000;
+        const logLo = Math.log10(lo), logSpan = Math.log10(hi) - logLo;
+        ctx.font = '600 9px var(--font-mono, monospace)';
+        ctx.textAlign = 'center';
+        [1000, 2000, 4000, 8000].forEach((hz) => {
+            const x = padX + ((Math.log10(hz) - logLo) / logSpan) * plotW;
+            ctx.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x, 4);
+            ctx.lineTo(x, baseY);
+            ctx.stroke();
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.30)';
+            ctx.fillText(`${hz / 1000}k`, x, h - 3);
+        });
+
+        // Baseline
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(padX, baseY);
+        ctx.lineTo(padX + plotW, baseY);
+        ctx.stroke();
+
+        const sweep = st.ai.state === 'cleared' ? 1.15 : (st.ai.state === 'cleaning' ? st.ai.sweep : -0.15);
+        const breathe = REDUCED_MOTION() ? 1.0 : (0.94 + 0.06 * Math.sin(now * 0.0045));
+        const teeth = st.ai.teeth;
+
+        // 1. Faint ghost trace of original comb spikes once swept/cleared
+        if (st.ai.state === 'cleaning' || st.ai.state === 'cleared') {
+            ctx.lineWidth = 1.25;
+            for (const t of teeth) {
+                if (t.frac > sweep) continue;
+                const x = padX + t.frac * plotW;
+                const sh = t.amp * maxH;
+                ctx.strokeStyle = 'rgba(248, 113, 113, 0.22)';
+                ctx.beginPath();
+                ctx.moveTo(x - 2.5, baseY);
+                ctx.lineTo(x, baseY - sh);
+                ctx.lineTo(x + 2.5, baseY);
+                ctx.stroke();
+            }
+        }
+
+        // 2. Active spikes (amber/coral before sweep, morphing smoothly down to flat emerald behind sweep)
+        for (const t of teeth) {
+            const x = padX + t.frac * plotW;
+            // Transition progress: 0 = full spike, 1 = flattened
+            let flat = 0;
+            if (st.ai.state === 'cleared') flat = 1;
+            else if (st.ai.state === 'cleaning') {
+                flat = Math.max(0, Math.min(1, (sweep - t.frac) / 0.14));
+            }
+            const curH = t.amp * maxH * (1 - 0.90 * flat) * (flat < 0.1 ? breathe : 1);
+            if (flat < 0.85) {
+                const alpha = 0.88 * (1 - flat * 0.7);
+                ctx.strokeStyle = t.amp > 0.75
+                    ? `rgba(248, 113, 113, ${alpha.toFixed(2)})`
+                    : `rgba(251, 191, 36, ${alpha.toFixed(2)})`;
+                ctx.lineWidth = 1.8;
+                ctx.beginPath();
+                ctx.moveTo(x - 2.8, baseY);
+                ctx.lineTo(x, baseY - curH);
+                ctx.lineTo(x + 2.8, baseY);
+                ctx.stroke();
+            }
+        }
+
+        // 3. Flattened emerald cleaned floor behind the sweep
+        const cleanEnd = Math.max(0, Math.min(1, sweep));
+        if (cleanEnd > 0.005) {
+            const endX = padX + cleanEnd * plotW;
+            const grad = ctx.createLinearGradient(padX, 0, endX, 0);
+            grad.addColorStop(0, 'rgba(74, 222, 128, 0.22)');
+            grad.addColorStop(1, 'rgba(56, 189, 248, 0.32)');
+            ctx.fillStyle = grad;
+            ctx.fillRect(padX, baseY - 5, Math.max(0, endX - padX), 5);
+
+            ctx.strokeStyle = st.ai.state === 'cleared' ? '#4ade80' : '#38bdf8';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(padX, baseY - 1);
+            ctx.lineTo(endX, baseY - 1);
+            ctx.stroke();
+        }
+
+        // 4. Sweeping cyan laser scanline during cleaning
+        if (st.ai.state === 'cleaning' && sweep >= 0 && sweep <= 1.02) {
+            const sx = padX + Math.min(1, sweep) * plotW;
+            const beam = ctx.createLinearGradient(sx - 28, 0, sx + 4, 0);
+            beam.addColorStop(0, 'rgba(56, 189, 248, 0)');
+            beam.addColorStop(0.85, 'rgba(56, 189, 248, 0.30)');
+            beam.addColorStop(1, 'rgba(224, 242, 254, 0.95)');
+            ctx.fillStyle = beam;
+            ctx.fillRect(Math.max(padX, sx - 28), 2, Math.min(32, sx - padX + 4), baseY - 2);
+
+            ctx.strokeStyle = '#e0f2fe';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.moveTo(sx, 2);
+            ctx.lineTo(sx, baseY);
+            ctx.stroke();
+        }
+
+        ctx.restore();
+    }
+
+    function startAiLoop() {
+        stopAiAnim();
+        if (REDUCED_MOTION() || !st.ai.comb) {
+            drawCombCanvas();
+            return;
+        }
+        const tick = (ts) => {
+            if (!st.ai.active || !els.modal || els.modal.hidden) { stopAiAnim(); return; }
+            const dt = st.ai.lastTs ? Math.min(0.08, (ts - st.ai.lastTs) / 1000) : 0.016;
+            st.ai.lastTs = ts;
+            if (st.ai.state === 'cleaning') {
+                // Smooth sweep up to 0.92 while Fixes runs, holding near the right edge until cleared
+                const target = 0.94;
+                st.ai.sweep = Math.min(target, st.ai.sweep + dt * 0.58);
+            } else if (st.ai.state === 'cleared') {
+                st.ai.sweep = Math.min(1.15, st.ai.sweep + dt * 2.2);
+            }
+            drawCombCanvas(ts);
+            if (st.ai.state === 'cleared' && st.ai.sweep >= 1.15) {
+                stopAiAnim();
+                return;
+            }
+            st.ai.raf = requestAnimationFrame(tick);
+        };
+        st.ai.raf = requestAnimationFrame(tick);
+    }
+
+    function updateAiChipIcons(state) {
+        if (!els.fixChips) return;
+        const sym = state === 'cleared' ? '✓' : (state === 'cleaning' ? '✦' : '•');
+        els.fixChips.querySelectorAll('.pm-fc-ico').forEach((n) => { n.textContent = sym; });
+    }
+
+    function setAiState(nextState) {
+        if (!st.ai.active || !els.aiWrap) return;
+        if (st.ai.state === nextState) return;
+        st.ai.state = nextState;
+        els.aiWrap.dataset.state = nextState;
+        updateAiChipIcons(nextState);
+        if (st.ai.comb && els.combBadge) {
+            const sc = Number(st.ai.comb.score ?? 0).toFixed(1);
+            if (nextState === 'armed') els.combBadge.textContent = `Armed · ${sc}`;
+            else if (nextState === 'cleaning') els.combBadge.textContent = 'Leveling spikes…';
+            else if (nextState === 'cleared') els.combBadge.textContent = `✓ Leveled · ${sc} → Clean`;
+        }
+        if (nextState === 'cleaning' && st.ai.sweep <= 0) st.ai.sweep = 0.02;
+        startAiLoop();
+    }
+
+    function setupAiPanel(spec) {
+        stopAiAnim();
+        st.ai.active = false;
+        st.ai.state = 'armed';
+        st.ai.comb = null;
+        st.ai.teeth = [];
+        st.ai.sweep = 0;
+        if (!els.aiWrap) return;
+        const comb = spec && spec.comb && spec.comb.detected ? spec.comb : null;
+        const fixes = (spec && Array.isArray(spec.fixes)) ? spec.fixes : [];
+        if (!comb && !fixes.length) {
+            els.aiWrap.hidden = true;
+            if (els.combViz) els.combViz.hidden = true;
+            if (els.fixChips) { els.fixChips.hidden = true; els.fixChips.innerHTML = ''; }
+            return;
+        }
+        st.ai.active = true;
+        st.ai.comb = comb;
+        st.ai.teeth = comb ? buildCombTeeth(comb) : [];
+        els.aiWrap.hidden = false;
+        els.aiWrap.dataset.state = 'armed';
+
+        if (els.combViz) {
+            els.combViz.hidden = !comb;
+            if (comb) {
+                const sp = comb.spacing_hz ? `${Number(comb.spacing_hz).toFixed(0)} Hz grid` : 'Periodic grid';
+                const nt = Number(comb.teeth_1_8k || 0);
+                if (els.combMeta) els.combMeta.textContent = nt ? `${sp} · ${nt} peaks (1–8 kHz)` : sp;
+                if (els.combBadge) els.combBadge.textContent = `Armed · ${Number(comb.score ?? 0).toFixed(1)}`;
+            }
+        }
+        if (els.fixChips) {
+            els.fixChips.innerHTML = '';
+            els.fixChips.hidden = fixes.length === 0;
+            for (const f of fixes) {
+                const chip = el('span', 'pm-fix-chip');
+                chip.append(el('span', 'pm-fc-ico', '•'), el('span', '', f.label));
+                if (f.sub) chip.append(el('span', 'pm-fc-sub', f.sub));
+                els.fixChips.appendChild(chip);
+            }
+        }
+        if (comb) requestAnimationFrame(() => startAiLoop());
+    }
+
+    function completeAiPanel({ combAfter = null } = {}) {
+        if (!st.ai.active) return;
+        setAiState('cleared');
+        if (st.ai.comb && combAfter && els.combBadge) {
+            const bScore = Number(combAfter.score ?? st.ai.comb.score ?? 0).toFixed(1);
+            if (typeof combAfter.after_score === 'number') {
+                const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
+                const lbl = vMap[combAfter.after_verdict] || 'Clean';
+                els.combBadge.textContent = `✓ Cleared · ${bScore} → ${lbl} (${combAfter.after_score.toFixed(1)})`;
+            }
+        }
+    }
+
+    function open({ title, phases, planned, stage, detail, outLabel, onCancel = null, aiPanel = null } = {}) {
         if (!els.modal) return;
         cancelClose();
         abortCountdown();
@@ -238,6 +517,7 @@ function createProcessModal() {
         if (els.detail) els.detail.textContent = detail || '';
         els.modal.hidden = false;
         build(phases || [], planned || null, outLabel);
+        setupAiPanel(aiPanel);
     }
 
     function setStage(key, label, detail) {
@@ -255,6 +535,11 @@ function createProcessModal() {
         });
         st.current = key;
         movePacket(key);
+        if (st.ai.active) {
+            const fixIdx = order.indexOf('fixes');
+            if (key === 'fixes') setAiState('cleaning');
+            else if (fixIdx >= 0 && idx > fixIdx) setAiState('cleared');
+        }
     }
 
     function finish() {
@@ -267,6 +552,7 @@ function createProcessModal() {
         st.finished = true;
         if (els.chain) els.chain.classList.add('finished');
         movePacket('out');
+        if (st.ai.active) setAiState('cleared');
     }
 
     function progress(frac, fallback) {
@@ -284,6 +570,7 @@ function createProcessModal() {
         cancelClose();
         abortCountdown();
         clearHold();
+        stopAiAnim();
         setCancel(null);
         showLines(true);
         if (els.stage) els.stage.textContent = 'Processing failed';
@@ -295,6 +582,7 @@ function createProcessModal() {
     function close() {
         cancelClose();
         abortCountdown();
+        stopAiAnim();
         hideDownload();
         setCancel(null);
         if (els.modal) els.modal.hidden = true;
@@ -422,6 +710,7 @@ function createProcessModal() {
             if (els.close) els.close.hidden = true;
             els.modal.hidden = false;
             if (phases) build(phases, planned || null, outLabel);
+            setupAiPanel(null);
             hideDownload();
             showLines(false);
 
@@ -495,7 +784,7 @@ function createProcessModal() {
     }
 
     return { open, stage: setStage, progress, finish, fail, close, closeSoon, isOpen,
-             hold, detail: setDetail, countdown, offerDownload, setCancel };
+             hold, detail: setDetail, countdown, offerDownload, setCancel, completeAiPanel };
 }
 
 export const processModal = createProcessModal();

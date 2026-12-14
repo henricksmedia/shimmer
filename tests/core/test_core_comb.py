@@ -143,10 +143,13 @@ def test_render_integrates_comb_pre_master_with_preview_match_and_bypass():
     byp = render(src, Settings.bypass()).audio
     assert np.array_equal(byp, combed)
 
-    # Default comb_clean=True cleans in Stage 2 (Fixes) and reports it
+    # Default comb_clean=True cleans in Stage 2 (Fixes) and reports verified before -> after
     s = Settings(auto=False, comb_clean=True, mastering=False, preserve_volume=False)
     full = render(src, s, with_removed=True)
-    assert full.report["fixes"].get("comb", {}).get("enabled") is True
+    comb_rep = full.report["fixes"].get("comb", {})
+    assert comb_rep.get("enabled") is True
+    assert comb_rep.get("after_detected") is False
+    assert isinstance(comb_rep.get("after_score"), float) and comb_rep["after_score"] < comb_rep["score"]
     assert full.removed is not None and float(np.max(np.abs(full.removed))) > 1e-4
     assert not analyze_comb(full.audio, SR).detected
 

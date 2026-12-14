@@ -4962,6 +4962,32 @@ export async function initSingleTab() {
     function chainPhases() {
         return stagePhases(RULES);
     }
+    function buildAiPanelSpec() {
+        const comb = (combCleanEnabled() && lastComb && lastComb.detected) ? lastComb : null;
+        const fixes = [];
+        if (comb) {
+            const nt = Number(comb.teeth_1_8k || 0);
+            fixes.push({ label: 'Vocoder artifacts', sub: nt ? `${nt} peaks` : 'comb' });
+        }
+        const activeNotches = (lastRepair && Array.isArray(lastRepair.notches))
+            ? lastRepair.notches.filter((n) => n.on !== false).length : 0;
+        if (activeNotches > 0) {
+            fixes.push({ label: 'Fixed tones', sub: `${activeNotches} notch${activeNotches === 1 ? '' : 'es'}` });
+        }
+        const p = picker.payload();
+        const cardLabels = new Map(((RULES && RULES.cards) || []).map((c) => [c.key, c.label]));
+        for (const [key, val] of Object.entries((p && p.fixes) || {})) {
+            if (key === 'tones') continue;
+            const amt = Number(val || 0);
+            if (amt <= 0) continue;
+            fixes.push({
+                label: cardLabels.get(key) || key,
+                sub: `${Math.round(amt * 100)}%`,
+            });
+        }
+        return (comb || fixes.length) ? { comb, fixes } : null;
+    }
+
     function openProcessModal({ onCancel = null } = {}) {
         // The title must say what this run actually does, and where it
         // sits in a two-pass plan.
@@ -4975,6 +5001,7 @@ export async function initSingleTab() {
             stage: 'Preparing…',
             detail: 'reading the file',
             onCancel,
+            aiPanel: buildAiPanelSpec(),
         });
     }
     function closeProcessModal() { processModal.close(); }
@@ -4986,6 +5013,8 @@ export async function initSingleTab() {
     // still be downloaded. `mm` is the job's metrics; `savedInfo` its
     // export.saved block.
     function offerDownloadStep(mm, savedInfo, savedOk) {
+        const combAfter = mm && mm.fixes && mm.fixes.comb ? mm.fixes.comb : null;
+        if (processModal.completeAiPanel) processModal.completeAiPanel({ combAfter });
         const ex = (mm && mm.export) || {};
         const fmt = formatLabel(ex.format_key || ex.format || outputFormat.value || 'wav');
         const stem = (currentFile && currentFile.name.replace(/\.[^.]+$/, '')) || 'track';
@@ -5377,6 +5406,14 @@ export async function initSingleTab() {
                 if (mm.repair && mm.repair.enabled) {
                     const n = mm.repair.notches ?? 0;
                     cleaning.push(`Fixed tones notched: ${n}`);
+                }
+                if (mm.fixes && mm.fixes.comb && mm.fixes.comb.enabled) {
+                    const cb = mm.fixes.comb;
+                    const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
+                    const afterTxt = typeof cb.after_score === 'number'
+                        ? ` → ${vMap[cb.after_verdict] || 'Clean'} (${cb.after_score.toFixed(1)})`
+                        : '';
+                    cleaning.push(`Vocoder comb leveled: ${cb.score}${afterTxt} (${cb.teeth_1_8k ?? cb.teeth} peaks)`);
                 }
                 if (mm.cutoff_hz > 0) {
                     cleaning.push(`Top end stops at ${(mm.cutoff_hz / 1000).toFixed(1)} kHz`);

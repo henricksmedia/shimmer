@@ -2651,6 +2651,25 @@
              stage as it passes, and leaves on the right when the file is
              written. Built by single.js from the Signal Chain phases. -->
         <div class="pm-chain" id="process-modal-chain" aria-hidden="true"></div>
+        <!-- Live AI Cleanup Shield: opens only when the AI Detector or AI
+             cleanup fixes triggered on this track, animating the comb
+             flatten sweep and emerald clearance pills right inside the modal. -->
+        <div class="pm-ai-shield" id="process-modal-ai" hidden>
+            <div class="pm-comb-viz" id="pm-comb-viz" hidden>
+                <div class="pm-comb-head">
+                    <div class="pm-comb-title-wrap">
+                        <span class="pm-comb-dot" aria-hidden="true"></span>
+                        <span class="pm-comb-title">AI Vocoder Shield</span>
+                        <span class="pm-comb-meta" id="pm-comb-meta"></span>
+                    </div>
+                    <span class="pm-comb-badge" id="pm-comb-badge">Armed</span>
+                </div>
+                <div class="pm-comb-scope">
+                    <canvas id="pm-comb-canvas" class="pm-comb-canvas" aria-hidden="true"></canvas>
+                </div>
+            </div>
+            <div class="pm-fix-chips" id="pm-fix-chips" hidden></div>
+        </div>
         <!-- Between the passes of a two-pass plan: the big count into
              pass 2, in front of its chain. Hidden until progress-chain.js
              runs one; Stop here (or Esc) keeps the loaded result. -->
