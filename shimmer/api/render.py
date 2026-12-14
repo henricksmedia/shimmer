@@ -40,7 +40,7 @@ import numpy as np
 from fastapi import APIRouter, BackgroundTasks, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from .. import core, projects_store
+from .. import core, projects_store, settings_store
 from . import jobs as jobs_mod
 from . import sessions
 
@@ -291,7 +291,8 @@ def _note(pass_label: str, rendered: core.Rendered, eq_moves: List[str],
     return f"Shimmer {VERSION}: " + ", ".join(parts)
 
 
-def _recipe_summary(s: core.Settings, active_eq: int, has_trim: bool) -> str:
+def _recipe_summary(s: core.Settings, active_eq: int, has_trim: bool,
+                    comb_ran: bool = False) -> str:
     parts: List[str] = []
     if s.mastering:
         try:
@@ -305,6 +306,8 @@ def _recipe_summary(s: core.Settings, active_eq: int, has_trim: bool) -> str:
     if active_eq:
         parts.append(f"{active_eq} EQ band{'s' if active_eq != 1 else ''}")
     fix_bits = []
+    if comb_ran:
+        fix_bits.append("Vocoder Shield")
     for k, v in s.fixes.items():
         if float(v) > 0:
             try:
@@ -324,17 +327,49 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
                   fade_in_s: float, fade_out_s: float,
                   fade_in_shape: str, fade_out_shape: str,
                   fade_in_tension: float, fade_out_tension: float,
-                  tone_family: str = "neutral") -> Dict[str, Any]:
+                  tone_family: str = "neutral",
+                  fixes_report: Optional[Dict[str, Any]] = None,
+                  metrics_summary: Optional[Dict[str, Any]] = None,
+                  tags_written: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
     active_eq = sum(1 for b in s.eq_bands if b.enabled) if s.eq_enabled else 0
     has_trim = (float(trim_in_s or 0.0) > 0 or trim_out_s is not None
                 or float(fade_in_s or 0.0) > 0 or float(fade_out_s or 0.0) > 0)
+    frep = dict(fixes_report or {})
+    comb_rep = frep.get("comb") if isinstance(frep.get("comb"), dict) else None
+    tones_rep = frep.get("tones") if isinstance(frep.get("tones"), dict) else None
+    comb_ran = bool(comb_rep and comb_rep.get("enabled"))
+    ai_det: Dict[str, Any] = {
+        "comb_clean_enabled": bool(s.comb_clean),
+        "comb_cleaned": comb_ran,
+    }
+    if comb_ran and comb_rep is not None:
+        ai_det.update({
+            "before_score": comb_rep.get("score"),
+            "before_verdict": comb_rep.get("verdict"),
+            "spacing_hz": comb_rep.get("spacing_hz"),
+            "teeth_1_8k": comb_rep.get("teeth_1_8k"),
+            "after_score": comb_rep.get("after_score"),
+            "after_verdict": comb_rep.get("after_verdict"),
+            "after_detected": comb_rep.get("after_detected"),
+        })
+    if tones_rep and tones_rep.get("enabled"):
+        ai_det["notches"] = tones_rep.get("lines") or []
+    clean_tags = {}
+    if isinstance(tags_written, dict):
+        for tk in ("title", "artist", "album_artist", "album", "genre", "year", "track", "copyright", "isrc"):
+            if tags_written.get(tk):
+                clean_tags[tk] = tags_written[tk]
     return _json_safe({
+        "schema_version": 2,
+        "shimmer_version": VERSION,
         "seed": seed,
         "source_name": source_name,
         "output_name": output_name,
-        "summary": _recipe_summary(s, active_eq, has_trim),
+        "summary": _recipe_summary(s, active_eq, has_trim, comb_ran=comb_ran),
+        "comb_clean": bool(s.comb_clean),
         "fixes": {k: round(float(v), 3) for k, v in s.fixes.items() if float(v) > 0},
         "fix_modes": dict(s.fix_modes),
+        "ai_detector": ai_det,
         "mastering": {
             "enabled": bool(s.mastering),
             "style": s.master_style,
@@ -343,6 +378,7 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
             "tilt": s.tilt,
             "target": s.loudness_target,
             "custom_lufs": s.custom_lufs,
+            "match_amount": round(float(s.match_amount), 3),
             "reference_dynamics": bool(s.reference_dynamics),
         },
         "eq": {
@@ -372,6 +408,8 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
         "output_format": s.format,
         "preserve_volume": bool(s.preserve_volume),
         "trim_silence": bool(s.trim_silence),
+        "metrics": dict(metrics_summary or {}),
+        "tags": clean_tags,
     })
 
 
@@ -390,9 +428,13 @@ def _build_tags(source_path: str, tags_req: Optional[Dict[str, Any]],
     stem = Path(source_path).stem
     stem = stem[len("input_"):] if stem.startswith("input_") else stem
     req = dict(tags_req or {})
+    if "keep_generator_tags" not in req:
+        saved_cfg = settings_store.load_settings() or {}
+        req["keep_generator_tags"] = bool(saved_cfg.get("keep_generator_tags", False))
     return core.tags.build_tags(core.tags.read_tags(source_path), req, title_hint=stem,
                                 note=note if req.get("notes", True) else "",
-                                software=f"Shimmer {VERSION}")
+                                software=f"Shimmer {VERSION}",
+                                strip_generator=not bool(req.get("keep_generator_tags", False)))
 
 
 # ── The export job ──────────────────────────────────────────────────────
@@ -538,23 +580,43 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
         # Every format's size for this master, for the size limit.
         "sizes": core.estimate_sizes(y_export, out_sr),
     }
-    try:
-        digest = source_digest or core.file_digest(source_path)
-        recipe = _build_recipe(
-            seed, source_name or os.path.basename(source_path), out_name, s,
-            trim_in_s, trim_out_s, fade_in_s, fade_out_s,
-            fade_in_shape, fade_out_shape, fade_in_tension, fade_out_tension,
-            tone_family=tone_family,
-        )
-        projects_store.save_recipe(seed, recipe, source_digest=digest)
-    except Exception:  # noqa: BLE001 — recipe persistence must never fail an export
-        pass
     release = None
     if m.get("enabled"):
         release = core.release_check(
             y_export, out_sr, x_in=x_at, mastering=mastering, export=export,
             correlation=corr_out, duration_s=float(y_export.shape[0] / out_sr),
             tags=tag_report.get("tags"), tags_written=bool(tag_report.get("written")))
+    try:
+        digest = source_digest or core.file_digest(source_path)
+        l_before = loudness.get("before") or {}
+        l_after = loudness.get("after") or {}
+        metrics_sum = {
+            "lufs_before": l_before.get("lufs_i"),
+            "lufs_after": l_after.get("lufs_i"),
+            "true_peak_before_dbtp": l_before.get("true_peak_dbtp"),
+            "true_peak_after_dbtp": l_after.get("true_peak_dbtp"),
+            "lra_after": l_after.get("lra"),
+            "duration_s": round(float(y.shape[0] / out_sr), 2) if out_sr > 0 else 0.0,
+            "sample_rate": int(out_sr),
+            "bit_depth": fmt.bits,
+            "release_status": release.get("status") if isinstance(release, dict) else None,
+        }
+        recipe = _build_recipe(
+            seed, source_name or os.path.basename(source_path), out_name, s,
+            trim_in_s, trim_out_s, fade_in_s, fade_out_s,
+            fade_in_shape, fade_out_shape, fade_in_tension, fade_out_tension,
+            tone_family=tone_family,
+            fixes_report=rendered.report.get("fixes", {}),
+            metrics_summary=metrics_sum,
+            tags_written=tag_report.get("tags") if tag_report.get("written") else None,
+        )
+        projects_store.save_recipe(seed, recipe, source_digest=digest)
+        if saved.get("enabled") and not saved.get("error") and saved.get("folder"):
+            sidecar = projects_store.write_seed_sidecar(saved["folder"], recipe)
+            if sidecar:
+                export["seed_archive_path"] = sidecar
+    except Exception:  # noqa: BLE001 — recipe persistence must never fail an export
+        pass
     tones = rendered.report.get("fixes", {}).get("tones")
     eq_bands = [b for b in s.eq_bands if b.enabled] if s.eq_enabled else []
 
@@ -746,10 +808,31 @@ async def get_recipe(seed: str) -> JSONResponse:
     return JSONResponse(_json_safe({"recipe": rec}))
 
 
+@router.get("/api/recipe/{seed}/download")
+async def download_recipe(seed: str) -> Response:
+    """Download a saved seed recipe as a readable `<song>_seed-<seed>.json` file."""
+    norm = projects_store.normalize_seed(seed)
+    if not norm:
+        raise HTTPException(400, "Invalid seed (expected 8 hex characters)")
+    rec = projects_store.load_recipe(norm)
+    if not rec:
+        raise HTTPException(404, f"No saved recipe found for seed #{norm}")
+    fname = projects_store.seed_archive_filename(rec)
+    body = json.dumps(_json_safe(rec), indent=2).encode("utf-8")
+    return Response(
+        content=body,
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="{fname}"'},
+    )
+
+
 @router.get("/api/recipes")
 async def list_recipes() -> JSONResponse:
     """Most-recent exported recipes so the user can pick a recent seed."""
-    return JSONResponse(_json_safe({"recipes": projects_store.list_recipes(20)}))
+    return JSONResponse(_json_safe({
+        "recipes": projects_store.list_recipes(20),
+        "recipes_dir": projects_store.recipes_dir(),
+    }))
 
 
 @router.get("/api/progress/{job_id}")

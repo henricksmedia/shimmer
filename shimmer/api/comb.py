@@ -31,7 +31,7 @@ import numpy as np
 from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
-from .. import core
+from .. import core, projects_store, settings_store
 
 router = APIRouter()
 
@@ -208,18 +208,55 @@ async def api_comb_clean_only(request: Request,
         cleaned = skipped = errors = 0
         yield f"data: {json.dumps({'type': 'start', 'total': len(paths), 'output_folder': str(out_dir)})}\n\n"
         loop = asyncio.get_running_loop()
+        saved_cfg = settings_store.load_settings() or {}
+        strip_gen = not bool(data.get("keep_generator_tags", saved_cfg.get("keep_generator_tags", False)))
         for idx, src_path in enumerate(paths, start=1):
             if await request.is_disconnected():
                 return
             dst_path = _safe_out_path(src_path, out_dir, root_dir=root_dir)
             try:
                 res = await loop.run_in_executor(
-                    None, core.clean_comb_only, str(src_path), str(dst_path),
+                    None, lambda s_p=str(src_path), d_p=str(dst_path): core.clean_comb_only(
+                        s_p, d_p, strip_generator=strip_gen),
                 )
                 if res.get("skipped"):
                     skipped += 1
                 else:
                     cleaned += 1
+                    try:
+                        seed_id = uuid.uuid4().hex[:8]
+                        b = res.get("before") or {}
+                        a = res.get("after") or {}
+                        clean_rec = {
+                            "schema_version": 2,
+                            "seed": seed_id,
+                            "source_name": src_path.name,
+                            "output_name": dst_path.name,
+                            "summary": f"Vocoder Comb Only · {b.get('score', 0):.1f} → {a.get('verdict', 'none')} ({a.get('score', 0):.1f})",
+                            "comb_clean": True,
+                            "fixes": {},
+                            "fix_modes": {},
+                            "ai_detector": {
+                                "comb_clean_enabled": True,
+                                "comb_cleaned": True,
+                                "before_score": b.get("score"),
+                                "before_verdict": b.get("verdict"),
+                                "spacing_hz": b.get("spacing_hz"),
+                                "teeth_1_8k": b.get("teeth_1_8k"),
+                                "after_score": a.get("score"),
+                                "after_verdict": a.get("verdict"),
+                                "after_detected": a.get("detected"),
+                            },
+                            "mastering": {"enabled": False},
+                            "eq": {"enabled": False, "bands": []},
+                            "trim": {"in_s": 0.0, "out_s": None, "fade_in_s": 0.0, "fade_out_s": 0.0},
+                            "preserve_volume": False,
+                            "trim_silence": False,
+                        }
+                        projects_store.save_recipe(seed_id, clean_rec)
+                        projects_store.write_seed_sidecar(str(dst_path.parent), clean_rec)
+                    except Exception:  # noqa: BLE001
+                        pass
                 msg = {
                     "type": "file",
                     "index": idx,

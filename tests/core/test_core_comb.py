@@ -198,3 +198,24 @@ def test_signal_chain_shows_comb_active_and_auto_bypassed():
     assert "side guard ≤1 kHz" in master_g["badges"]
     width_step = next(txt for title, txt in master_g["steps"] if title == "Mono bass and width")
     assert "1 kHz" in width_step
+
+
+def test_generator_comment_stripping_default_and_opt_in():
+    from shimmer.core import tags as tags_mod
+
+    src = {
+        "title": "Leave The World Behind",
+        "artist": "The Treq",
+        "comment": "made with suno; created=2026-04-08T13:09:48Z; id=1919b7f2-f663-4570-8145-b465a68ce80b\nMixed at Treq Studio",
+    }
+    # Default: generator line stripped, real user comment + Shimmer note preserved
+    out_clean = tags_mod.build_tags(src, {"notes": True}, note="Shimmer 2.7.0: pass 1, seed #70309c4c")
+    assert "suno" not in out_clean.get("comment", "").lower()
+    assert "Mixed at Treq Studio" in out_clean.get("comment", "")
+    assert "Shimmer 2.7.0" in out_clean.get("comment", "")
+
+    # Opt-in keep_generator_tags=True preserves source comment line
+    out_keep = tags_mod.build_tags(src, {"notes": True, "keep_generator_tags": True},
+                                   note="Shimmer 2.7.0: pass 1, seed #70309c4c")
+    assert "made with suno" in out_keep.get("comment", "").lower()
+    assert "Mixed at Treq Studio" in out_keep.get("comment", "")

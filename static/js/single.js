@@ -3,7 +3,8 @@
 import { renderControls, CONTROL_SPEC as ADV_SPEC, GROUPS as ADV_GROUPS } from './controls.js';
 import { initPresetSelect, presetToSliderValues, runAutoDetect } from './preset.js';
 import {
-    submitProcess, cancelJob, fetchRecipe, fetchRecipes, openSSE, fetchMetrics, resultUrl,
+    submitProcess, cancelJob, fetchRecipe, fetchRecipes, fetchRecipesInfo, recipeDownloadUrl,
+    openSSE, fetchMetrics, resultUrl,
     fetchTonePlan, fetchToneFamilies, uploadFile, loadLocalFile, dropSession, renderPreview,
     browseFolder, revealPath, updateJobTags,
 } from './api.js';
@@ -69,6 +70,11 @@ export async function initSingleTab() {
     const dlLocBrowser  = $('dl-location-browser');
     const dlLocFolder   = $('dl-location-folder');
     const dlState       = $('dl-state');
+    const keepGenTags   = $('keep-gen-tags');
+    const settingsSeedsPath = $('settings-seeds-path');
+    const settingsOpenSeedsBtn = $('settings-open-seeds-btn');
+    const doneSaveSeedBtn = $('done-save-seed-btn');
+    let centralRecipesDir = '';
     const sizeLimitOn   = $('size-limit-on');
     const sizeLimitMb   = $('size-limit-mb');
     const sizeLine      = $('size-line');
@@ -1469,6 +1475,44 @@ export async function initSingleTab() {
         if (studioBoard) studioBoard.sync();
     }
 
+    if (saved && typeof saved.keep_generator_tags === 'boolean' && keepGenTags) {
+        keepGenTags.checked = saved.keep_generator_tags;
+    }
+    if (keepGenTags) {
+        keepGenTags.addEventListener('change', () => pushSettings());
+    }
+    // Populate central Seed Archive folder path in Settings & Seed popover
+    fetchRecipesInfo().then((info) => {
+        centralRecipesDir = info.recipes_dir || '';
+        if (settingsSeedsPath && centralRecipesDir) settingsSeedsPath.value = centralRecipesDir;
+    }).catch(() => {});
+    if (settingsOpenSeedsBtn) {
+        settingsOpenSeedsBtn.addEventListener('click', async () => {
+            if (!centralRecipesDir) {
+                const info = await fetchRecipesInfo();
+                centralRecipesDir = info.recipes_dir || '';
+                if (settingsSeedsPath && centralRecipesDir) settingsSeedsPath.value = centralRecipesDir;
+            }
+            if (centralRecipesDir) {
+                try { await revealPath(centralRecipesDir); } catch (_) {}
+            }
+        });
+    }
+    function triggerSeedDownload(seed) {
+        if (!seed) return;
+        const a = document.createElement('a');
+        a.href = recipeDownloadUrl(seed);
+        a.download = '';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+    }
+    if (doneSaveSeedBtn) {
+        doneSaveSeedBtn.addEventListener('click', () => {
+            if (lastRun && lastRun.seed) triggerSeedDownload(lastRun.seed);
+        });
+    }
+
     // Identity and preferences come back regardless of "remember
     // settings": the artist name and the Tone family are not run state.
     if (saved && saved.tags) restoreTagsDefaults(saved.tags);
@@ -2130,6 +2174,78 @@ export async function initSingleTab() {
         }
     }
 
+    const seedImportBtn = $('seed-import-btn');
+    const seedImportInput = $('seed-import-input');
+    const seedExportBtn = $('seed-export-btn');
+    const seedOpenArchiveBtn = $('seed-open-archive-btn');
+
+    async function importSeedJsonFile(file) {
+        if (!file) return;
+        try {
+            const text = await file.text();
+            const parsed = JSON.parse(text);
+            const rec = (parsed && parsed.recipe && typeof parsed.recipe === 'object') ? parsed.recipe : parsed;
+            if (!rec || typeof rec !== 'object' || (!rec.mastering && !rec.fixes && !rec.eq && !rec.trim)) {
+                throw new Error('This JSON does not look like a Shimmer Seed recipe.');
+            }
+            applyRecipe(rec, { includeTrim: !!(seedIncludeTrim && seedIncludeTrim.checked) });
+            const tag = rec.seed ? `#${rec.seed}` : file.name;
+            setSeedMsg(`Loaded ${tag}${rec.summary ? ` · ${rec.summary}` : ''}`, false);
+            setTimeout(() => { if (seedPopover) seedPopover.hidden = true; }, 900);
+        } catch (err) {
+            setSeedMsg(err.message || 'Could not read Seed JSON file.', true);
+        }
+    }
+
+    function downloadLiveSeedJson() {
+        if (lastRun && lastRun.seed) {
+            triggerSeedDownload(lastRun.seed);
+            setSeedMsg(`Saved seed #${lastRun.seed} JSON`, false);
+            return;
+        }
+        const rec = captureCurrentRecipe();
+        const stem = ((currentFile && currentFile.name) || 'track').replace(/\.[^.]+$/, '').replace(/\s+/g, '_');
+        const payload = {
+            schema_version: 2,
+            seed: 'draft',
+            source_name: (currentFile && currentFile.name) || '',
+            created_at_iso: new Date().toISOString(),
+            ...rec,
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${stem}_seed-draft.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setSeedMsg(`Saved ${stem}_seed-draft.json`, false);
+    }
+
+    if (seedImportBtn && seedImportInput) {
+        seedImportBtn.addEventListener('click', () => seedImportInput.click());
+        seedImportInput.addEventListener('change', () => {
+            if (seedImportInput.files && seedImportInput.files[0]) {
+                importSeedJsonFile(seedImportInput.files[0]);
+                seedImportInput.value = '';
+            }
+        });
+    }
+    if (seedExportBtn) seedExportBtn.addEventListener('click', downloadLiveSeedJson);
+    if (seedOpenArchiveBtn) {
+        seedOpenArchiveBtn.addEventListener('click', async () => {
+            if (!centralRecipesDir) {
+                const info = await fetchRecipesInfo();
+                centralRecipesDir = info.recipes_dir || '';
+            }
+            if (centralRecipesDir) {
+                try { await revealPath(centralRecipesDir); } catch (_) {}
+            }
+        });
+    }
+
     if (seedBtn) seedBtn.addEventListener('click', (e) => { e.stopPropagation(); openSeedPopover(); });
     if (seedApplyBtn) seedApplyBtn.addEventListener('click', () => loadSeedByCode(seedInput ? seedInput.value : ''));
     if (seedInput) {
@@ -2144,11 +2260,29 @@ export async function initSingleTab() {
         }
     });
 
-    function handleDroppedOrPickedFile(file) {
+    async function handleDroppedOrPickedFile(file) {
         if (!file) return;
-        if (/\.json$/i.test(file.name || '') && reviewQueue) {
-            reviewQueue.importFile(file);
-            return;
+        if (/\.json$/i.test(file.name || '')) {
+            try {
+                const parsed = JSON.parse(await file.text());
+                const rec = (parsed && parsed.recipe && typeof parsed.recipe === 'object') ? parsed.recipe : parsed;
+                // Seed recipe JSON (no `tracks` array) -> apply directly to current track!
+                if (rec && typeof rec === 'object' && !Array.isArray(parsed.tracks)
+                    && (rec.mastering || rec.fixes || rec.eq || rec.trim)) {
+                    applyRecipe(rec, { includeTrim: true });
+                    showRecipeBanner({
+                        kind: 'filename',
+                        seed: rec.seed || 'json',
+                        recipe: rec,
+                        label: `Loaded Seed JSON (${file.name})`,
+                    });
+                    return;
+                }
+            } catch (_) { /* fall through to Review Queue importer */ }
+            if (reviewQueue) {
+                reviewQueue.importFile(file);
+                return;
+            }
         }
         adoptFile(file);
     }
@@ -3485,6 +3619,7 @@ export async function initSingleTab() {
             genre: d.genre, year: d.year, copyright: d.copyright, isrc: d.isrc,
             mode: d.keep ? 'fill' : 'overwrite',
             notes: d.notes,
+            keep_generator_tags: !!(keepGenTags && keepGenTags.checked),
         };
     }
     function restoreTagsDefaults(t) {
@@ -4129,6 +4264,7 @@ export async function initSingleTab() {
             eq: eqPanel.getPayload(),
             ab_loudness_match: abLoudnessMatch.checked,
             downloads: downloadPrefs(),
+            keep_generator_tags: !!(keepGenTags && keepGenTags.checked),
             tags: tagsDefaults(),
             tone: { family: toneState.family, auto: toneState.auto, amount: toneState.amount },
         });
@@ -4994,12 +5130,13 @@ export async function initSingleTab() {
         const job = masterEnabled.checked ? 'Cleaning & mastering' : 'Cleaning';
         const pass = !passPlan ? '' : passPlan.status === 'running1' ? ' · pass 1 of 2'
             : passPlan.status === 'running2' ? ' · pass 2 of 2' : '';
+        const hasSid = !!(previewState && previewState.sessionId);
         processModal.open({
             title: job + pass,
             phases: chainPhases(),
             planned: plannedPhases(),
-            stage: 'Preparing…',
-            detail: 'reading the file',
+            stage: hasSid ? 'Starting engine…' : 'Sending track to engine…',
+            detail: hasSid ? 'preparing audio pipeline' : 'uploading audio for full-resolution processing',
             onCancel,
             aiPanel: buildAiPanelSpec(),
         });
@@ -5020,7 +5157,8 @@ export async function initSingleTab() {
         const stem = (currentFile && currentFile.name.replace(/\.[^.]+$/, '')) || 'track';
         const name = ex.name || `${stem}.${String(ex.format || outputFormat.value || 'wav')}`;
         const seedTxt = ex.seed ? ` · seed #${ex.seed}` : '';
-        const size = (Number.isFinite(ex.size_bytes) ? ` · ${fmtBytes(ex.size_bytes)}` : '') + seedTxt;
+        const archiveTxt = ex.seed_archive_path ? ' · Seed JSON archived in _Shimmer_Seeds' : '';
+        const size = (Number.isFinite(ex.size_bytes) ? ` · ${fmtBytes(ex.size_bytes)}` : '') + seedTxt + archiveTxt;
         const prefs = downloadPrefs();
         // The size limit, judged on the file that was written.
         const fmtKey = ex.format_key || outputFormat.value || 'wav';
@@ -5079,7 +5217,7 @@ export async function initSingleTab() {
             // Under the size limit: the size in green, as the mockup shows.
             subNode: (j && !failed) ? fitsSub(name, j) : null,
             primary: { label: `Download ${fmt}`, onClick: () => downloadLink.click() },
-            secondary: null,
+            secondary: ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed) } : null,
         });
     }
     // The short name of an output-format key for chips and buttons.
@@ -5291,6 +5429,8 @@ export async function initSingleTab() {
             });
             if (userCancelled) throw makeCancelError();
 
+            processModal.stage('report', 'Loading result into player',
+                               'decoding cleaned audio for instant A/B playback…');
             await player.loadFromJob(job.job_id);
             player.setTrack('processed');
             previewState.pausedForExport = wasLivePreview;
@@ -5493,13 +5633,16 @@ export async function initSingleTab() {
             if (bannerChips.length === 0) bannerChips.push('Cleaned');
             bannerChips.push(formatLabel(outputFormat.value));
             const exportSeed = (m && m.metrics && m.metrics.export && m.metrics.export.seed) || job.seed || '';
-            if (exportSeed) bannerChips.push(`seed #${exportSeed}`);
+            const seedArchived = !!(m && m.metrics && m.metrics.export && m.metrics.export.seed_archive_path);
+            if (exportSeed) bannerChips.push(seedArchived ? `seed #${exportSeed} · JSON saved` : `seed #${exportSeed}`);
             const savedInfo = m && m.metrics && m.metrics.export && m.metrics.export.saved;
             const savedOk = !!(savedInfo && savedInfo.enabled && !savedInfo.error);
             if (lastRun) {
+                lastRun.seed = exportSeed || '';
                 lastRun.savedPath = savedOk ? (savedInfo.path || '') : '';
                 lastRun.savedFolder = savedOk ? (savedInfo.folder || '') : '';
             }
+            if (doneSaveSeedBtn) doneSaveSeedBtn.hidden = !exportSeed;
             if (savedOk) bannerChips.push(`saved to ${folderLabel(savedInfo.folder)}`);
             downloadLink.textContent =
                 `Download ${formatLabel(outputFormat.value)}`;

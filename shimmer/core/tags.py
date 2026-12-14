@@ -82,13 +82,63 @@ def title_from_stem(stem: str) -> str:
     return s
 
 
+# Third-party AI generator provenance lines embedded in source comments
+# (e.g. "made with suno; created=2026-07-06T07:16:40Z; id=5483de46-...").
+# Stripped automatically on export unless the user opts in to keep them.
+_GENERATOR_COMMENT_RE = re.compile(
+    r"(?:"
+    r"\bmade\s+with\s+(?:suno|udio|riffusion|mureka|aiva|boomy|soundraw|loudly)\b"
+    r"|\bgenerated\s+(?:with|by)\s+(?:suno|udio|ai|riffusion|mureka)\b"
+    r"|\bsuno(?:\s+studio|\.com|\.ai)?\b"
+    r"|\budio(?:\.com)?\b"
+    r"|(?:^|;\s*)created=\d{4}-\d{2}-\d{2}T[\d:.]+Z\s*;\s*id=[0-9a-f-]{16,}"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def is_generator_comment_line(line: str) -> bool:
+    """True when a single comment line is an AI generator provenance stamp."""
+    s = (line or "").strip()
+    if not s or s.lower().startswith("shimmer"):
+        return False
+    return bool(_GENERATOR_COMMENT_RE.search(s))
+
+
+def strip_generator_comment(comment: Optional[str]) -> str:
+    """Remove third-party AI generator provenance lines from a comment string
+    while preserving any real user comments and Shimmer provenance notes."""
+    raw = str(comment or "").strip()
+    if not raw:
+        return ""
+    kept = [ln for ln in raw.splitlines() if ln.strip() and not is_generator_comment_line(ln)]
+    return "\n".join(kept)
+
+
+def strip_generator_tags(tags: Optional[Dict[str, str]]) -> Dict[str, str]:
+    """Return a copy of `tags` with third-party AI generator provenance
+    removed from `comment` and `software`."""
+    out = dict(tags or {})
+    if "comment" in out:
+        cleaned = strip_generator_comment(out.get("comment"))
+        if cleaned:
+            out["comment"] = cleaned
+        else:
+            out.pop("comment", None)
+    sw = str(out.get("software") or "").strip()
+    if sw and is_generator_comment_line(sw):
+        out.pop("software", None)
+    return out
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # Building the export's tags
 # ═══════════════════════════════════════════════════════════════════════
 
 def build_tags(source: Optional[Dict[str, str]], defaults: Optional[Dict[str, Any]],
                title_hint: str = "", note: str = "",
-               software: str = "Shimmer") -> Dict[str, str]:
+               software: str = "Shimmer",
+               strip_generator: Optional[bool] = None) -> Dict[str, str]:
     """Merge the source's tags with the user's defaults.
 
     `defaults` may carry: title, artist, album_artist, album, genre, year,
@@ -125,9 +175,13 @@ def build_tags(source: Optional[Dict[str, str]], defaults: Optional[Dict[str, An
     if not out.get("copyright") and out.get("artist") and out.get("year"):
         out["copyright"] = f"© {out['year']} {out['artist']}"
 
-    # Comment: the source's own lines stay; Shimmer's note is appended once.
+    # Comment: generator stamps are stripped by default (unless opted out);
+    # real source lines stay, and Shimmer's note is appended once.
+    do_strip = (not bool(d.get("keep_generator_tags", False))) if strip_generator is None else bool(strip_generator)
     lines: List[str] = []
     own_comment = str(src.get("comment") or "").strip()
+    if do_strip:
+        own_comment = strip_generator_comment(own_comment)
     if own_comment:
         lines.extend(ln for ln in own_comment.splitlines() if ln.strip())
     user_comment = str(d.get("comment") or "").strip()

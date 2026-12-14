@@ -88,6 +88,9 @@ function createProcessModal() {
         dlCleanup: null,      // unwires the Download step's buttons and Escape
         onCancel: null,       // active run's cancel handler (button + Esc)
         cancelling: false,
+        startedAt: 0,
+        lastPct: 0,
+        elapsedTimer: null,
         ai: {
             active: false,
             state: 'armed',   // 'armed' | 'cleaning' | 'cleared'
@@ -501,6 +504,24 @@ function createProcessModal() {
         }
     }
 
+    function stopElapsed() {
+        if (st.elapsedTimer) { clearInterval(st.elapsedTimer); st.elapsedTimer = null; }
+    }
+
+    function renderPctLine() {
+        if (!els.pct) return;
+        const sec = st.startedAt ? Math.max(0, Math.floor((Date.now() - st.startedAt) / 1000)) : 0;
+        els.pct.textContent = sec >= 1 ? `${st.lastPct}% · ${sec}s` : `${st.lastPct}%`;
+    }
+
+    function startElapsed() {
+        stopElapsed();
+        st.startedAt = Date.now();
+        st.lastPct = 0;
+        renderPctLine();
+        st.elapsedTimer = setInterval(renderPctLine, 1000);
+    }
+
     function open({ title, phases, planned, stage, detail, outLabel, onCancel = null, aiPanel = null } = {}) {
         if (!els.modal) return;
         cancelClose();
@@ -512,7 +533,8 @@ function createProcessModal() {
         if (els.close) els.close.hidden = true;
         setCancel(onCancel);
         if (els.fill) els.fill.style.width = '0%';
-        if (els.pct) els.pct.textContent = '0%';
+        if (els.track) els.track.classList.add('busy');
+        startElapsed();
         if (els.stage) els.stage.textContent = stage || 'Preparing…';
         if (els.detail) els.detail.textContent = detail || '';
         els.modal.hidden = false;
@@ -544,6 +566,8 @@ function createProcessModal() {
 
     function finish() {
         setCancel(null);
+        stopElapsed();
+        if (els.track) els.track.classList.remove('busy');
         st.nodes.forEach((node) => {
             if (node.classList.contains('skipped')) return;
             node.classList.remove('pending', 'active');
@@ -557,8 +581,10 @@ function createProcessModal() {
 
     function progress(frac, fallback) {
         const pct = Math.max(0, Math.min(100, Math.round(frac * 100)));
+        st.lastPct = pct;
+        if (pct > 0 && els.track) els.track.classList.remove('busy');
         if (els.fill) els.fill.style.width = `${pct}%`;
-        if (els.pct) els.pct.textContent = `${pct}%`;
+        renderPctLine();
         if (!st.current && fallback && frac > 0.05 && frac < 1 && els.stage) {
             const text = fallback(frac);
             if (text) els.stage.textContent = text;
@@ -570,6 +596,7 @@ function createProcessModal() {
         cancelClose();
         abortCountdown();
         clearHold();
+        stopElapsed();
         stopAiAnim();
         setCancel(null);
         showLines(true);
@@ -582,6 +609,7 @@ function createProcessModal() {
     function close() {
         cancelClose();
         abortCountdown();
+        stopElapsed();
         stopAiAnim();
         hideDownload();
         setCancel(null);

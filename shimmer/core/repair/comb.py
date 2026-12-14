@@ -272,7 +272,8 @@ def _format_key_for_source(in_path: str, sr: int) -> str:
     return "wav"
 
 
-def clean_comb_only(in_path: str, out_path: str) -> Dict[str, Any]:
+def clean_comb_only(in_path: str, out_path: str, *,
+                    strip_generator: bool = True) -> Dict[str, Any]:
     """Run ONLY the surgical vocoder comb cleaner on `in_path` and write `out_path`.
 
     Uses Shimmer's exact render() + export() path with mastering, EQ, Fixed
@@ -321,7 +322,7 @@ def clean_comb_only(in_path: str, out_path: str) -> Dict[str, Any]:
     sp = comb_rep.get("spacing_hz")
     sp_s = f" {sp:g}Hz" if sp else ""
     note = f"Shimmer: vocoder comb only{sp_s} ({comb_rep.get('teeth', 0)} teeth)"
-    merged_tags = dict(src_tags)
+    merged_tags = tags_mod.strip_generator_tags(src_tags) if strip_generator else dict(src_tags)
     prev_c = str(merged_tags.get("comment") or "").strip()
     merged_tags["comment"] = f"{prev_c}\n{note}" if prev_c else note
     exp = export_audio(

@@ -213,6 +213,15 @@
                             <div class="sp-pop-rlabel">Recent exports</div>
                             <div class="sp-pop-rlist" id="seed-recent-list"></div>
                         </div>
+                        <div class="sp-pop-row" style="margin-top:8px;padding-top:8px;border-top:1px solid var(--line);gap:6px;flex-wrap:wrap;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="seed-import-btn"
+                                    title="Load a saved Seed .json archive file directly from disk">Load .json…</button>
+                            <input type="file" id="seed-import-input" accept=".json,application/json" hidden>
+                            <button type="button" class="btn btn-secondary btn-sm" id="seed-export-btn"
+                                    title="Save your current track settings as a readable Seed .json archive">Save .json</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="seed-open-archive-btn"
+                                    title="Open Shimmer's central Seed archive folder">Open archive</button>
+                        </div>
                     </div>
                 </div>
                 <div class="intent-pill" role="group" aria-label="Track type">
@@ -625,6 +634,8 @@
                             <div class="done-chips" id="done-chips"></div>
                         </div>
                         <div class="done-actions">
+                            <button type="button" class="btn btn-ghost btn-sm" id="done-save-seed-btn" hidden
+                                    title="Download the full Seed JSON archive for this master">Save seed JSON</button>
                             <button type="button" class="btn btn-secondary btn-sm" id="done-fix-title-btn"
                                     title="Fix the Title tag or filename on this finished export without re-mastering">Edit title / rename</button>
                             <a id="download-link" class="btn btn-primary done-download" download>Download</a>
@@ -1727,6 +1738,25 @@
                     </div>
                     <div class="sl-limit-note">Set it to the largest file your upload site takes. Over it, Shimmer offers a lossless format that fits.</div>
                     <div class="settings-state" id="dl-state" aria-live="polite"></div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-head"><span class="title">Metadata &amp; Seed Archive</span><span class="gloss">strip generator stamps &amp; back up your recipes</span></div>
+                <div class="card-body">
+                    <label class="checkbox-row"
+                           title="Off by default: Shimmer strips third-party AI generator provenance lines from exported audio comments while keeping your Title, Artist, Album, ISRC, and own notes.">
+                        <input type="checkbox" id="keep-gen-tags">
+                        <span>Keep original AI generator comments in audio tags <small class="pv-note">off by default — Shimmer strips generator stamps on Master &amp; AI Detector exports</small></span>
+                    </label>
+                    <div class="settings-sub">Seed JSON Archive</div>
+                    <p class="settings-intro" style="margin-bottom:8px;">
+                        Every export saves a full Seed JSON recipe in Shimmer&rsquo;s central archive, and also writes a readable copy into <code>_Shimmer_Seeds\</code> whenever you save to a custom folder.
+                    </p>
+                    <div class="browse-row">
+                        <input type="text" id="settings-seeds-path" class="input" readonly value=""
+                               title="Central Seed JSON archive folder">
+                        <button type="button" class="btn btn-secondary browse-btn" id="settings-open-seeds-btn">Open Seeds folder</button>
+                    </div>
                 </div>
             </div>
             <div class="card">

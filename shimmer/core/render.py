@@ -868,11 +868,23 @@ def render(source: Source, settings: Optional[Settings] = None,
     }
 
     # 2. Fixes.
+    has_fix_work = bool(_tones_amount(s) > 0.0 or s.comb_clean
+                        or any(float(v) > 0.0 for v in s.fixes.values()))
+    if has_fix_work:
+        _frac(progress, 0.14)
+        _stage(progress, "fixes", "Scanning for AI artifacts",
+               "checking vocoder comb & fixed tones")
     plan = _tones_plan(source, sr, s, notches)
     cplan = _comb_plan(source, sr, s)
+    if cplan and cplan.analysis is not None:
+        _frac(progress, 0.28)
+        sp = cplan.analysis.spacing_hz
+        sp_txt = f"{sp:g} Hz · " if sp else ""
+        _stage(progress, "fixes", "AI Vocoder Shield",
+               f"{sp_txt}{cplan.teeth_mid} comb peaks found — preparing fixes")
     tools = _tools(source, sr, s, progress)
     if plan or cplan or tools:
-        _frac(progress, 0.60)
+        _frac(progress, 0.48)
         names = (
             (["Fixed tones"] if plan else [])
             + (["Vocoder artifacts"] if cplan else [])
@@ -899,6 +911,9 @@ def render(source: Source, settings: Optional[Settings] = None,
     if cplan:
         comb_rep = comb_repair.summary(cplan, 1.0)
         if window is None:
+            _frac(progress, 0.62)
+            _stage(progress, "fixes", "Verifying AI cleanup",
+                   "confirming vocoder peaks cleared")
             after_comb = analyze_comb(fixed[start - a:end - a], sr)
             comb_rep["after_score"] = round(float(after_comb.score), 1)
             comb_rep["after_verdict"] = after_comb.verdict
@@ -950,6 +965,9 @@ def render(source: Source, settings: Optional[Settings] = None,
     if s.mastering:
         eff_target = s.effective_target_lufs()
         if gain_db is None:
+            _frac(progress, 0.76)
+            _stage(progress, "master", "Measuring loudness",
+                   f"matching {eff_target:g} LUFS & peak headroom")
             before, gain = _whole_song_gain(source, sr, s, plan, reference)
             aim = f"{eff_target:g} LUFS"
         else:

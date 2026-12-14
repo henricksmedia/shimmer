@@ -83,15 +83,28 @@ export async function fetchRecipe(seed) {
     return res.json(); // { recipe }
 }
 
-export async function fetchRecipes() {
+export async function fetchRecipesInfo() {
     try {
         const res = await fetch('/api/recipes');
-        if (!res.ok) return [];
+        if (!res.ok) return { recipes: [], recipes_dir: '' };
         const d = await res.json();
-        return Array.isArray(d.recipes) ? d.recipes : [];
+        return {
+            recipes: Array.isArray(d.recipes) ? d.recipes : [],
+            recipes_dir: typeof d.recipes_dir === 'string' ? d.recipes_dir : '',
+        };
     } catch (_) {
-        return [];
+        return { recipes: [], recipes_dir: '' };
     }
+}
+
+export async function fetchRecipes() {
+    const info = await fetchRecipesInfo();
+    return info.recipes;
+}
+
+export function recipeDownloadUrl(seed) {
+    const clean = String(seed || '').trim().replace(/^#/, '').toLowerCase();
+    return `/api/recipe/${encodeURIComponent(clean)}/download`;
 }
 
 // Show a saved file in the OS file manager (the server runs on this

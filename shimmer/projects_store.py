@@ -21,6 +21,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from .settings_store import _settings_dir
@@ -40,6 +41,36 @@ def _projects_dir() -> str:
 
 def _recipes_dir() -> str:
     return os.path.join(_settings_dir(), "recipes")
+
+
+def recipes_dir() -> str:
+    """Public path to Shimmer's central Seed JSON archive folder."""
+    return _recipes_dir()
+
+
+def seed_archive_filename(recipe: Dict[str, Any]) -> str:
+    """Human-readable archive filename: `<song_stem>_seed-<seed>.json`."""
+    seed = normalize_seed(recipe.get("seed")) or "recipe"
+    raw = str(recipe.get("source_name") or recipe.get("output_name") or "track").strip()
+    stem = os.path.splitext(os.path.basename(raw))[0]
+    stem = re.sub(r"_(?:processed|trimmed|removed)_[0-9a-f]{8}$", "", stem, flags=re.IGNORECASE)
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]+', "_", stem).strip(" ._") or "track"
+    stem = re.sub(r"\s+", "_", stem)[:96]
+    return f"{stem}_seed-{seed}.json"
+
+
+def write_seed_sidecar(export_folder: str, recipe: Dict[str, Any]) -> Optional[str]:
+    """Write a readable copy of `recipe` into `<export_folder>/_Shimmer_Seeds/`."""
+    if not export_folder or not os.path.isdir(export_folder):
+        return None
+    seeds_dir = os.path.join(export_folder, "_Shimmer_Seeds")
+    os.makedirs(seeds_dir, exist_ok=True)
+    path = os.path.join(seeds_dir, seed_archive_filename(recipe))
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(recipe, f, indent=2)
+    os.replace(tmp, path)
+    return path
 
 
 def _project_path(digest: str) -> Optional[str]:
@@ -154,7 +185,9 @@ def save_recipe(seed: str, recipe: Dict[str, Any],
         return False
     rec = dict(recipe)
     rec["seed"] = s
-    rec.setdefault("created_at", time.time())
+    now = time.time()
+    rec.setdefault("created_at", now)
+    rec.setdefault("created_at_iso", datetime.fromtimestamp(float(rec["created_at"]), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
     if source_digest and _DIGEST_RE.match(source_digest):
         rec["source_digest"] = source_digest
     os.makedirs(_recipes_dir(), exist_ok=True)
