@@ -2079,7 +2079,8 @@ body:not([data-tab="single"]) .mode-toggle { display: none; }
     border: 1px solid var(--line);
     border-radius: var(--radius-s);
     background: var(--bg-1);
-    cursor: crosshair;
+    cursor: pointer;
+    touch-action: none;
 }
 .trim-canvas:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
 /* The whole-song strip above the zoomed view. */

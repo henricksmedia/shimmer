@@ -879,8 +879,6 @@ export function createUnifiedPlayer({
 
     function streamPlayAt(t, { resetLiveFilters = false } = {}) {
         previewEnsureGains();
-        if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-
         const dur = totalDuration();
         const clamped = dur > 0 ? Math.max(0, Math.min(dur - 0.01, t)) : Math.max(0, t);
         const origBuf = buffers.get('original');
@@ -897,34 +895,59 @@ export function createUnifiedPlayer({
             return;
         }
 
-        streamStopSources(0.015);
-        const at = audioCtx.currentTime + 0.025;
-        stream.startPos = clamped;
-        stream.startCtxTime = at;
-        stream.pos = clamped;
-        stream.scheduledUntil = clamped;
+        const startSourcesNow = () => {
+            streamStopSources(0.015);
+            const at = audioCtx.currentTime + 0.025;
+            stream.startPos = clamped;
+            stream.startCtxTime = at;
+            stream.pos = clamped;
+            stream.scheduledUntil = clamped;
 
-        if (origBuf && clamped < origBuf.duration - 0.01) {
-            const os = audioCtx.createBufferSource();
-            os.buffer = origBuf;
-            os.connect(prev.gains.original);
-            os.start(at, clamped);
-            stream.origSource = os;
-        }
-        if (chunk) {
-            scheduleContiguousChunks(clamped, at);
-            stream.epochApplied = true;
-        } else if (onNeedStreamChunk) {
-            // Playing Original on an unbuffered spot: prioritize Processed here silently.
-            onNeedStreamChunk(clamped);
+            if (origBuf && clamped < origBuf.duration - 0.01) {
+                const os = audioCtx.createBufferSource();
+                os.buffer = origBuf;
+                os.connect(prev.gains.original);
+                os.start(at, clamped);
+                stream.origSource = os;
+            }
+            if (chunk) {
+                scheduleContiguousChunks(clamped, at);
+                stream.epochApplied = true;
+            } else if (onNeedStreamChunk) {
+                // Playing Original on an unbuffered spot: prioritize Processed here silently.
+                onNeedStreamChunk(clamped);
+            }
+
+            stream.playing = true;
+            stream.waiting = false;
+            if (resetLiveFilters) clearLiveFilters(at);
+            applyPreviewGains(at, true);
+            kickLoop();
+            updatePlayBtn();
+        };
+
+        if (audioCtx.state === 'suspended') {
+            audioCtx.resume().then(() => {
+                if (audioCtx.state === 'running' && state.stream) {
+                    startSourcesNow();
+                } else {
+                    stream.playing = false;
+                    stream.waiting = false;
+                    stream.pos = clamped;
+                    updatePlayBtn();
+                    drawFrame();
+                }
+            }).catch(() => {
+                stream.playing = false;
+                stream.waiting = false;
+                stream.pos = clamped;
+                updatePlayBtn();
+                drawFrame();
+            });
+            return;
         }
 
-        stream.playing = true;
-        stream.waiting = false;
-        if (resetLiveFilters) clearLiveFilters(at);
-        applyPreviewGains(at, true);
-        kickLoop();
-        updatePlayBtn();
+        startSourcesNow();
     }
 
     function streamPause() {
@@ -1052,15 +1075,33 @@ export function createUnifiedPlayer({
         updatePlayBtn();
     }
 
+    function clearStreamWaiting() {
+        if (!state.stream || !stream.waiting) return;
+        if (findChunkAt(stream.pos)) {
+            streamPlayAt(stream.pos);
+            return;
+        }
+        stream.waiting = false;
+        updatePlayBtn();
+        drawFrame();
+    }
+
     // ── Transport ───────────────────────────────────────────────────
     function isPlaying() {
-        if (state.stream) return stream.playing || stream.waiting;
+        if (state.stream) {
+            if (stream.playing && audioCtx && audioCtx.state === 'suspended') return false;
+            return stream.playing || stream.waiting;
+        }
         if (state.preview) return prev.playing;
         const el = activeEl();
         return el && !el.paused && !el.ended;
     }
 
     async function play() {
+        // Always unlock Web Audio synchronously inside the user's Play gesture
+        // so later stream handoffs (from <audio> -> Web Audio) never stall silent!
+        const ctx = ensureCtx();
+        if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {});
         if (state.stream) {
             if (!stream.playing) {
                 let t = stream.pos;
@@ -1907,6 +1948,7 @@ export function createUnifiedPlayer({
         exitPreview,
         enterStream,
         addStreamChunk,
+        clearStreamWaiting,
         exitStream,
         bufferedRanges,
         syncTrimGain,
@@ -1914,6 +1956,9 @@ export function createUnifiedPlayer({
         setLiveEqDelta,
         clearLiveFilters,
         isStreaming: () => state.stream,
+        streamEpoch: () => stream.epoch,
+        hasTrack: (key) => !!state.available[key],
+        isStreamWaiting: () => !!(state.stream && stream.waiting),
         isPreviewing: () => state.preview,
         isPlaying,
         loadFromJob,

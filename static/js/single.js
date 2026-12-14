@@ -29,8 +29,8 @@ import { initStudioBoard } from './studio-board.js';
 // The progress window's colours for the engine's stages (the stage list
 // itself comes from /api/rules). Signal order runs around the colour wheel.
 
-const PREVIEW_DEBOUNCE_MS = 250;
-const LIVE_SYNC_DEBOUNCE_MS = 450;
+const PREVIEW_DEBOUNCE_MS = 1500;
+const LIVE_SYNC_DEBOUNCE_MS = 1500;
 const PREVIEW_CACHE_MAX = 96;
 const STREAM_FIRST_CHUNK_S = 5;
 const STREAM_CHUNK_S = 15;
@@ -726,9 +726,14 @@ export async function initSingleTab() {
         streamRunning: false,
         streamQueue: [],        // [{start, end}]
         streamParamsKey: '',
+        streamAudioKey: '',
         streamBasePayload: null,
         streamNeedTimer: null,  // debounce rapid scrubber drags
         needsRemoved: false,    // include_removed=true once user requests Removed track
+        prepareJob: null,
+        preparePromise: null,
+        prepareFailed: false,
+        lastToastedKey: '',     // audio paramsKey last toasted with "Your track has been Shimmered."
         renderedTilt: 'neutral',
         renderedEq: { enabled: false, bands: [] },
     };
@@ -800,11 +805,12 @@ export async function initSingleTab() {
             }
             return out;
         },
-        // The first slider move on a song turns Live on, so you hear it.
+        // The first slider move on a song turns Live on, so you hear it
+        // (respecting the 1.5 s grace window so quick adjustments settle first).
         firstMove: () => {
             if (currentFile && !previewState.active) {
                 previewToggle.checked = true;
-                applyPreviewToggle(true);
+                applyPreviewToggle(true, { delayMs: PREVIEW_DEBOUNCE_MS });
             }
         },
         showAnalysis: () => {
@@ -1222,14 +1228,24 @@ export async function initSingleTab() {
             if (reviewQueue) reviewQueue.scheduleCapture();
         },
         onSeek: (t) => { if (player) player.seek(t); },
-        onAuditionProcessed: (fromS) => {
+        onPlayFrom: (t) => {
+            if (!player || !currentFile) return;
+            player.seek(t);
+            player.play();
+        },
+        onAuditionProcessed: (fromS, { keepActiveTrack = false } = {}) => {
             if (!player || !currentFile) return false;
             if (previewState.active && (player.isStreaming() || player.isPreviewing())) {
-                if (player.activeTrack !== 'processed') {
+                if (!keepActiveTrack && player.activeTrack !== 'processed') {
                     // Switch to Processed if ready; if not yet buffered, queue it.
                     wantTrack = 'processed';
                     player.setTrack('processed');
                 }
+                player.seek(fromS);
+                player.play();
+                return true;
+            }
+            if (keepActiveTrack) {
                 player.seek(fromS);
                 player.play();
                 return true;
@@ -1799,9 +1815,13 @@ export async function initSingleTab() {
             if (sid) {
                 trimPanel?.setSession(sid, previewState.durationS, lastEdges, lastDips, lastSmartTrim);
                 // Auto-start full-song live pre-buffering immediately for Regular Mix;
-                // in AI Track mode, autoBtn kicks it off the moment AI Sweep finishes.
+                // in AI Track mode, autoBtn kicks it off the moment AI Sweep finishes;
+                // if a previous-master Restore/Start Fresh banner is up, wait for the choice.
                 const waitingForAiSweep = !!(studioBoard && studioBoard.getIntent() === 'ai' && autoSweptSid === sid && autoBtn.disabled);
-                if (!waitingForAiSweep && previewToggle.checked) {
+                const waitingForRecipeChoice = !!(recipeBanner && !recipeBanner.hidden && !recipeBanner.classList.contains('is-warn'));
+                if (waitingForRecipeChoice) {
+                    setPreviewStatus('Previous recipe found — Restore Settings or Start Fresh');
+                } else if (!waitingForAiSweep && previewToggle.checked) {
                     applyPreviewToggle(true);
                 }
             } else {
@@ -2133,6 +2153,8 @@ export async function initSingleTab() {
                     if (studioBoard && studioBoard.getIntent() === 'ai' && sid && autoSweptSid !== sid && !autoBtn.disabled) {
                         autoSweptSid = sid;
                         autoBtn.click();
+                    } else if (previewToggle && previewToggle.checked && !previewState.active && currentFile) {
+                        applyPreviewToggle(true);
                     }
                 });
                 recipeBannerActions.append(restoreBtn, dismissBtn);
@@ -4491,7 +4513,7 @@ export async function initSingleTab() {
         }, 1450);
     }
 
-    function setPreviewStatus(text, kind = '') {
+    function setPreviewStatus(text, kind = '', { toastKey = null } = {}) {
         previewStatus.textContent = text;
         previewStatus.classList.remove('live', 'error', 'busy');
         if (kind) previewStatus.classList.add(kind);
@@ -4506,7 +4528,10 @@ export async function initSingleTab() {
                 : 'LIVE AUDITION';
             setBgActivity('live', kicker, text || 'Rendering preview…');
         } else if (kind === 'live' && wasLiveBusy) {
-            clearBgActivity('live', { flashKicker: 'LIVE AUDITION READY' });
+            const processedReady = !!(player && player.hasTrack && player.hasTrack('processed'));
+            const shouldToast = !!(processedReady && toastKey && toastKey !== previewState.lastToastedKey);
+            if (shouldToast) previewState.lastToastedKey = toastKey;
+            clearBgActivity('live', { flashKicker: shouldToast ? 'LIVE AUDITION READY' : '' });
         } else {
             clearBgActivity('live');
         }
@@ -4526,11 +4551,16 @@ export async function initSingleTab() {
         previewState.streamQueue = [];
         previewState.streamRunning = false;
         previewState.streamParamsKey = '';
+        previewState.streamAudioKey = '';
         previewState.streamBasePayload = null;
     }
 
     async function teardownPreviewSession() {
         stopStreamEngine();
+        previewState.lastToastedKey = '';
+        previewState.prepareJob = null;
+        previewState.preparePromise = null;
+        previewState.prepareFailed = false;
         if (previewState.renderInflight) {
             try { previewState.renderInflight.abort(); } catch (_) {}
             previewState.renderInflight = null;
@@ -4763,6 +4793,8 @@ export async function initSingleTab() {
                     previewState.streamParamsKey,
                     previewState.needsRemoved,
                     false,
+                    null,
+                    previewState.streamAudioKey,
                 );
             }
         }, 70);
@@ -4777,7 +4809,8 @@ export async function initSingleTab() {
         const includeRemoved = !!previewState.needsRemoved;
         const fullKey = `${includeRemoved ? '1' : '0'}|${paramsKey}`;
 
-        if (!forceRestart && (player.isStreaming() || previewState.streamRunning) && previewState.streamParamsKey === fullKey) {
+        const streamHealthy = previewState.streamRunning || (player.isStreaming() && player.hasTrack && player.hasTrack('processed'));
+        if (!forceRestart && streamHealthy && previewState.streamParamsKey === fullKey) {
             if (priorityTime != null) prioritizeStreamAt(priorityTime);
             return;
         }
@@ -4792,16 +4825,17 @@ export async function initSingleTab() {
         stopStreamEngine();
         const epoch = previewState.streamEpoch;
         previewState.streamParamsKey = fullKey;
+        previewState.streamAudioKey = paramsKey;
         previewState.streamBasePayload = payload;
 
         const dur = previewState.durationS || player.duration;
         const pTime = priorityTime != null ? priorityTime : capturePlayheadTime();
         previewState.streamQueue = buildChunkPlan(dur, pTime, []);
 
-        pumpStreamQueue(epoch, payload, fullKey, includeRemoved, true, priorityTime);
+        pumpStreamQueue(epoch, payload, fullKey, includeRemoved, true, priorityTime, paramsKey);
     }
 
-    async function pumpStreamQueue(epoch, basePayload, fullKey, includeRemoved, isFreshEpoch, explicitPriority = null) {
+    async function pumpStreamQueue(epoch, basePayload, fullKey, includeRemoved, isFreshEpoch, explicitPriority = null, audioKey = '') {
         if (previewState.streamRunning && previewState.streamEpoch === epoch) return;
         const myRunner = ++previewState.streamRunnerId;
         previewState.streamRunning = true;
@@ -4809,7 +4843,7 @@ export async function initSingleTab() {
 
         try {
             if (isFreshEpoch) {
-                if (!(await ensurePrepared(basePayload))) return;
+                if (!(await ensurePrepared(basePayload, { reschedule: false }))) return;
                 if (!previewState.active || !isFullStreamMode() || previewState.streamEpoch !== epoch) return;
                 // Re-anchor chunk 1 to the live playhead if the user played or scrubbed
                 // while checks/prepare ran, so playback transitions without stalling.
@@ -4868,7 +4902,7 @@ export async function initSingleTab() {
 
                 if (!previewState.active || !isFullStreamMode() || previewState.streamEpoch !== epoch) return;
 
-                if (firstInEpoch) {
+                if (firstInEpoch || !player.isStreaming() || (player.streamEpoch && player.streamEpoch() !== epoch)) {
                     player.enterStream(epoch, { keepCurrentPlaying: true });
                 }
 
@@ -4900,10 +4934,12 @@ export async function initSingleTab() {
                 }
 
                 const pct = computeBufferedPct(dur);
-                if (pct >= 99 || previewState.streamQueue.length === 0) {
-                    setPreviewStatus('Live · Full song · ready', 'live');
+                if (player.isStreamWaiting && player.isStreamWaiting()) {
+                    setPreviewStatus(`Live · Full song · catching up to playhead…`, 'busy');
+                } else if (pct >= 99 || previewState.streamQueue.length === 0) {
+                    setPreviewStatus('Live · Full song · ready', 'live', { toastKey: audioKey || fullKey });
                 } else {
-                    setPreviewStatus(`Live · Full song · ${pct}% buffered`, 'live');
+                    setPreviewStatus(`Live · Full song · ${pct}% buffered`, 'live', { toastKey: audioKey || fullKey });
                 }
             }
         } finally {
@@ -4914,7 +4950,9 @@ export async function initSingleTab() {
                 previewState.streamRunning = false;
                 if (previewState.streamQueue.length > 0 && previewState.active &&
                     isFullStreamMode() && previewState.streamEpoch === epoch) {
-                    pumpStreamQueue(epoch, basePayload, fullKey, includeRemoved, false);
+                    pumpStreamQueue(epoch, basePayload, fullKey, includeRemoved, firstInEpoch, explicitPriority, audioKey);
+                } else if (player && player.clearStreamWaiting) {
+                    player.clearStreamWaiting();
                 }
             }
         }
@@ -4922,7 +4960,7 @@ export async function initSingleTab() {
 
     // Install a loop render (fresh or cached) into the player and refresh the
     // match gains from the loudness in its metadata.
-    function applyPreviewResult(entry, start, end, region, note) {
+    function applyPreviewResult(entry, start, end, region, note, paramsKey = '') {
         // Toggled off mid-render: don't re-enter the loop (see the abort
         // note in applyPreviewToggle). Abort rejects the fetch, but a render
         // resolving during decode can still land here after Live went off.
@@ -4949,7 +4987,7 @@ export async function initSingleTab() {
         }
         if (meta.loudness_health) renderLoudnessHealth(meta.loudness_health);
         applyLoudnessMatch();
-        setPreviewStatus(`Live · loop ${region} · ${note}`, 'live');
+        setPreviewStatus(`Live · loop ${region} · ${note}`, 'live', { toastKey: paramsKey });
     }
 
     async function doPreviewRender() {
@@ -4996,7 +5034,7 @@ export async function initSingleTab() {
         if (hit) {
             previewCache.delete(cacheKey);
             previewCache.set(cacheKey, hit);  // LRU refresh
-            applyPreviewResult(hit, start, end, region, 'cached');
+            applyPreviewResult(hit, start, end, region, 'cached', paramsKey);
             return;
         }
 
@@ -5019,7 +5057,7 @@ export async function initSingleTab() {
             }
             applyPreviewResult(
                 entry, start, end, region,
-                `rendered in ${r.meta.render_ms} ms`);
+                `rendered in ${r.meta.render_ms} ms`, paramsKey);
         } catch (e) {
             if (e.name !== 'AbortError') {
                 setPreviewStatus(`Preview failed: ${e.message}`, 'error');
@@ -5036,7 +5074,7 @@ export async function initSingleTab() {
     // POST /api/prepare answers {ready: true}, or a job to follow. While
     // one runs, later previews wait for it; when it ends, the latest
     // settings render. True: go ahead with the preview now.
-    async function ensurePrepared(payload) {
+    async function ensurePrepared(payload, { reschedule = true } = {}) {
         if (previewState.prepareFailed) {
             // The last job failed: let the preview itself say why, rather
             // than start the same job again.
@@ -5055,10 +5093,13 @@ export async function initSingleTab() {
             return true;
         }
         if (r.ready) return true;
-        if (previewState.prepareJob === r.job_id) return false;  // already following it
+        if (previewState.prepareJob === r.job_id && previewState.preparePromise) {
+            await previewState.preparePromise;
+            return !reschedule;
+        }
         previewState.prepareJob = r.job_id;
         setPreviewStatus('Getting ready for this song…', 'busy');
-        const last = await new Promise((resolve) => {
+        const jobPromise = new Promise((resolve) => {
             openSSE(`/api/progress/${r.job_id}`, {
                 onMessage: (msg) => {
                     if (msg.detail && previewState.prepareJob === r.job_id) {
@@ -5069,10 +5110,18 @@ export async function initSingleTab() {
                 onError: () => resolve({error: 'lost'}),
             });
         });
-        previewState.prepareJob = null;
+        previewState.preparePromise = jobPromise;
+        const last = await jobPromise;
+        if (previewState.prepareJob === r.job_id) {
+            previewState.prepareJob = null;
+            previewState.preparePromise = null;
+        }
         if (last && last.error && !last.cancelled) previewState.prepareFailed = true;
-        if (previewState.active) doPreviewRender();
-        return false;
+        if (reschedule) {
+            if (previewState.active) doPreviewRender();
+            return false;
+        }
+        return true;
     }
 
     function schedulePreviewRender(delayMs = PREVIEW_DEBOUNCE_MS) {
@@ -5081,7 +5130,7 @@ export async function initSingleTab() {
                 previewState.pausedForExport = false;
                 wantTrack = 'processed';
                 previewToggle.checked = true;
-                applyPreviewToggle(true);
+                applyPreviewToggle(true, { delayMs });
                 return;
             }
             // An edit with Live off is the teachable moment — nudge once.
@@ -5102,7 +5151,7 @@ export async function initSingleTab() {
         return Number.isFinite(t) ? t : 0;
     }
 
-    function applyPreviewToggle(on) {
+    function applyPreviewToggle(on, { delayMs = 0 } = {}) {
         previewState.active = !!on;
         syncPreviewControlsUI();
 
@@ -5119,7 +5168,11 @@ export async function initSingleTab() {
                 return;
             }
             applyLoudnessMatch();
-            doPreviewRender();
+            if (delayMs > 0) {
+                schedulePreviewRender(delayMs);
+            } else {
+                doPreviewRender();
+            }
         } else {
             stopStreamEngine();
             if (previewState.renderInflight) {

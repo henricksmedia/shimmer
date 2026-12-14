@@ -108,6 +108,7 @@ class Source:
     # Work in progress, by key: two threads asking for the same thing at once
     # (a preview and an export, or the prepare job) work it out once.
     _busy: Dict[Any, Any] = field(default_factory=dict, repr=False)
+    _latest: Dict[str, Tuple[Any, Any]] = field(default_factory=dict, repr=False)
     _lock: Any = field(default_factory=threading.Lock, repr=False)
 
     @classmethod
@@ -156,6 +157,30 @@ class Source:
         finally:
             with self._lock:
                 self._busy.pop(key, None)
+            busy.set()
+
+    def _remember_latest(self, slot: str, key: Any, make) -> Any:
+        """Single-slot memo per `slot` (overwritten on key change so big
+        whole-song audio buffers never accumulate in RAM)."""
+        busy_key = ("_latest", slot, key)
+        while True:
+            with self._lock:
+                cur = self._latest.get(slot)
+                if cur is not None and cur[0] == key:
+                    return cur[1]
+                busy = self._busy.get(busy_key)
+                if busy is None:
+                    busy = self._busy[busy_key] = threading.Event()
+                    break
+            busy.wait()
+        try:
+            value = make()
+            with self._lock:
+                self._latest[slot] = (key, value)
+            return value
+        finally:
+            with self._lock:
+                self._busy.pop(busy_key, None)
             busy.set()
 
 
@@ -484,11 +509,38 @@ def _gain_key(s: Settings, sr: int, plan: List[notch.Notch],
         s.loudness_target, s.custom_lufs, s.format)
 
 
-def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
-                     reference: Optional[Source] = None) -> np.ndarray:
+def _whole_fixed(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
+                 tools: Optional[Sequence[Tuple[str, Any, Any, float]]] = None) -> np.ndarray:
+    """Whole-song Stage 2 (Fixes) output, 1-slot cached on `source` so EQ,
+    Tilt, Mastering Style, and Loudness tweaks never re-run the entire song's
+    fixes, and Shimmer/Sheen tweaks never re-run the whole-song comb FIR."""
     x = source.at_rate(sr)
     cplan = _comb_plan(source, sr, s)
-    fixed = _fix(x, sr, plan, _tools(source, sr, s), comb_plan=cplan)
+    t_list = list(tools) if tools is not None else _tools(source, sr, s)
+    if not plan and not cplan and not t_list:
+        return x
+    plan_key = tuple((n.hz, n.depth_db, n.bw_hz) for n in plan)
+    fix_key = (int(sr), bool(cplan and cplan.enabled), plan_key, _tools_key(s))
+
+    def make_fixed() -> np.ndarray:
+        has_pre = any(card in _BEFORE_NOTCH for card, _, _, _ in t_list)
+        if cplan is not None and cplan.enabled and not has_pre and not plan:
+            y = source._remember_latest(
+                "whole_comb", (int(sr), True),
+                lambda: comb_repair.apply(x, sr, cplan, 1.0, 0),
+            )
+            for card, mod, p, amount in t_list:
+                if card not in _BEFORE_NOTCH:
+                    y = mod.apply(y, sr, p, amount, 0)
+            return y
+        return _fix(x, sr, plan, t_list, offset=0, comb_plan=cplan)
+
+    return source._remember_latest("whole_fixed", fix_key, make_fixed)
+
+
+def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
+                     reference: Optional[Source] = None) -> np.ndarray:
+    fixed = _whole_fixed(source, sr, s, plan)
     return _premaster(_toned(fixed, sr, _tone_curve(source, sr, s, reference),
                              _cutoff(source, sr), s.fixes), sr, s)
 
@@ -523,19 +575,26 @@ def _standard_key(s: Settings, sr: int, plan: List[notch.Notch],
 def _whole_prelevel(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                     reference: Optional[Source] = None) -> np.ndarray:
     """The whole song just before mastering's gain: the premaster, and for
-    Standard styles its compressors, saturation and stereo. Standard's plan is
-    worked out on the way and kept, so render() does not work it out again."""
-    y = _whole_premaster(source, sr, s, plan, reference)
-    if not _standard_on(s, reference):
-        return y
-    key = _standard_key(s, sr, plan, reference)
-    p = source._cache.get(key)
-    if p is not None:
-        return standard.apply(y, sr, p)
-    p, out = standard.plan_and_run(y, sr, profile=_style_profile(s, reference),
-                                   width_hi_hz=_width_hi_hz(s))
-    source._remember(key, lambda: p)
-    return out
+    Standard styles its compressors, saturation and stereo. 1-slot cached so
+    loudness target and format changes are near-instant."""
+    std_on = _standard_on(s, reference)
+    pre_key = (_standard_key(s, sr, plan, reference) if std_on
+               else _whole_key(s, sr, plan, "prelevel", reference))
+
+    def make_prelevel() -> np.ndarray:
+        y = _whole_premaster(source, sr, s, plan, reference)
+        if not std_on:
+            return y
+        key = _standard_key(s, sr, plan, reference)
+        p = source._cache.get(key)
+        if p is not None:
+            return standard.apply(y, sr, p)
+        p, out = standard.plan_and_run(y, sr, profile=_style_profile(s, reference),
+                                       width_hi_hz=_width_hi_hz(s))
+        source._remember(key, lambda: p)
+        return out
+
+    return source._remember_latest("whole_prelevel", pre_key, make_prelevel)
 
 
 def _style_label(key: str) -> str:
@@ -900,7 +959,10 @@ def render(source: Source, settings: Optional[Settings] = None,
         for c, _, _, amt in tools:
             details.append(f"{catalog.card(c).label} {int(round(amt * 100))}%")
         _stage(progress, "fixes", ", ".join(names), " · ".join(details))
-    fixed = _fix(seg, sr, plan, tools, offset=a, comb_plan=cplan)
+    if window is None and a == 0 and b == n:
+        fixed = _whole_fixed(source, sr, s, plan, tools=tools)
+    else:
+        fixed = _fix(seg, sr, plan, tools, offset=a, comb_plan=cplan)
     if plan:
         report["fixes"]["tones"] = {
             "enabled": True, "notches": len(plan),

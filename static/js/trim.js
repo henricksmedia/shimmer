@@ -26,6 +26,8 @@ const OV_FLOOR_DB = -48;
 const OV_POINTS = 1000;
 const SNAP_PX = 9;
 const GRAB_PX = 12;
+const DRAG_LOOP_PX = 6;
+const MIN_LOOP_SEL_S = 0.05;
 
 const FADE_PRESETS = {
     head: [0, 0.2, 0.5, 1, 2],
@@ -92,8 +94,9 @@ export function initTrim({
     onChange,
     getPlayhead,
     onSeek,
-    onAuditionProcessed = null,  // (fromS) => boolean: true if main player started Processed playback
-    onStopAudition = null,       // () => void: pause main player when stopping Processed audition
+    onPlayFrom = null,           // (t) => void: seek main player to t and start playback
+    onAuditionProcessed = null,  // (fromS, opts) => boolean: true if main player started playback
+    onStopAudition = null,       // () => void: pause main player when stopping audition
     isPlayerPlaying = null,      // () => boolean
 } = {}) {
     const $ = (id) => document.getElementById(id);
@@ -179,9 +182,11 @@ export function initTrim({
         auditionLoopTimer: 0,
         blobUrl: null,
         audio: null,
-        hover: null,              // 'edge' | 'fade' | 'tension' | 'ruler' | null
+        hover: null,              // 'edge' | 'fade' | 'tension' | 'ruler' | 'loop-start' | 'loop-end' | 'loop-clear' | null
         dragTip: null,            // { x, y, text } floating tooltip during drag
         activeSnap: null,         // { t, label } while magnetically snapped
+        loopSel: null,            // { start, end } custom drag-selected loop range on zoomed canvas
+        loopBadgeBox: null,       // { x, y, w, h } clickable Loop badge for clearing loopSel
         wheelTimer: 0,
         undoStack: [],            // up to 25 trim/fade snapshots for Ctrl+Z / Undo
         smartTrim: null,          // opt-in server Smart Auto-Start / Auto-End plan
@@ -960,6 +965,20 @@ export function initTrim({
         if (m.f && Math.abs(px - m.fx) <= GRAB_PX && (! (Math.abs(px - m.mx) < Math.abs(px - m.fx)))) return 'fade';
         if (Math.abs(px - m.mx) <= GRAB_PX) return 'edge';
         if (m.f && Math.abs(px - m.fx) <= GRAB_PX) return 'fade';
+        // 5. Active custom loop badge (click to clear) and loop edges (drag to resize)
+        if (state.loopBadgeBox) {
+            const b = state.loopBadgeBox;
+            if (px >= b.x - 2 && px <= b.x + b.w + 2 && py >= b.y - 2 && py <= b.y + b.h + 2) {
+                return 'loop-clear';
+            }
+        }
+        if (state.loopSel && state.loopSel.end > state.loopSel.start) {
+            const lx0 = m.xFor(state.loopSel.start);
+            const lx1 = m.xFor(state.loopSel.end);
+            const d0 = Math.abs(px - lx0);
+            const d1 = Math.abs(px - lx1);
+            if (Math.min(d0, d1) <= 8) return d0 <= d1 ? 'loop-start' : 'loop-end';
+        }
         return null;
     }
 
@@ -1043,6 +1062,46 @@ export function initTrim({
         } else {
             ctx.fillStyle = fg3;
             ctx.fillText('loading…', 8, PLOT_TOP + (h - PLOT_TOP) / 2);
+        }
+
+        // Custom drag-selected loop band
+        state.loopBadgeBox = null;
+        if (state.loopSel && state.loopSel.end - state.loopSel.start >= MIN_LOOP_SEL_S) {
+            const lx0 = Math.max(0, Math.min(w, xFor(state.loopSel.start)));
+            const lx1 = Math.max(0, Math.min(w, xFor(state.loopSel.end)));
+            if (lx1 > lx0 + 1) {
+                // Highlight fill across plot + accent bar in ruler
+                ctx.fillStyle = 'rgba(56,189,248,0.16)';
+                ctx.fillRect(lx0, PLOT_TOP, lx1 - lx0, h - PLOT_TOP);
+                ctx.fillStyle = 'rgba(56,189,248,0.32)';
+                ctx.fillRect(lx0, HANDLE_H, lx1 - lx0, RULER_H);
+                // Crisp vertical loop bracket lines
+                const startHot = state.hover === 'loop-start';
+                const endHot = state.hover === 'loop-end';
+                ctx.strokeStyle = startHot ? '#fff' : cyan;
+                ctx.lineWidth = startHot ? 2.2 : 1.5;
+                ctx.beginPath(); ctx.moveTo(lx0 + 0.5, HANDLE_H); ctx.lineTo(lx0 + 0.5, h); ctx.stroke();
+                ctx.strokeStyle = endHot ? '#fff' : cyan;
+                ctx.lineWidth = endHot ? 2.2 : 1.5;
+                ctx.beginPath(); ctx.moveTo(lx1 - 0.5, HANDLE_H); ctx.lineTo(lx1 - 0.5, h); ctx.stroke();
+                // Compact clickable "LOOP 2.25s ×" pill to clear the loop
+                const durS = state.loopSel.end - state.loopSel.start;
+                const badgeText = `LOOP ${durS.toFixed(durS < 1 ? 2 : 1)}s ×`;
+                ctx.font = 'bold 9.5px var(--font-mono), monospace';
+                const bw = Math.ceil(ctx.measureText(badgeText).width) + 12;
+                const bh = 16;
+                const bx = Math.max(4, Math.min(w - bw - 4, lx0 + 4));
+                const by = PLOT_TOP + 4;
+                const clearHot = state.hover === 'loop-clear';
+                ctx.fillStyle = clearHot ? '#fff' : 'rgba(11,13,16,0.88)';
+                ctx.strokeStyle = cyan;
+                ctx.lineWidth = 1;
+                ctx.fillRect(bx, by, bw, bh);
+                ctx.strokeRect(bx + 0.5, by + 0.5, bw - 1, bh - 1);
+                ctx.fillStyle = clearHot ? '#071418' : cyan;
+                ctx.fillText(badgeText, bx + 6, by + 11);
+                state.loopBadgeBox = { x: bx, y: by, w: bw, h: bh };
+            }
         }
 
         // Detected artifact highlight
@@ -1243,6 +1302,12 @@ export function initTrim({
         draw();
     }
 
+    function cursorForHit(hit) {
+        if (hit === 'tension') return 'ns-resize';
+        if (hit === 'fade' || hit === 'edge' || hit === 'loop-start' || hit === 'loop-end') return 'ew-resize';
+        return 'pointer';
+    }
+
     // Hover cursor feedback
     canvas.addEventListener('pointermove', (e) => {
         if (state.holdWin) return;
@@ -1250,16 +1315,14 @@ export function initTrim({
         const hit = hitTestDetail(e.clientX - r.left, e.clientY - r.top, r.width, r.height);
         if (hit !== state.hover) {
             state.hover = hit;
-            canvas.style.cursor = hit === 'tension' ? 'ns-resize'
-                : (hit === 'fade' || hit === 'edge') ? 'ew-resize'
-                : hit === 'ruler' ? 'pointer' : 'crosshair';
+            canvas.style.cursor = cursorForHit(hit);
             drawDetail();
         }
     });
     canvas.addEventListener('pointerleave', () => {
         if (!state.holdWin && state.hover) {
             state.hover = null;
-            canvas.style.cursor = 'crosshair';
+            canvas.style.cursor = 'pointer';
             drawDetail();
         }
     });
@@ -1292,27 +1355,124 @@ export function initTrim({
         state.wheelTimer = setTimeout(() => loadEnvelope(), 90);
     }, { passive: false });
 
-    // Primary drag handler: IN/OUT, Fade Start/End, Center Curve Tension, or Click Ruler to Audition
+    // Primary drag handler: IN/OUT, Fade Start/End, Center Curve Tension,
+    // Loop edge resize, Click-to-play, or Drag-to-loop section.
     canvas.addEventListener('pointerdown', (e) => {
-        if (!(state.durationS > 0)) return;
+        if (e.button !== 0 || !(state.durationS > 0)) return;
         const r = canvas.getBoundingClientRect();
         const px0 = e.clientX - r.left, py0 = e.clientY - r.top;
         const hit = hitTestDetail(px0, py0, r.width, r.height);
 
-        if (hit === 'ruler') {
-            const m = detailMetrics(r.width, r.height);
-            auditionFrom(m.tFor(px0));
+        // Clicking the LOOP × badge clears the custom loop and stops loop playback.
+        if (hit === 'loop-clear') {
+            state.loopSel = null;
+            state.loopBadgeBox = null;
+            stopAudition();
+            draw();
             return;
         }
 
-        // Clicking empty waveform space (not on IN/OUT, FADE, or curve diamond)
-        // seeks the shared transport playhead right to that millisecond.
-        if (!hit) {
-            const m = detailMetrics(r.width, r.height);
-            const tSeek = Math.max(0, Math.min(state.durationS, m.tFor(px0)));
-            state.playheadS = tSeek;
-            if (onSeek) onSeek(tSeek);
-            draw();
+        // Empty waveform space or ruler: single-click plays from that exact
+        // spot; click-and-drag (≥ 6 px) sweeps a section and loops it immediately.
+        if (!hit || hit === 'ruler') {
+            canvas.setPointerCapture(e.pointerId);
+            const m0 = detailMetrics(r.width, r.height);
+            const startX = e.clientX;
+            const t0 = Math.max(0, Math.min(state.durationS, m0.tFor(px0)));
+            let draggingLoop = false;
+            let selStart = t0, selEnd = t0;
+            state.holdWin = true;
+
+            const moveLoop = (ev) => {
+                const curX = ev.clientX - r.left;
+                const curY = ev.clientY - r.top;
+                if (!draggingLoop && Math.abs(ev.clientX - startX) >= DRAG_LOOP_PX) {
+                    draggingLoop = true;
+                    canvas.style.cursor = 'ew-resize';
+                }
+                if (draggingLoop) {
+                    const tNow = Math.max(0, Math.min(state.durationS, m0.tFor(curX)));
+                    selStart = Math.min(t0, tNow);
+                    selEnd = Math.max(t0, tNow);
+                    state.loopSel = { start: selStart, end: selEnd };
+                    state.dragTip = {
+                        x: curX, y: curY,
+                        text: `Loop ${fmtClock(selStart)} – ${fmtClock(selEnd)} (${(selEnd - selStart).toFixed(2)} s)`,
+                    };
+                    drawDetail();
+                }
+            };
+
+            const finishLoop = () => {
+                canvas.removeEventListener('pointermove', moveLoop);
+                canvas.removeEventListener('pointerup', finishLoop);
+                canvas.removeEventListener('pointercancel', finishLoop);
+                state.holdWin = false;
+                state.dragTip = null;
+                canvas.style.cursor = 'pointer';
+                if (draggingLoop && (selEnd - selStart) >= MIN_LOOP_SEL_S) {
+                    state.loopSel = { start: selStart, end: selEnd };
+                    auditionFrom(selStart, { keepActiveTrack: true, forceLoop: true });
+                    draw();
+                } else {
+                    // Single click: clear custom loop and start playing from t0!
+                    state.loopSel = null;
+                    state.loopBadgeBox = null;
+                    stopAudition();
+                    state.playheadS = t0;
+                    if (onPlayFrom) onPlayFrom(t0);
+                    else if (onSeek) onSeek(t0);
+                    draw();
+                }
+            };
+
+            canvas.addEventListener('pointermove', moveLoop);
+            canvas.addEventListener('pointerup', finishLoop);
+            canvas.addEventListener('pointercancel', finishLoop);
+            canvas.focus();
+            return;
+        }
+
+        // Resizing an existing custom loop's left or right edge
+        if (hit === 'loop-start' || hit === 'loop-end') {
+            canvas.setPointerCapture(e.pointerId);
+            const m0 = detailMetrics(r.width, r.height);
+            const fixedEdge = hit === 'loop-start' ? state.loopSel.end : state.loopSel.start;
+            state.holdWin = true;
+            state.hover = hit;
+            canvas.style.cursor = 'ew-resize';
+
+            const moveEdge = (ev) => {
+                const curX = ev.clientX - r.left;
+                const curY = ev.clientY - r.top;
+                const tNow = Math.max(0, Math.min(state.durationS, m0.tFor(curX)));
+                const a = Math.min(fixedEdge, tNow);
+                const b = Math.max(fixedEdge, tNow);
+                state.loopSel = { start: a, end: Math.max(a + MIN_LOOP_SEL_S, b) };
+                state.dragTip = {
+                    x: curX, y: curY,
+                    text: `Loop ${fmtClock(state.loopSel.start)} – ${fmtClock(state.loopSel.end)} (${(state.loopSel.end - state.loopSel.start).toFixed(2)} s)`,
+                };
+                drawDetail();
+            };
+
+            const finishEdge = () => {
+                canvas.removeEventListener('pointermove', moveEdge);
+                canvas.removeEventListener('pointerup', finishEdge);
+                canvas.removeEventListener('pointercancel', finishEdge);
+                state.holdWin = false;
+                state.dragTip = null;
+                canvas.style.cursor = 'pointer';
+                if (state.loopSel && (state.loopSel.end - state.loopSel.start) >= MIN_LOOP_SEL_S) {
+                    auditionFrom(state.loopSel.start, { keepActiveTrack: true, forceLoop: true });
+                }
+                draw();
+            };
+
+            canvas.addEventListener('pointermove', moveEdge);
+            canvas.addEventListener('pointerup', finishEdge);
+            canvas.addEventListener('pointercancel', finishEdge);
+            canvas.focus();
             return;
         }
 
@@ -1409,6 +1569,14 @@ export function initTrim({
     });
 
     canvas.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && state.loopSel) {
+            state.loopSel = null;
+            state.loopBadgeBox = null;
+            stopAudition();
+            draw();
+            e.preventDefault();
+            return;
+        }
         const step = (e.shiftKey ? 0.010 : 0.001);
         const cur = state.edge === 'head' ? keptStart() : keptEnd();
         if (e.key === 'ArrowLeft') { setMarker(cur - step); e.preventDefault(); }
@@ -1458,6 +1626,12 @@ export function initTrim({
     }
 
     function auditionRange(customFrom = null) {
+        if (state.loopSel && (state.loopSel.end - state.loopSel.start) >= MIN_LOOP_SEL_S) {
+            const from = customFrom != null
+                ? Math.max(state.loopSel.start, Math.min(state.loopSel.end - 0.02, customFrom))
+                : state.loopSel.start;
+            return { from, until: state.loopSel.end, isCustomLoop: true };
+        }
         const f = fadeSpan();
         let from, until;
         if (state.edge === 'head') {
@@ -1473,13 +1647,13 @@ export function initTrim({
         if (customFrom != null) {
             from = Math.max(keptStart(), Math.min(until - 0.1, customFrom));
         }
-        return { from, until };
+        return { from, until, isCustomLoop: false };
     }
 
-    function auditionFrom(customFrom = null) {
+    function auditionFrom(customFrom = null, { keepActiveTrack = false, forceLoop = false } = {}) {
         if (!state.blobUrl) return;
         const alreadyRunning = state.auditionViaPlayer || (state.audio && !state.audio.paused);
-        if (alreadyRunning && customFrom == null) { stopAudition(); return; }
+        if (alreadyRunning && customFrom == null && !forceLoop) { stopAudition(); return; }
         clearTimeout(state.auditionLoopTimer);
         cancelAnimationFrame(state.auditionRaf);
 
@@ -1492,21 +1666,27 @@ export function initTrim({
             return gainAtU(u, f.out);
         };
 
-        // Prefer auditioning the real Processed + Mastered + Faded track through the
-        // main Web Audio player whenever Live Full-Song Stream is active!
+        // Prefer auditioning through the main Web Audio player so playback stays
+        // synced with Processed/Original/Removed monitoring, Transport, and Space.
         if (onAuditionProcessed && getPlayhead) {
             const runPlayerPass = (startAt) => {
                 const { from } = auditionRange(startAt);
-                if (!onAuditionProcessed(from)) return false;
+                if (!onAuditionProcessed(from, { keepActiveTrack })) return false;
                 state.auditionViaPlayer = true;
                 auditionBtn.textContent = 'Stop';
                 const frame = () => {
                     if (!state.auditionViaPlayer) return;
                     const now = Number(getPlayhead()) || 0;
-                    const { until: liveUntil } = auditionRange();
+                    const { until: liveUntil, isCustomLoop } = auditionRange();
+                    const wantLoop = forceLoop || isCustomLoop || !!(loopChk && loopChk.checked);
                     const playing = isPlayerPlaying ? isPlayerPlaying() : true;
                     if (now >= liveUntil - 0.015 || !playing) {
-                        if (loopChk && loopChk.checked && now >= liveUntil - 0.05) {
+                        if (wantLoop && now >= liveUntil - 0.05) {
+                            if (isCustomLoop) {
+                                // Seamless wrap right back to custom loop start
+                                runPlayerPass(null);
+                                return;
+                            }
                             if (onStopAudition) onStopAudition();
                             state.auditionS = liveUntil;
                             if (gainLiveEl) gainLiveEl.textContent = '−∞ dB';
@@ -1543,9 +1723,14 @@ export function initTrim({
             const frame = () => {
                 if (a.paused) return;
                 const now = a.currentTime;
-                const { until: liveUntil } = auditionRange();
+                const { until: liveUntil, isCustomLoop } = auditionRange();
+                const wantLoop = forceLoop || isCustomLoop || !!(loopChk && loopChk.checked);
                 if (now >= liveUntil) {
-                    if (loopChk && loopChk.checked) {
+                    if (wantLoop) {
+                        if (isCustomLoop) {
+                            runPass(null);
+                            return;
+                        }
                         a.pause();
                         a.volume = 0;
                         state.auditionS = liveUntil;
@@ -1877,6 +2062,8 @@ export function initTrim({
             state.ovEnv = null;
             state.dips = [];
             state.playheadS = null;
+            state.loopSel = null;
+            state.loopBadgeBox = null;
             state.blobUrl = blobUrl || null;
             notice.hidden = true;
             setOpen(false);
