@@ -4952,7 +4952,7 @@ export async function initSingleTab() {
         const p = picker.payload();
         if (Object.values(p.fixes).some((v) => v > 0)
             || (lastRepair && lastRepair.notches.some((n) => n.on !== false))
-            || (combCleanEnabled() && lastComb && lastComb.detected)) set.add('fixes');
+            || (combCleanEnabled() && lastCombAnalysis && lastCombAnalysis.detected)) set.add('fixes');
         const eq = eqPanel.getPayload();
         if (eq && eq.enabled && (eq.bands || []).some((b) => b.enabled !== false)) set.add('eq');
         if (masterOn) { set.add('tone'); set.add('master'); }
@@ -4963,7 +4963,7 @@ export async function initSingleTab() {
         return stagePhases(RULES);
     }
     function buildAiPanelSpec() {
-        const comb = (combCleanEnabled() && lastComb && lastComb.detected) ? lastComb : null;
+        const comb = (combCleanEnabled() && lastCombAnalysis && lastCombAnalysis.detected) ? lastCombAnalysis : null;
         const fixes = [];
         if (comb) {
             const nt = Number(comb.teeth_1_8k || 0);
