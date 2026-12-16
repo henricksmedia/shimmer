@@ -10,6 +10,8 @@ import {
 } from './api.js';
 
 const LAST_FOLDER_KEY = 'shimmer.detector.lastFolder';
+const LAST_SUBFILTER_KEY = 'shimmer.detector.subfolderFilter';
+const LAST_SAVEMODE_KEY = 'shimmer.detector.saveMode';
 
 const VERDICT_META = {
     strong:   { label: 'Strong',   full: 'Strong AI artifacts', cls: 'b-strong',   rank: 4, bar: '#f87171' },
@@ -43,9 +45,9 @@ function fmtDur(sec) {
 
 function joinDefaultOutDir(folder) {
     const clean = (folder || '').trim().replace(/[\\/]+$/, '');
-    if (!clean) return '<folder>\\_Comb_Cleaned';
+    if (!clean) return '<folder>\\_AI_Cleaned';
     const sep = clean.includes('/') && !clean.includes('\\') ? '/' : '\\';
-    return `${clean}${sep}_Comb_Cleaned`;
+    return `${clean}${sep}_AI_Cleaned`;
 }
 
 export function initDetectorTab() {
@@ -56,6 +58,7 @@ export function initDetectorTab() {
     const folderInput   = $('det-folder-input');
     const browseBtn     = $('det-browse-btn');
     const recursiveChk  = $('det-recursive-chk');
+    const subfolderInput = $('det-subfolder-input');
     const scanBtn       = $('det-scan-btn');
     const dropBtn       = $('det-drop');
     const fileInput     = $('det-file-input');
@@ -72,8 +75,20 @@ export function initDetectorTab() {
     const sortSelect      = $('det-sort');
     const clearBtn        = $('det-clear-btn');
     const tableWrap       = $('det-table-wrap');
+    const selectAllChk    = $('det-select-all');
     const filterEmptyEl   = $('det-filter-empty');
     const tbody           = $('det-tbody');
+
+    // Final Before → After Cleanup Report
+    const reportCard      = $('det-report-card');
+    const reportTitle     = $('det-rep-title');
+    const reportSub       = $('det-rep-sub');
+    const reportKpis      = $('det-rep-kpis');
+    const reportTableWrap = $('det-rep-table-wrap');
+    const reportTbody     = $('det-rep-tbody');
+    const reportCopyBtn   = $('det-rep-copy');
+    const reportOpenBtn   = $('det-rep-open');
+    const reportCloseBtn  = $('det-rep-close');
 
     // Simple A/B drawer
     const abCard        = $('det-ab-card');
@@ -95,6 +110,7 @@ export function initDetectorTab() {
     // Step 3 (Sticky Export Bar)
     const cleanBar          = $('det-clean-bar');
     const cleanSummary      = $('det-clean-summary');
+    const saveModeSel       = $('det-save-mode');
     const outDisplay        = $('det-out-display');
     const outBrowseBtn      = $('det-out-browse-btn');
     const cleanAllBtn       = $('det-clean-all-btn');
@@ -119,6 +135,15 @@ export function initDetectorTab() {
     try {
         const saved = localStorage.getItem(LAST_FOLDER_KEY);
         if (saved && !folderInput.value) folderInput.value = saved;
+        const savedSub = localStorage.getItem(LAST_SUBFILTER_KEY);
+        if (savedSub && subfolderInput && !subfolderInput.value) {
+            subfolderInput.value = savedSub;
+            if (recursiveChk) recursiveChk.checked = true;
+        }
+        const savedMode = localStorage.getItem(LAST_SAVEMODE_KEY);
+        if (savedMode && saveModeSel && ['folder', 'replace_archive', 'sibling_cleaned'].includes(savedMode)) {
+            saveModeSel.value = savedMode;
+        }
     } catch (_) {}
 
     let rows = [];
@@ -129,6 +154,7 @@ export function initDetectorTab() {
     let activeClean = null;
     let customOutDir = '';
     let lastCleanOutDir = '';
+    let lastReport = null; // { saveMode, outputFolder, elapsedS, cleaned, skipped, errors, items: [] }
     let nextId = 1;
 
     const ab = {
@@ -176,13 +202,31 @@ export function initDetectorTab() {
         if (browseBtn) browseBtn.disabled = on;
         if (folderInput) folderInput.disabled = on;
         if (recursiveChk) recursiveChk.disabled = on;
+        if (subfolderInput) subfolderInput.disabled = on;
+    }
+
+    function currentSaveMode() {
+        const v = saveModeSel ? saveModeSel.value : 'folder';
+        return ['folder', 'replace_archive', 'sibling_cleaned'].includes(v) ? v : 'folder';
     }
 
     function updateOutDisplay() {
         if (!outDisplay) return;
-        const dest = customOutDir || lastCleanOutDir || joinDefaultOutDir(folderInput.value);
-        outDisplay.textContent = dest;
-        outDisplay.title = dest;
+        const mode = currentSaveMode();
+        if (mode === 'replace_archive') {
+            outDisplay.textContent = 'Updates each file in place · original archived in _originals\\';
+            outDisplay.title = 'Renders safely to temp, moves untouched original to <folder>\\_originals\\, and replaces with cleaned audio';
+            if (outBrowseBtn) outBrowseBtn.hidden = true;
+        } else if (mode === 'sibling_cleaned') {
+            outDisplay.textContent = 'Writes <name>_cleaned next to each track · originals untouched';
+            outDisplay.title = 'Saves a _cleaned copy beside each source file without modifying originals';
+            if (outBrowseBtn) outBrowseBtn.hidden = true;
+        } else {
+            const dest = customOutDir || lastCleanOutDir || joinDefaultOutDir(folderInput.value);
+            outDisplay.textContent = dest;
+            outDisplay.title = dest;
+            if (outBrowseBtn) outBrowseBtn.hidden = false;
+        }
     }
 
     function updateStats() {
@@ -203,7 +247,14 @@ export function initDetectorTab() {
 
         const hasLocal = rows.some((r) => !!r.path);
         const flaggedLocal = rows.filter((r) => !r.error && r.path && r.result?.detected);
+        const selectedFlagged = flaggedLocal.filter((r) => r.selected !== false);
         const cleanedCount = rows.filter((r) => !!r.cleaned_after).length;
+
+        if (selectAllChk) {
+            selectAllChk.disabled = flaggedLocal.length === 0;
+            selectAllChk.checked = flaggedLocal.length > 0 && selectedFlagged.length === flaggedLocal.length;
+            selectAllChk.indeterminate = selectedFlagged.length > 0 && selectedFlagged.length < flaggedLocal.length;
+        }
 
         if (cleanBar) cleanBar.hidden = !hasLocal;
         updateOutDisplay();
@@ -212,18 +263,33 @@ export function initDetectorTab() {
             if (flaggedLocal.length === 0) {
                 cleanSummary.textContent = 'All scanned tracks are clean — nothing needs cleaning';
             } else if (cleanedCount > 0 && cleanedCount >= flaggedLocal.length) {
-                cleanSummary.textContent = `Cleaned ${cleanedCount} track${cleanedCount === 1 ? '' : 's'} (vocoder artifacts only · originals untouched)`;
+                cleanSummary.textContent = `Cleaned ${cleanedCount} track${cleanedCount === 1 ? '' : 's'} (vocoder artifacts only · originals preserved)`;
             } else {
-                cleanSummary.textContent = `${flaggedLocal.length} track${flaggedLocal.length === 1 ? '' : 's'} flagged · removes vocoder artifacts only (no mastering or EQ)`;
+                const subNote = selectedFlagged.length !== flaggedLocal.length
+                    ? ` (${selectedFlagged.length} selected)`
+                    : '';
+                cleanSummary.textContent = `${flaggedLocal.length} track${flaggedLocal.length === 1 ? '' : 's'} flagged${subNote} · removes vocoder artifacts only (no mastering or EQ)`;
             }
         }
         if (cleanAllBtn && !activeClean) {
-            cleanAllBtn.textContent = flaggedLocal.length
-                ? `Clean all ${flaggedLocal.length} flagged`
-                : 'No flagged tracks';
-            cleanAllBtn.disabled = flaggedLocal.length === 0;
+            if (flaggedLocal.length === 0) {
+                cleanAllBtn.textContent = 'No flagged tracks';
+                cleanAllBtn.disabled = true;
+            } else if (selectedFlagged.length === 0) {
+                cleanAllBtn.textContent = 'Select tracks to clean';
+                cleanAllBtn.disabled = true;
+            } else if (selectedFlagged.length === flaggedLocal.length) {
+                cleanAllBtn.textContent = `Clean all ${flaggedLocal.length} flagged`;
+                cleanAllBtn.disabled = false;
+            } else {
+                cleanAllBtn.textContent = `Clean ${selectedFlagged.length} selected`;
+                cleanAllBtn.disabled = false;
+            }
         }
-        if (openOutBtn) openOutBtn.hidden = !lastCleanOutDir;
+        if (openOutBtn) {
+            openOutBtn.hidden = !lastCleanOutDir;
+            openOutBtn.textContent = currentSaveMode() === 'folder' ? 'Open output folder' : 'Open scanned folder';
+        }
     }
 
     function filteredRows() {
@@ -307,11 +373,17 @@ export function initDetectorTab() {
                 : '';
 
             const cleanedTag = r.cleaned_after
-                ? `<div class="det-cleaned-pill">✓ Cleaned → ${esc((VERDICT_META[r.cleaned_after.verdict] || VERDICT_META.none).label)} (${Number(r.cleaned_after.score ?? 0).toFixed(1)})</div>`
+                ? `<div class="det-cleaned-pill">✓ ${r.cleaned_save_mode === 'replace_archive' ? 'Updated (original in _originals\\)' : 'Cleaned'} → ${esc((VERDICT_META[r.cleaned_after.verdict] || VERDICT_META.none).label)} (${Number(r.cleaned_after.score ?? 0).toFixed(1)})</div>`
                 : '';
+
+            const canSelect = !!(r.path && !r.error && res.detected);
+            const chkCell = canSelect
+                ? `<td class="det-chk-col"><input type="checkbox" class="det-row-chk" data-act="toggle" data-id="${r.id}" ${r.selected !== false ? 'checked' : ''} aria-label="Include ${esc(r.name)} in batch clean"></td>`
+                : `<td class="det-chk-col"></td>`;
 
             html.push(`
                 <tr class="det-row${isListening ? ' is-listening' : ''}" data-id="${r.id}">
+                    ${chkCell}
                     <td><span class="det-badge ${meta.cls}" title="${esc(meta.full)}">${esc(meta.label)}</span></td>
                     <td>
                         <div class="det-track-name">${esc(r.name)}</div>
@@ -338,7 +410,7 @@ export function initDetectorTab() {
                     : '';
                 html.push(`
                     <tr class="det-detail-row">
-                        <td colspan="4">
+                        <td colspan="5">
                             <div>${esc(explainRow(r))}</div>
                             ${!r.error ? `
                                 <div class="det-detail-grid">
@@ -357,6 +429,187 @@ export function initDetectorTab() {
             }
         }
         tbody.innerHTML = html.join('');
+    }
+
+    // ── Final Before → After Cleanup Report ──────────────────────────────
+    function describeSaveMode(mode, outFolder) {
+        if (mode === 'replace_archive') {
+            return 'Updated each file in place · untouched originals archived in _originals\\';
+        }
+        if (mode === 'sibling_cleaned') {
+            return 'Saved <name>_cleaned copies beside each track · originals untouched';
+        }
+        return outFolder ? `Saved to ${outFolder} · originals untouched` : 'Originals untouched';
+    }
+
+    function renderCleanReport() {
+        if (!reportCard) return;
+        if (!lastReport || (!lastReport.items.length && !lastReport.errors)) {
+            reportCard.hidden = true;
+            return;
+        }
+        const rep = lastReport;
+        const cleanedItems = rep.items.filter((it) => !it.error && !it.skipped && it.before && it.after);
+        const avgBefore = cleanedItems.length
+            ? cleanedItems.reduce((s, it) => s + Number(it.before.score ?? 0), 0) / cleanedItems.length
+            : 0;
+        const avgAfter = cleanedItems.length
+            ? cleanedItems.reduce((s, it) => s + Number(it.after.score ?? 0), 0) / cleanedItems.length
+            : 0;
+        const avgDrop = avgBefore - avgAfter;
+        const pctDrop = avgBefore > 0.1 ? Math.round((avgDrop / avgBefore) * 100) : 0;
+        const clearedCount = cleanedItems.filter((it) => !it.after.detected).length;
+
+        if (reportTitle) {
+            const n = cleanedItems.length;
+            reportTitle.textContent = n > 0
+                ? `${n} track${n === 1 ? '' : 's'} cleaned in ${rep.elapsedS}s`
+                : `Cleanup finished (${rep.skipped} skipped, ${rep.errors} error${rep.errors === 1 ? '' : 's'})`;
+        }
+        if (reportSub) {
+            reportSub.textContent = describeSaveMode(rep.saveMode, rep.outputFolder);
+        }
+        if (reportOpenBtn) {
+            reportOpenBtn.hidden = !rep.outputFolder;
+            reportOpenBtn.textContent = rep.saveMode === 'folder' ? 'Open output folder' : 'Open folder';
+        }
+
+        if (reportKpis) {
+            const clearedGood = cleanedItems.length > 0 && clearedCount === cleanedItems.length;
+            reportKpis.innerHTML = `
+                <div class="det-rep-kpi">
+                    <span class="det-rep-kpi-lbl">Avg Strength</span>
+                    <span class="det-rep-kpi-val">
+                        ${cleanedItems.length ? `${avgBefore.toFixed(1)}<span class="arrow">→</span><span class="after-num">${avgAfter.toFixed(1)}</span>` : '—'}
+                    </span>
+                    <span class="det-rep-kpi-sub">Before → after vocoder score</span>
+                </div>
+                <div class="det-rep-kpi${pctDrop > 0 ? ' is-good' : ''}">
+                    <span class="det-rep-kpi-lbl">Avg Reduction</span>
+                    <span class="det-rep-kpi-val">${cleanedItems.length ? `−${Math.max(0, pctDrop)}%` : '—'}</span>
+                    <span class="det-rep-kpi-sub">${cleanedItems.length ? `−${Math.max(0, avgDrop).toFixed(1)} pts average drop` : 'No changes'}</span>
+                </div>
+                <div class="det-rep-kpi${clearedGood ? ' is-good' : ''}">
+                    <span class="det-rep-kpi-lbl">Verified Cleared</span>
+                    <span class="det-rep-kpi-val">${clearedCount} / ${cleanedItems.length}</span>
+                    <span class="det-rep-kpi-sub">${clearedGood ? 'All below detection threshold' : 'Re-checked after writing'}</span>
+                </div>
+                <div class="det-rep-kpi">
+                    <span class="det-rep-kpi-lbl">Batch Summary</span>
+                    <span class="det-rep-kpi-val">${rep.cleaned} cleaned</span>
+                    <span class="det-rep-kpi-sub">${rep.skipped} skipped · ${rep.errors} error${rep.errors === 1 ? '' : 's'}</span>
+                </div>
+            `;
+        }
+
+        if (reportTbody && reportTableWrap) {
+            reportTableWrap.hidden = rep.items.length === 0;
+            const trs = [];
+            for (const it of rep.items) {
+                const subPath = it.relPath && it.relPath !== it.name ? it.relPath : '';
+                if (it.error) {
+                    trs.push(`
+                        <tr>
+                            <td>
+                                <div class="det-track-name">${esc(it.name)}</div>
+                                ${subPath ? `<div class="det-track-sub">${esc(subPath)}</div>` : ''}
+                            </td>
+                            <td colspan="4" style="color:#fca5a5;">Error: ${esc(it.error)}</td>
+                            <td></td>
+                        </tr>
+                    `);
+                    continue;
+                }
+                if (it.skipped) {
+                    const bm = VERDICT_META[it.before?.verdict || 'none'] || VERDICT_META.none;
+                    trs.push(`
+                        <tr>
+                            <td>
+                                <div class="det-track-name">${esc(it.name)}</div>
+                                ${subPath ? `<div class="det-track-sub">${esc(subPath)}</div>` : ''}
+                            </td>
+                            <td><div class="det-rep-metric"><span class="det-badge ${bm.cls}">${esc(bm.label)}</span><span class="det-rep-score">${Number(it.before?.score ?? 0).toFixed(1)}</span></div></td>
+                            <td class="det-rep-arrow-col">→</td>
+                            <td><span style="color:var(--fg-3);font-size:12px;">Skipped (already clean)</span></td>
+                            <td><span class="det-rep-drop is-flat">0.0</span></td>
+                            <td></td>
+                        </tr>
+                    `);
+                    continue;
+                }
+                const bScore = Number(it.before?.score ?? 0);
+                const aScore = Number(it.after?.score ?? 0);
+                const drop = bScore - aScore;
+                const bm = VERDICT_META[it.before?.verdict || 'none'] || VERDICT_META.none;
+                const am = VERDICT_META[it.after?.verdict || 'none'] || VERDICT_META.none;
+                const rowMatch = rows.find((r) => r.path === it.path);
+                const listenBtn = rowMatch
+                    ? `<button type="button" class="btn btn-secondary btn-sm" data-rep-act="ab" data-id="${rowMatch.id}">Listen A/B</button>`
+                    : '';
+                const showBtn = it.outPath
+                    ? `<button type="button" class="btn btn-ghost btn-sm" data-rep-act="reveal" data-path="${esc(it.outPath)}">Show</button>`
+                    : '';
+                trs.push(`
+                    <tr>
+                        <td>
+                            <div class="det-track-name">${esc(it.name)}</div>
+                            ${subPath ? `<div class="det-track-sub">${esc(subPath)}</div>` : ''}
+                        </td>
+                        <td>
+                            <div class="det-rep-metric">
+                                <span class="det-badge ${bm.cls}">${esc(bm.label)}</span>
+                                <span class="det-rep-score">${bScore.toFixed(1)}</span>
+                            </div>
+                        </td>
+                        <td class="det-rep-arrow-col">→</td>
+                        <td>
+                            <div class="det-rep-metric">
+                                <span class="det-badge ${am.cls}">${esc(am.label)}</span>
+                                <span class="det-rep-score">${aScore.toFixed(1)}</span>
+                            </div>
+                        </td>
+                        <td><span class="det-rep-drop${drop <= 0.5 ? ' is-flat' : ''}">${drop >= 0 ? '−' : '+'}${Math.abs(drop).toFixed(1)}</span></td>
+                        <td><div class="det-actions">${listenBtn}${showBtn}</div></td>
+                    </tr>
+                `);
+            }
+            reportTbody.innerHTML = trs.join('');
+        }
+        reportCard.hidden = false;
+    }
+
+    function buildReportMarkdown() {
+        if (!lastReport) return '';
+        const rep = lastReport;
+        const cleanedItems = rep.items.filter((it) => !it.error && !it.skipped && it.before && it.after);
+        const avgBefore = cleanedItems.length
+            ? cleanedItems.reduce((s, it) => s + Number(it.before.score ?? 0), 0) / cleanedItems.length : 0;
+        const avgAfter = cleanedItems.length
+            ? cleanedItems.reduce((s, it) => s + Number(it.after.score ?? 0), 0) / cleanedItems.length : 0;
+        const pct = avgBefore > 0.1 ? Math.round(((avgBefore - avgAfter) / avgBefore) * 100) : 0;
+        const lines = [
+            `# Shimmer AI Detector — Cleanup Report`,
+            `- Cleaned: ${rep.cleaned} | Skipped: ${rep.skipped} | Errors: ${rep.errors} (${rep.elapsedS}s)`,
+            `- Average Strength: ${avgBefore.toFixed(1)} → ${avgAfter.toFixed(1)} (−${Math.max(0, pct)}%)`,
+            `- Save mode: ${describeSaveMode(rep.saveMode, rep.outputFolder)}`,
+            '',
+            '| Track | Before | After | Drop |',
+            '|---|---:|---:|---:|',
+        ];
+        for (const it of rep.items) {
+            if (it.error) {
+                lines.push(`| ${it.relPath || it.name} | Error | ${it.error} | — |`);
+            } else if (it.skipped) {
+                lines.push(`| ${it.relPath || it.name} | ${Number(it.before?.score ?? 0).toFixed(1)} | Skipped | 0.0 |`);
+            } else {
+                const bs = Number(it.before?.score ?? 0);
+                const as = Number(it.after?.score ?? 0);
+                const bv = (VERDICT_META[it.before?.verdict || 'none'] || VERDICT_META.none).label;
+                const av = (VERDICT_META[it.after?.verdict || 'none'] || VERDICT_META.none).label;
+                lines.push(`| ${it.relPath || it.name} | ${bv} (${bs.toFixed(1)}) | ${av} (${as.toFixed(1)}) | −${Math.max(0, bs - as).toFixed(1)} |`);
+            }
+        }
+        return lines.join('\n');
     }
 
     // ── Step 3: Clean-only export stream ────────────────────────────────
@@ -391,8 +644,12 @@ export function initDetectorTab() {
             cleanAllBtn.classList.add('btn-secondary');
         }
         const rootFolder = folderInput.value.trim();
+        const saveMode = currentSaveMode();
+        const runItems = [];
+        lastReport = null;
+        if (reportCard) reportCard.hidden = true;
         activeClean = cleanCombOnlyStream(
-            { paths, root_folder: rootFolder, output_folder: customOutDir },
+            { paths, root_folder: rootFolder, output_folder: customOutDir, save_mode: saveMode },
             {
                 onMessage: (msg) => {
                     if (msg.type === 'start' && msg.output_folder) {
@@ -405,9 +662,23 @@ export function initDetectorTab() {
                         if (cleanProgPct) cleanProgPct.textContent = `${pct}%`;
                         if (cleanProgFill) cleanProgFill.style.width = `${pct}%`;
                         const target = rows.find((r) => r.path === msg.path);
+                        runItems.push({
+                            path: msg.path,
+                            name: msg.name,
+                            relPath: target?.rel_path || msg.name,
+                            before: msg.before || target?.result || null,
+                            after: msg.after || null,
+                            outPath: msg.out_path || '',
+                            backupPath: msg.backup_path || '',
+                            skipped: !!msg.skipped,
+                            error: msg.error || '',
+                        });
                         if (target && !msg.error && !msg.skipped && msg.after) {
                             target.cleaned_after = msg.after;
                             target.cleaned_out_path = msg.out_path || '';
+                            target.cleaned_backup_path = msg.backup_path || '';
+                            target.cleaned_save_mode = msg.save_mode || saveMode;
+                            target.selected = false;
                         }
                         renderTable();
                     } else if (msg.type === 'done') {
@@ -419,6 +690,19 @@ export function initDetectorTab() {
                         if (cleanProgPct) cleanProgPct.textContent = '100%';
                         if (cleanProgFill) cleanProgFill.style.width = '100%';
                         if (openOutBtn) openOutBtn.hidden = false;
+                        lastReport = {
+                            saveMode: msg.save_mode || saveMode,
+                            outputFolder: msg.output_folder || lastCleanOutDir,
+                            elapsedS: msg.elapsed_s ?? 0,
+                            cleaned: msg.cleaned ?? 0,
+                            skipped: msg.skipped ?? 0,
+                            errors: msg.errors ?? 0,
+                            items: runItems,
+                        };
+                        renderCleanReport();
+                        if (reportCard && !reportCard.hidden) {
+                            reportCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }
                     }
                 },
                 onError: (err) => {
@@ -623,7 +907,7 @@ export function initDetectorTab() {
 
         try {
             const info = await prepareCombAudition({
-                path: row.path,
+                path: row.cleaned_backup_path || row.path,
                 cleanedPath: row.cleaned_out_path || '',
             });
             if (seq !== ab.loadSeq) return;
@@ -719,6 +1003,17 @@ export function initDetectorTab() {
     });
 
     tbody.addEventListener('click', async (ev) => {
+        const chk = ev.target.closest('input.det-row-chk[data-act="toggle"]');
+        if (chk) {
+            ev.stopPropagation();
+            const id = Number(chk.dataset.id);
+            const row = rows.find((r) => r.id === id);
+            if (row) {
+                row.selected = !!chk.checked;
+                updateStats();
+            }
+            return;
+        }
         const btn = ev.target.closest('button[data-act]');
         if (btn) {
             ev.stopPropagation();
@@ -754,11 +1049,75 @@ export function initDetectorTab() {
     if (searchInput) searchInput.addEventListener('input', renderTable);
     if (sortSelect) sortSelect.addEventListener('change', renderTable);
     if (folderInput) folderInput.addEventListener('input', updateOutDisplay);
+    if (subfolderInput) {
+        subfolderInput.addEventListener('input', () => {
+            const val = subfolderInput.value.trim();
+            if (val && recursiveChk) recursiveChk.checked = true;
+            try { localStorage.setItem(LAST_SUBFILTER_KEY, val); } catch (_) {}
+        });
+    }
+    if (saveModeSel) {
+        saveModeSel.addEventListener('change', () => {
+            try { localStorage.setItem(LAST_SAVEMODE_KEY, currentSaveMode()); } catch (_) {}
+            updateOutDisplay();
+            updateStats();
+        });
+    }
+    if (selectAllChk) {
+        selectAllChk.addEventListener('change', () => {
+            const want = !!selectAllChk.checked;
+            for (const r of rows) {
+                if (!r.error && r.path && r.result?.detected) r.selected = want;
+            }
+            renderTable();
+        });
+    }
+
+    if (reportCloseBtn) {
+        reportCloseBtn.addEventListener('click', () => {
+            lastReport = null;
+            if (reportCard) reportCard.hidden = true;
+        });
+    }
+    if (reportOpenBtn) {
+        reportOpenBtn.addEventListener('click', async () => {
+            const targetDir = (lastReport && lastReport.outputFolder) || lastCleanOutDir;
+            if (targetDir) {
+                try { await revealPath(targetDir); } catch (_) {}
+            }
+        });
+    }
+    if (reportCopyBtn) {
+        reportCopyBtn.addEventListener('click', async () => {
+            const md = buildReportMarkdown();
+            if (!md) return;
+            try {
+                await navigator.clipboard.writeText(md);
+                const prev = reportCopyBtn.textContent;
+                reportCopyBtn.textContent = 'Copied!';
+                setTimeout(() => { reportCopyBtn.textContent = prev; }, 1600);
+            } catch (_) {}
+        });
+    }
+    if (reportTbody) {
+        reportTbody.addEventListener('click', async (ev) => {
+            const btn = ev.target.closest('button[data-rep-act]');
+            if (!btn) return;
+            if (btn.dataset.repAct === 'ab') {
+                const row = rows.find((r) => r.id === Number(btn.dataset.id));
+                if (row) openSimpleAB(row);
+            } else if (btn.dataset.repAct === 'reveal' && btn.dataset.path) {
+                try { await revealPath(btn.dataset.path); } catch (_) {}
+            }
+        });
+    }
 
     if (clearBtn) {
         clearBtn.addEventListener('click', () => {
             stopABNodes();
             if (abCard) abCard.hidden = true;
+            if (reportCard) reportCard.hidden = true;
+            lastReport = null;
             listeningRowId = null;
             rows = [];
             expandedId = null;
@@ -818,7 +1177,9 @@ export function initDetectorTab() {
     if (cleanAllBtn) {
         cleanAllBtn.addEventListener('click', () => {
             if (activeClean) { runCleanOnly([]); return; }
-            const paths = rows.filter((r) => !r.error && r.path && r.result?.detected).map((r) => r.path);
+            const paths = rows
+                .filter((r) => !r.error && r.path && r.result?.detected && r.selected !== false)
+                .map((r) => r.path);
             runCleanOnly(paths);
         });
     }
@@ -851,7 +1212,11 @@ export function initDetectorTab() {
                 showError('Pick or paste a folder path first.');
                 return;
             }
-            try { localStorage.setItem(LAST_FOLDER_KEY, folder); } catch (_) {}
+            const subfolderFilter = subfolderInput ? subfolderInput.value.trim() : '';
+            try {
+                localStorage.setItem(LAST_FOLDER_KEY, folder);
+                localStorage.setItem(LAST_SUBFILTER_KEY, subfolderFilter);
+            } catch (_) {}
             showError('');
             stopABNodes();
             if (abCard) abCard.hidden = true;
@@ -860,23 +1225,38 @@ export function initDetectorTab() {
             expandedId = null;
             activeFilter = 'all';
             lastCleanOutDir = '';
+            lastReport = null;
+            if (reportCard) reportCard.hidden = true;
             if (cleanProgWrap) cleanProgWrap.hidden = true;
             renderTable();
             setScanning(true);
-            setScanProgress('Starting folder scan…', 0, true);
+            setScanProgress(
+                subfolderFilter ? `Searching "${subfolderFilter}" subfolders…` : 'Starting folder scan…',
+                0,
+                true,
+            );
 
             activeScan = scanCombFolderStream(
-                { folder, recursive: !!(recursiveChk && recursiveChk.checked) },
+                {
+                    folder,
+                    recursive: !!(recursiveChk && recursiveChk.checked) || !!subfolderFilter,
+                    subfolder_filter: subfolderFilter,
+                },
                 {
                     onMessage: (msg) => {
                         if (msg.type === 'start') {
+                            const scope = msg.subfolder_filter ? ` in "${msg.subfolder_filter}" folders` : '';
                             if (msg.total === 0) {
-                                setScanProgress('No audio files found in that folder.', 100, false);
+                                setScanProgress(`No audio files found${scope}.`, 100, false);
                             } else {
-                                setScanProgress(`Scanning 0 of ${msg.total}…`, 0, true);
+                                setScanProgress(`Scanning 0 of ${msg.total}${scope}…`, 0, true);
                             }
                         } else if (msg.type === 'file') {
-                            rows.push({ id: nextId++, ...msg });
+                            rows.push({
+                                id: nextId++,
+                                selected: !msg.error && !!msg.path && !!msg.result?.detected,
+                                ...msg,
+                            });
                             const pct = msg.total ? Math.round((msg.index / msg.total) * 100) : 100;
                             setScanProgress(`Scanning ${msg.index} of ${msg.total} · ${msg.name}`, pct, true);
                             renderTable();

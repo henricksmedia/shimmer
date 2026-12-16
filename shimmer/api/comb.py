@@ -51,9 +51,48 @@ def _json_safe(v: Any) -> Any:
     return v
 
 
-def _collect_audio_files(folder: Path, recursive: bool) -> List[Path]:
-    it = folder.rglob("*") if recursive else folder.iterdir()
-    files = [p for p in it if p.is_file() and p.suffix.lower() in _AUDIO_EXTS]
+_SKIP_SUBDIRS = {
+    "_originals", "_ai_cleaned", "_comb_cleaned", "_shimmer_seeds",
+    ".git", "__pycache__", ".venv", ".venv-stems",
+}
+
+_VALID_SAVE_MODES = {"folder", "sibling_cleaned", "replace_archive"}
+
+
+def _parse_subfolder_filter(raw: Any) -> List[str]:
+    text = str(raw or "").strip()
+    if not text:
+        return []
+    out: List[str] = []
+    for part in text.split(","):
+        cleaned = part.strip().strip("/\\").lower()
+        if cleaned and cleaned not in out:
+            out.append(cleaned)
+    return out
+
+
+def _collect_audio_files(folder: Path, recursive: bool,
+                         subfolder_filter: List[str] | None = None) -> List[Path]:
+    targets = set(subfolder_filter or [])
+    walk = bool(recursive or targets)
+    it = folder.rglob("*") if walk else folder.iterdir()
+    files: List[Path] = []
+    for p in it:
+        if not p.is_file() or p.suffix.lower() not in _AUDIO_EXTS:
+            continue
+        if walk:
+            try:
+                rel_dirs = [d.lower() for d in p.relative_to(folder).parts[:-1]]
+            except ValueError:
+                rel_dirs = []
+            if any(d in _SKIP_SUBDIRS for d in rel_dirs):
+                continue
+        if targets:
+            if p.parent.name.lower() not in targets:
+                continue
+            if p.stem.lower().endswith("_cleaned"):
+                continue
+        files.append(p)
     files.sort(key=lambda p: str(p).lower())
     return files
 
@@ -71,17 +110,18 @@ async def api_comb_scan_folder(request: Request,
     """Scan a local folder of audio files and stream results over SSE."""
     data = payload or {}
     raw_folder = str(data.get("folder") or "").strip()
-    recursive = bool(data.get("recursive", False))
+    subfolder_filter = _parse_subfolder_filter(data.get("subfolder_filter"))
+    recursive = bool(data.get("recursive", False)) or bool(subfolder_filter)
     if not raw_folder or not os.path.isdir(raw_folder):
         raise HTTPException(400, f"Folder not found: {raw_folder or '(empty)'}")
 
     root = Path(os.path.abspath(raw_folder))
-    files = _collect_audio_files(root, recursive=recursive)
+    files = _collect_audio_files(root, recursive=recursive, subfolder_filter=subfolder_filter)
 
     async def event_stream():
         t0 = time.perf_counter()
         counts = {"strong": 0, "moderate": 0, "faint": 0, "none": 0, "error": 0}
-        yield f"data: {json.dumps({'type': 'start', 'folder': str(root), 'total': len(files), 'recursive': recursive})}\n\n"
+        yield f"data: {json.dumps({'type': 'start', 'folder': str(root), 'total': len(files), 'recursive': recursive, 'subfolder_filter': ', '.join(subfolder_filter)})}\n\n"
         loop = asyncio.get_running_loop()
         for idx, fpath in enumerate(files, start=1):
             if await request.is_disconnected():
@@ -175,6 +215,87 @@ def _safe_out_path(in_path: Path, out_dir: Path, root_dir: Path | None = None) -
     return cand
 
 
+def _unique_backup_path(orig_dir: Path, filename: str) -> Path:
+    """Return a non-colliding backup path inside `orig_dir` so an existing
+    untouched original backup is never overwritten."""
+    cand = orig_dir / filename
+    if not cand.exists():
+        return cand
+    stem = cand.stem
+    suffix = cand.suffix
+    n = 2
+    while True:
+        alt = orig_dir / f"{stem}_orig_{n}{suffix}"
+        if not alt.exists():
+            return alt
+        n += 1
+
+
+def _sibling_cleaned_path(src_path: Path) -> Path:
+    stem = src_path.stem
+    suffix = src_path.suffix
+    cand = src_path.with_name(f"{stem}_cleaned{suffix}")
+    if os.path.normcase(os.path.abspath(str(cand))) == os.path.normcase(os.path.abspath(str(src_path))):
+        cand = src_path.with_name(f"{stem}_ai_cleaned{suffix}")
+    return cand
+
+
+def _clean_one_with_mode(src_path: Path, save_mode: str, out_dir: Path | None,
+                         root_dir: Path | None, strip_gen: bool) -> Dict[str, Any]:
+    """Run comb-only cleaning on one file using the requested save_mode:
+      - 'folder': write to `out_dir` preserving subfolder layout under `root_dir`.
+      - 'sibling_cleaned': write `<stem>_cleaned<ext>` right next to `src_path`.
+      - 'replace_archive': render to a temp file, move untouched original to
+        `<parent>/_originals/<name>`, and atomically place cleaned audio at `src_path`.
+    """
+    if save_mode == "replace_archive":
+        tmp_path = src_path.with_name(f".{src_path.stem}.shimmer_tmp_{uuid.uuid4().hex[:6]}{src_path.suffix}")
+        try:
+            res = core.clean_comb_only(str(src_path), str(tmp_path), strip_generator=strip_gen)
+            if res.get("skipped"):
+                try:
+                    if tmp_path.exists():
+                        tmp_path.unlink()
+                except OSError:
+                    pass
+                return res
+            if not tmp_path.is_file() or tmp_path.stat().st_size == 0:
+                raise RuntimeError("Cleaned output file was not written.")
+            orig_dir = src_path.parent / "_originals"
+            os.makedirs(orig_dir, exist_ok=True)
+            backup_path = _unique_backup_path(orig_dir, src_path.name)
+            shutil.move(str(src_path), str(backup_path))
+            try:
+                os.replace(str(tmp_path), str(src_path))
+            except Exception:
+                # Roll back so the original file is never stranded.
+                try:
+                    if not src_path.exists() and backup_path.exists():
+                        shutil.move(str(backup_path), str(src_path))
+                except OSError:
+                    pass
+                raise
+            res["out_path"] = str(src_path)
+            res["backup_path"] = str(backup_path)
+            return res
+        finally:
+            try:
+                if tmp_path.exists():
+                    tmp_path.unlink()
+            except OSError:
+                pass
+
+    if save_mode == "sibling_cleaned":
+        dst_path = _sibling_cleaned_path(src_path)
+    else:
+        assert out_dir is not None
+        dst_path = _safe_out_path(src_path, out_dir, root_dir=root_dir)
+    res = core.clean_comb_only(str(src_path), str(dst_path), strip_generator=strip_gen)
+    if not res.get("skipped"):
+        res.setdefault("out_path", str(dst_path))
+    return res
+
+
 @router.post("/api/comb/clean-only")
 async def api_comb_clean_only(request: Request,
                               payload: Dict[str, Any] = Body(...)) -> StreamingResponse:
@@ -189,35 +310,43 @@ async def api_comb_clean_only(request: Request,
     if not paths:
         raise HTTPException(400, "None of the selected files exist on disk.")
 
+    save_mode = str(data.get("save_mode") or "folder").strip().lower()
+    if save_mode not in _VALID_SAVE_MODES:
+        raise HTTPException(400, f"Unsupported save_mode: {save_mode}")
+
     raw_root = str(data.get("root_folder") or "").strip()
     root_dir = Path(os.path.abspath(raw_root)) if (raw_root and os.path.isdir(raw_root)) else None
 
-    raw_out = str(data.get("output_folder") or "").strip()
-    if raw_out:
-        out_dir = Path(os.path.abspath(raw_out))
+    out_dir: Path | None = None
+    if save_mode == "folder":
+        raw_out = str(data.get("output_folder") or "").strip()
+        if raw_out:
+            out_dir = Path(os.path.abspath(raw_out))
+        else:
+            base = root_dir if root_dir is not None else paths[0].parent
+            out_dir = base / "_AI_Cleaned"
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+        except OSError as e:
+            raise HTTPException(400, f"Cannot create output folder '{out_dir}': {e}")
+        display_out = str(out_dir)
     else:
-        base = root_dir if root_dir is not None else paths[0].parent
-        out_dir = base / "_Comb_Cleaned"
-    try:
-        os.makedirs(out_dir, exist_ok=True)
-    except OSError as e:
-        raise HTTPException(400, f"Cannot create output folder '{out_dir}': {e}")
+        display_out = str(root_dir if root_dir is not None else paths[0].parent)
 
     async def event_stream():
         t0 = time.perf_counter()
         cleaned = skipped = errors = 0
-        yield f"data: {json.dumps({'type': 'start', 'total': len(paths), 'output_folder': str(out_dir)})}\n\n"
+        yield f"data: {json.dumps({'type': 'start', 'total': len(paths), 'save_mode': save_mode, 'output_folder': display_out})}\n\n"
         loop = asyncio.get_running_loop()
         saved_cfg = settings_store.load_settings() or {}
         strip_gen = not bool(data.get("keep_generator_tags", saved_cfg.get("keep_generator_tags", False)))
         for idx, src_path in enumerate(paths, start=1):
             if await request.is_disconnected():
                 return
-            dst_path = _safe_out_path(src_path, out_dir, root_dir=root_dir)
             try:
                 res = await loop.run_in_executor(
-                    None, lambda s_p=str(src_path), d_p=str(dst_path): core.clean_comb_only(
-                        s_p, d_p, strip_generator=strip_gen),
+                    None, lambda s_p=src_path: _clean_one_with_mode(
+                        s_p, save_mode, out_dir, root_dir, strip_gen),
                 )
                 if res.get("skipped"):
                     skipped += 1
@@ -227,11 +356,14 @@ async def api_comb_clean_only(request: Request,
                         seed_id = uuid.uuid4().hex[:8]
                         b = res.get("before") or {}
                         a = res.get("after") or {}
+                        dst_path = Path(res.get("out_path") or str(src_path))
                         clean_rec = {
                             "schema_version": 2,
                             "seed": seed_id,
                             "source_name": src_path.name,
                             "output_name": dst_path.name,
+                            "save_mode": save_mode,
+                            "backup_path": res.get("backup_path") or "",
                             "summary": f"Vocoder Comb Only · {b.get('score', 0):.1f} → {a.get('verdict', 'none')} ({a.get('score', 0):.1f})",
                             "comb_clean": True,
                             "fixes": {},
@@ -254,7 +386,11 @@ async def api_comb_clean_only(request: Request,
                             "trim_silence": False,
                         }
                         projects_store.save_recipe(seed_id, clean_rec)
-                        projects_store.write_seed_sidecar(str(dst_path.parent), clean_rec)
+                        # Keep Seed JSON sidecars out of source/distribute folders:
+                        # put them in output folder (folder mode) or <root>/_Shimmer_Seeds.
+                        sidecar_dir = str(dst_path.parent) if save_mode == "folder" else (str(root_dir) if root_dir is not None else "")
+                        if sidecar_dir:
+                            projects_store.write_seed_sidecar(sidecar_dir, clean_rec)
                     except Exception:  # noqa: BLE001
                         pass
                 msg = {
@@ -263,6 +399,7 @@ async def api_comb_clean_only(request: Request,
                     "total": len(paths),
                     "path": str(src_path),
                     "name": src_path.name,
+                    "save_mode": save_mode,
                     **res,
                 }
             except Exception as e:  # noqa: BLE001
@@ -273,6 +410,7 @@ async def api_comb_clean_only(request: Request,
                     "total": len(paths),
                     "path": str(src_path),
                     "name": src_path.name,
+                    "save_mode": save_mode,
                     "error": str(e),
                 }
             yield f"data: {json.dumps(_json_safe(msg))}\n\n"
@@ -283,7 +421,8 @@ async def api_comb_clean_only(request: Request,
             "cleaned": cleaned,
             "skipped": skipped,
             "errors": errors,
-            "output_folder": str(out_dir),
+            "save_mode": save_mode,
+            "output_folder": display_out,
             "elapsed_s": round(time.perf_counter() - t0, 1),
         }
         yield f"data: {json.dumps(done)}\n\n"

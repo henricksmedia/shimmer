@@ -66,7 +66,7 @@ def test_comb_scan_upload_returns_diagnostic(tmp_path):
 def test_comb_clean_only_cleans_flagged_skips_clean_and_preserves_original(tmp_path):
     clean_wav = tmp_path / "already_clean.wav"
     combed_wav = tmp_path / "has_comb.wav"
-    out_dir = tmp_path / "_Comb_Cleaned"
+    out_dir = tmp_path / "_AI_Cleaned"
     _write_wav(clean_wav, combed=False)
     _write_wav(combed_wav, combed=True)
     orig_bytes = combed_wav.read_bytes()
@@ -114,3 +114,95 @@ def test_comb_audition_builds_synced_orig_clean_and_removed_wavs(tmp_path):
         ar = client.get(d["urls"][kind])
         assert ar.status_code == 200
         assert ar.content[:4] == b"RIFF" and len(ar.content) > 1000
+
+
+def test_comb_scan_folder_subfolder_filter_matches_distribute_and_skips_backups(tmp_path):
+    t1_dist = tmp_path / "01 - Track A" / "distribute"
+    t1_orig = t1_dist / "_originals"
+    t1_suno = tmp_path / "01 - Track A" / "suno"
+    t2_dist = tmp_path / "02 - Track B" / "distribute"
+    for d in (t1_dist, t1_orig, t1_suno, t2_dist):
+        d.mkdir(parents=True)
+
+    _write_wav(t1_dist / "Track A.wav", combed=True)
+    _write_wav(t1_dist / "Track A_cleaned.wav", combed=False)
+    _write_wav(t1_orig / "Track A.wav", combed=True)
+    _write_wav(t1_suno / "raw_suno.wav", combed=True)
+    _write_wav(t2_dist / "Track B.wav", combed=False)
+
+    client = TestClient(app)
+    r = client.post("/api/comb/scan-folder", json={
+        "folder": str(tmp_path),
+        "recursive": False,
+        "subfolder_filter": "distribute",
+    })
+    assert r.status_code == 200
+    events = [
+        json.loads(line[5:].strip())
+        for line in r.text.splitlines()
+        if line.startswith("data:")
+    ]
+    assert events[0]["type"] == "start" and events[0]["total"] == 2
+    assert events[0]["subfolder_filter"] == "distribute"
+    names = {e["name"] for e in events if e["type"] == "file"}
+    assert names == {"Track A.wav", "Track B.wav"}
+    assert events[-1]["detected"] == 1
+
+
+def test_comb_clean_only_replace_archive_updates_in_place_and_keeps_original(tmp_path):
+    t1_dist = tmp_path / "01 - Track A" / "distribute"
+    t2_dist = tmp_path / "02 - Track B" / "distribute"
+    t1_dist.mkdir(parents=True)
+    t2_dist.mkdir(parents=True)
+
+    combed_wav = t1_dist / "Track A.wav"
+    clean_wav = t2_dist / "Track B.wav"
+    _write_wav(combed_wav, combed=True)
+    _write_wav(clean_wav, combed=False)
+    orig_bytes = combed_wav.read_bytes()
+
+    client = TestClient(app)
+    r = client.post("/api/comb/clean-only", json={
+        "paths": [str(combed_wav), str(clean_wav)],
+        "root_folder": str(tmp_path),
+        "save_mode": "replace_archive",
+    })
+    assert r.status_code == 200
+    events = [
+        json.loads(line[5:].strip())
+        for line in r.text.splitlines()
+        if line.startswith("data:")
+    ]
+    by_name = {e["name"]: e for e in events if e["type"] == "file"}
+    assert by_name["Track A.wav"]["skipped"] is False
+    assert by_name["Track A.wav"]["after"]["detected"] is False
+    assert by_name["Track B.wav"]["skipped"] is True
+
+    backup = t1_dist / "_originals" / "Track A.wav"
+    assert backup.is_file()
+    assert backup.read_bytes() == orig_bytes
+    assert combed_wav.is_file()
+    assert combed_wav.read_bytes() != orig_bytes
+    # No Seed JSON clutter dropped inside distribute/
+    assert not (t1_dist / "_Shimmer_Seeds").exists()
+    assert not (t2_dist / "_originals").exists()
+
+
+def test_comb_clean_only_sibling_cleaned_writes_beside_original(tmp_path):
+    dist = tmp_path / "01 - Track A" / "distribute"
+    dist.mkdir(parents=True)
+    combed_wav = dist / "Track A.wav"
+    _write_wav(combed_wav, combed=True)
+    orig_bytes = combed_wav.read_bytes()
+
+    client = TestClient(app)
+    r = client.post("/api/comb/clean-only", json={
+        "paths": [str(combed_wav)],
+        "root_folder": str(tmp_path),
+        "save_mode": "sibling_cleaned",
+    })
+    assert r.status_code == 200
+    sibling = dist / "Track A_cleaned.wav"
+    assert sibling.is_file()
+    assert combed_wav.read_bytes() == orig_bytes
+    assert not (dist / "_Shimmer_Seeds").exists()

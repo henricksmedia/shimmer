@@ -106,7 +106,7 @@ def _build_parser() -> argparse.ArgumentParser:
     fix.add_argument("--comb-clean-only", type=str, default=None, metavar="PATH",
                      help="Clean ONLY vocoder comb artifacts (no mastering/EQ/other fixes) on a file or folder")
     fix.add_argument("--out-dir", type=str, default=None, metavar="DIR",
-                     help="Output folder for --comb-clean-only (defaults to <folder>/_Comb_Cleaned)")
+                     help="Output folder for --comb-clean-only (defaults to <folder>/_AI_Cleaned)")
 
     mst = ap.add_argument_group("mastering")
     mst.add_argument("--master", action="store_true",
@@ -323,7 +323,7 @@ def _run_comb_clean_only(target: str, out_dir: Optional[str]) -> int:
     if not files:
         print(f"No audio files found in: {target}")
         return 0
-    dest_root = Path(out_dir) if out_dir else (root / "_Comb_Cleaned")
+    dest_root = Path(out_dir) if out_dir else (root / "_AI_Cleaned")
     dest_root.mkdir(parents=True, exist_ok=True)
     print(f"Vocoder Comb Clean-Only ({len(files)} file{'s' if len(files) != 1 else ''}) -> {dest_root}\n")
     cleaned = skipped = 0

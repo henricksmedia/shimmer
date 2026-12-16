@@ -3,6 +3,37 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.7.3] — 2026-12-16
+
+### Added
+
+- **AI Detector Subfolder Filter (`Only inside folder`) & Per-Track Checkboxes.**
+  Target release folders across an album or whole catalog (e.g. `distribute`)
+  while automatically skipping `_originals\`, `_AI_Cleaned\`, `_Shimmer_Seeds\`,
+  and `*_cleaned.*` backups, and uncheck individual rows before batch cleaning.
+- **3 Safe Save Modes for Clean-Only Exports.** Choose between **Separate
+  folder (`_AI_Cleaned`)**, **Update in place (archive original to
+  `_originals\`)** (atomic temp-file swap that never overwrites existing
+  backups and keeps Seed JSONs out of `distribute\`), or **Next to original
+  (`_cleaned` suffix)**.
+- **Final Before → After Cleanup Report.** Automatically appears after batch
+  cleaning finishes with 4 summary KPIs (Avg Strength Before → After, Avg
+  Reduction %, Verified Cleared count, Batch Summary), a side-by-side track
+  breakdown table, **Copy report** (Markdown), and one-click **Listen A/B**
+  (comparing the archived original vs. updated file).
+- **In-App Help → AI Detector Guide.** Added a full plain-English **AI
+  Detector** topic inside **Help**, reachable in one click via **`? Guide`** in
+  Step 1 or **`Read full guide →`** in the empty state (with **`← Back`**
+  return navigation).
+
+### Changed
+
+- **Renamed `_Comb_Cleaned` → `_AI_Cleaned`** across the UI, API, and CLI so
+  output folder names are immediately clear to everyday users.
+- **Rebuilt AI Detector *How this works* Empty State.** Upgraded to a 3-card
+  studio workflow guide with offline-safe SVG icons, color-coded step headers,
+  `1 / 2 / 3` keycaps, trust chips, and a recessed verdict legend footer.
+
 ## [2.7.2] — 2026-12-13
 
 ### Added

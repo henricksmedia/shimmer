@@ -1506,7 +1506,11 @@
                 <div class="det-step-head">
                     <span class="det-step-num">1</span>
                     <span class="det-step-title">Pick a folder or files to scan</span>
-                    <span class="det-step-sub">100% local · unlimited tracks · originals are never changed</span>
+                    <span class="det-step-sub">100% local · unlimited tracks · originals are preserved</span>
+                    <button type="button" class="btn btn-ghost btn-sm det-help-btn" data-help-tab="detector"
+                            title="Read the full AI Detector guide (thresholds, save modes, A/B listening &amp; safety)">
+                        ? Guide
+                    </button>
                 </div>
                 <div class="det-step-body">
                     <div class="det-folder-row">
@@ -1527,6 +1531,11 @@
                             <input type="checkbox" id="det-recursive-chk">
                             <span>Include subfolders</span>
                         </label>
+                        <label class="det-subfilter-wrap" title="Only scan audio files inside subfolders with this name (comma-separated, e.g. distribute). Automatically searches subfolders and skips _originals and _AI_Cleaned.">
+                            <span>Only inside folder:</span>
+                            <input type="text" id="det-subfolder-input" class="input det-subfilter-input"
+                                   placeholder="any (e.g. distribute)" autocomplete="off" spellcheck="false">
+                        </label>
                         <span class="det-scan-status" id="det-progress-text" hidden></span>
                         <span class="det-mono det-scan-pct" id="det-progress-pct" hidden></span>
                     </div>
@@ -1536,27 +1545,145 @@
 
             <div class="card det-error-card" id="det-error" hidden></div>
 
-            <!-- Empty state: explains the 3-step flow before first scan -->
-            <div class="card det-guide" id="det-empty">
-                <div class="det-guide-title">How this works</div>
-                <div class="det-guide-steps">
-                    <div class="det-guide-item">
-                        <span class="det-step-num muted">1</span>
-                        <div><b>Scan a folder</b><span>Pick any folder of past or current tracks (or drop files right onto Step 1).</span></div>
+            <!-- Empty state: studio workflow guide shown before first scan -->
+            <section class="card det-guide" id="det-empty" aria-label="How AI Detector works">
+                <div class="det-guide-head">
+                    <div>
+                        <div class="det-guide-kicker">Local Vocoder Shield</div>
+                        <h3 class="det-guide-heading">How this works</h3>
                     </div>
-                    <div class="det-guide-item">
-                        <span class="det-step-num muted">2</span>
-                        <div><b>Listen A/B</b><span>Click <b>Listen</b> on any track to flip between <b>Original</b>, <b>Cleaned</b>, and <b>Removed</b>.</span></div>
-                    </div>
-                    <div class="det-guide-item">
-                        <span class="det-step-num muted">3</span>
-                        <div><b>Clean flagged tracks</b><span>Export cleaned copies with zero mastering or EQ — your originals stay untouched.</span></div>
+                    <div class="det-guide-trust" aria-label="Safety guarantees">
+                        <span class="det-trust-chip">100% Local</span>
+                        <span class="det-trust-chip">Unlimited Scans</span>
+                        <span class="det-trust-chip">Originals Preserved</span>
                     </div>
                 </div>
-            </div>
+
+                <div class="det-guide-steps">
+                    <article class="det-guide-card step-scan">
+                        <div class="det-gc-top">
+                            <span class="det-gc-icon" aria-hidden="true">
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M2.5 6a1.8 1.8 0 0 1 1.8-1.8h3.4l1.7 1.8h6.3a1.8 1.8 0 0 1 1.8 1.8v6.4a1.8 1.8 0 0 1-1.8 1.8H4.3a1.8 1.8 0 0 1-1.8-1.8V6z"/>
+                                    <path d="M7.5 11.2v-1.6M10 12.2v-3.6M12.5 11.2v-1.6"/>
+                                </svg>
+                            </span>
+                            <span class="det-gc-step">STEP 01</span>
+                        </div>
+                        <h4 class="det-gc-title">Scan a folder or release tree</h4>
+                        <p class="det-gc-desc">
+                            Pick any folder, an entire album, or drop tracks onto Step&nbsp;1.
+                            Use <strong>Only inside folder</strong> (e.g. <code>distribute</code>) to target release folders while automatically skipping stems, drafts, and backups.
+                        </p>
+                        <div class="det-gc-tags">
+                            <span class="det-gc-tag">WAV · FLAC · MP3 · M4A</span>
+                            <span class="det-gc-tag">Subfolder filter</span>
+                        </div>
+                    </article>
+
+                    <article class="det-guide-card step-listen">
+                        <div class="det-gc-top">
+                            <span class="det-gc-icon" aria-hidden="true">
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M3.5 11.5v-1a6.5 6.5 0 0 1 13 0v1"/>
+                                    <rect x="2.5" y="11" width="3.2" height="5.2" rx="1.4"/>
+                                    <rect x="14.3" y="11" width="3.2" height="5.2" rx="1.4"/>
+                                </svg>
+                            </span>
+                            <span class="det-gc-step">STEP 02</span>
+                        </div>
+                        <h4 class="det-gc-title">Listen A/B before you export</h4>
+                        <p class="det-gc-desc">
+                            Click <strong>Listen</strong> on any track for gapless 3-deck comparison.
+                            Switch live between <strong>Original</strong>, <strong>Cleaned</strong>, and <strong>Removed</strong> to verify only vocoder comb spikes come out.
+                        </p>
+                        <div class="det-gc-tags">
+                            <span class="det-gc-tag"><kbd>1</kbd> Original</span>
+                            <span class="det-gc-tag"><kbd>2</kbd> Cleaned</span>
+                            <span class="det-gc-tag"><kbd>3</kbd> Removed</span>
+                        </div>
+                    </article>
+
+                    <article class="det-guide-card step-clean">
+                        <div class="det-gc-top">
+                            <span class="det-gc-icon" aria-hidden="true">
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M10 2.6l6 2.4v4.6c0 3.7-2.5 6.8-6 7.8-3.5-1-6-4.1-6-7.8V5l6-2.4z"/>
+                                    <path d="M7.3 10.2l1.9 1.9 3.6-3.8"/>
+                                </svg>
+                            </span>
+                            <span class="det-gc-step">STEP 03</span>
+                        </div>
+                        <h4 class="det-gc-title">Surgical clean-only export</h4>
+                        <p class="det-gc-desc">
+                            Levels verified 1–20&nbsp;kHz vocoder combs and strips generator tags with zero mastering, EQ, or re-limiting.
+                            Export to <code>_AI_Cleaned</code>, as <code>_cleaned</code> copies, or update in place with untouched originals archived to <code>_originals\</code>.
+                        </p>
+                        <div class="det-gc-tags">
+                            <span class="det-gc-tag">Zero mastering/EQ</span>
+                            <span class="det-gc-tag"><code>_originals\</code> backup</span>
+                        </div>
+                    </article>
+                </div>
+
+                <div class="det-guide-foot">
+                    <div class="det-guide-legend">
+                        <span class="det-badge b-strong">Strong</span>
+                        <span class="det-badge b-moderate">Moderate</span>
+                        <span class="det-badge b-faint">Faint</span>
+                        <span class="det-badge b-none">Clean</span>
+                    </div>
+                    <p class="det-guide-note">
+                        Only <strong>Strong</strong> and <strong>Moderate</strong> tracks are flagged for cleaning — <strong>Faint</strong> and <strong>Clean</strong> tracks are bypassed bit-exact.
+                        <button type="button" class="det-link-btn det-guide-more" data-help-tab="detector">Read full guide →</button>
+                    </p>
+                </div>
+            </section>
 
             <!-- STEP 2: Review & Listen (shown once results exist) -->
             <section class="det-results-section" id="det-results-section" hidden>
+                <!-- Final Before → After Cleanup Report (appears automatically after cleaning finishes) -->
+                <section class="card det-report-card" id="det-report-card" hidden aria-label="Cleanup before and after report">
+                    <div class="det-rep-head">
+                        <div class="det-rep-title-wrap">
+                            <span class="det-rep-shield" aria-hidden="true">
+                                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="M10 2.5l6 2.4v4.6c0 3.7-2.5 6.8-6 7.8-3.5-1-6-4.1-6-7.8V4.9l6-2.4z"/>
+                                    <path d="M7.3 10.2l1.9 1.9 3.6-3.8"/>
+                                </svg>
+                            </span>
+                            <div>
+                                <div class="det-rep-kicker">Cleanup Report · Verified</div>
+                                <h3 class="det-rep-title" id="det-rep-title">Cleanup complete</h3>
+                                <div class="det-rep-sub" id="det-rep-sub"></div>
+                            </div>
+                        </div>
+                        <div class="det-rep-actions">
+                            <button type="button" class="btn btn-secondary btn-sm" id="det-rep-copy">Copy report</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="det-rep-open" hidden>Open folder</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="det-rep-close">Close</button>
+                        </div>
+                    </div>
+
+                    <div class="det-rep-kpis" id="det-rep-kpis"></div>
+
+                    <div class="det-rep-table-wrap" id="det-rep-table-wrap">
+                        <table class="det-rep-table">
+                            <thead>
+                                <tr>
+                                    <th>Track</th>
+                                    <th>Before</th>
+                                    <th class="det-rep-arrow-col" aria-hidden="true"></th>
+                                    <th>After</th>
+                                    <th>Drop</th>
+                                    <th style="text-align:right;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="det-rep-tbody"></tbody>
+                        </table>
+                    </div>
+                </section>
+
                 <div class="det-step-head det-step-head-plain">
                     <span class="det-step-num">2</span>
                     <span class="det-step-title">Review &amp; listen</span>
@@ -1651,6 +1778,7 @@
                     <table class="det-table">
                         <thead>
                             <tr>
+                                <th class="det-chk-col"><input type="checkbox" id="det-select-all" title="Select or unselect all flagged tracks" aria-label="Select all flagged tracks"></th>
                                 <th>Result</th>
                                 <th>Track</th>
                                 <th>Strength</th>
@@ -1674,9 +1802,18 @@
                         <div class="det-export-info">
                             <div class="det-export-title" id="det-clean-summary">Clean flagged tracks (vocoder artifacts only)</div>
                             <div class="det-export-dest">
-                                <span>Saves to:</span>
-                                <code id="det-out-display">&lt;folder&gt;\_Comb_Cleaned</code>
-                                <button type="button" class="det-link-btn" id="det-out-browse-btn">Change…</button>
+                                <label class="det-mode-wrap">
+                                    <span>Save mode:</span>
+                                    <select id="det-save-mode" class="select det-mode-sel" aria-label="Cleaned file save mode">
+                                        <option value="folder">Separate folder (_AI_Cleaned)</option>
+                                        <option value="replace_archive">Update in place (archive original to _originals\)</option>
+                                        <option value="sibling_cleaned">Next to original (_cleaned suffix)</option>
+                                    </select>
+                                </label>
+                                <span class="det-dest-detail" id="det-dest-detail">
+                                    <code id="det-out-display">&lt;folder&gt;\_AI_Cleaned</code>
+                                    <button type="button" class="det-link-btn" id="det-out-browse-btn">Change…</button>
+                                </span>
                             </div>
                         </div>
                     </div>
@@ -1791,6 +1928,7 @@
                 <button type="button" class="help-back" id="help-back" hidden>&larr; Back</button>
                 <button type="button" class="help-tab active" role="tab" data-tab="quickstart" aria-selected="true">Getting started</button>
                 <button type="button" class="help-tab" role="tab" data-tab="presets" aria-selected="false">What do you hear?</button>
+                <button type="button" class="help-tab" role="tab" data-tab="detector" aria-selected="false">AI Detector</button>
                 <button type="button" class="help-tab" role="tab" data-tab="controls" aria-selected="false">Controls</button>
                 <button type="button" class="help-tab" role="tab" data-tab="trouble" aria-selected="false">Troubleshoot</button>
                 <button type="button" class="help-tab" role="tab" data-tab="setup" aria-selected="false">Setup</button>
@@ -2357,6 +2495,98 @@
                     room, most of the AI fizz). With it in the mix, an untouched remix
                     is identical to your original; the Residual figure in the mixer
                     header says how much is in it.</p>
+                </div>
+            </section>
+
+            <section class="help-panel" data-panel="detector" role="tabpanel">
+                <h3>AI Detector &amp; Vocoder Cleaner</h3>
+
+                <div class="help-intro-note">
+                    <b>100% local, zero uploads, zero rate limits.</b> AI music generators often leave evenly spaced, razor-narrow frequency spikes across 1&ndash;20&nbsp;kHz from their neural audio decoder. Shimmer detects that exact pattern on your own computer and removes only those spikes &mdash; leaving vocals, instruments, mastering, and loudness intact.
+                </div>
+
+                <div class="help-card">
+                    <h4>Score levels &mdash; when Shimmer does (and does not) touch a track</h4>
+                    <table class="help-table">
+                        <thead>
+                            <tr><th>Verdict</th><th>Score</th><th>What Shimmer does</th><th>Why</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><b>Clean</b></td>
+                                <td><code>0 &ndash; 15</code></td>
+                                <td><b>Untouched</b> (bit-exact bypass)</td>
+                                <td>No steady periodic spike grid found above <code>+0.30 dB</code>.</td>
+                            </tr>
+                            <tr>
+                                <td><b>Faint</b></td>
+                                <td><code>up to 34.0</code></td>
+                                <td><b>Untouched</b> (bit-exact bypass)</td>
+                                <td>Trace peaks below the auto-clean line; skipped so real music is never harmed.</td>
+                            </tr>
+                            <tr>
+                                <td><b>Moderate</b></td>
+                                <td><code>~35 &ndash; 65</code></td>
+                                <td><b>Cleaned</b></td>
+                                <td>Passes all 4 verification gates: <code>&ge; +0.55 dB</code> Mid excess (or <code>&ge; +0.90 dB</code> Side), at least 6 narrow stationary spikes in 1&ndash;8&nbsp;kHz (&ge; 4 in 3&ndash;8&nbsp;kHz), and &ge; 20% of the frequency grid hit.</td>
+                            </tr>
+                            <tr>
+                                <td><b>Strong</b></td>
+                                <td><code>~65 &ndash; 100</code></td>
+                                <td><b>Cleaned</b></td>
+                                <td>Strong periodic grid (<code>&ge; +1.25 dB</code> excess, &ge; 45% of grid hit, or strong spectral periodicity).</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p class="help-card-short"><b>False-positive protection:</b> Every spike must be razor-narrow (<code>&le; 7 Hz</code> wide, unlike musical notes or vibrato), appear in both the first and second halves of the song, and pass a harmonic-instrument guard so steady synth chords or drones are not flagged. Even on a cleaned track, individual peaks below <code>+0.75 dB</code> are left alone.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>Scanning folders &amp; targeting release subfolders</h4>
+                    <ul class="help-card-list">
+                        <li><b>Pick any folder or album:</b> Browse to a folder of tracks (or drop individual files right onto Step 1).</li>
+                        <li><b>Only inside folder:</b> Type a folder name such as <code>distribute</code> (or comma-separated names like <code>distribute, masters</code>) to automatically search subfolders and scan <b>only</b> files inside matching folders. Shimmer automatically skips <code>_originals\</code>, <code>_AI_Cleaned\</code>, <code>_Shimmer_Seeds\</code>, and <code>*_cleaned.*</code> files so backups are never re-scanned.</li>
+                        <li><b>Per-track checkboxes:</b> All flagged tracks start checked. Uncheck any archive or older-version subfolder before clicking <b>Clean</b>.</li>
+                    </ul>
+                </div>
+
+                <div class="help-card">
+                    <h4>Listening A/B before you export</h4>
+                    <p>Click <b>Listen</b> on any track to open the gapless 3-deck comparison player. Use keys <kbd>1</kbd> <b>Original</b>, <kbd>2</kbd> <b>Cleaned</b>, and <kbd>3</kbd> <b>Removed</b> (plus <kbd>Space</kbd> to play/pause and <kbd>&larr;</kbd>/<kbd>&rarr;</kbd> to jump &plusmn;5s).</p>
+                    <p class="help-card-short"><b>What to listen for on Removed:</b> The Removed deck turns up only the tiny difference Shimmer took out. You should hear faint high-frequency buzz, hiss, or metallic grid ringing &mdash; never clear lead vocals, snare hits, or melody.</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>The 3 Save Modes (keeping your originals safe)</h4>
+                    <table class="help-table">
+                        <thead>
+                            <tr><th>Save mode</th><th>What it writes</th><th>Best for</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td><b>Separate folder (<code>_AI_Cleaned</code>)</b></td>
+                                <td>Writes cleaned copies into <code>&lt;folder&gt;\_AI_Cleaned\</code> (or any folder you choose), preserving subfolder layout.</td>
+                                <td>Default safe review &mdash; never touches your source folders.</td>
+                            </tr>
+                            <tr>
+                                <td><b>Update in place (archive original to <code>_originals\</code>)</b></td>
+                                <td>Renders safely to a temp file, moves your untouched original to <code>&lt;folder&gt;\_originals\</code> (never overwriting an existing backup), and puts the cleaned track at the exact original filename.</td>
+                                <td>Release folders like <code>distribute\</code> where you want one spotless file per track with its final filename.</td>
+                            </tr>
+                            <tr>
+                                <td><b>Next to original (<code>_cleaned</code> suffix)</b></td>
+                                <td>Writes <code>Track_cleaned.wav</code> right beside <code>Track.wav</code>.</td>
+                                <td>Quick side-by-side comparison inside the same folder.</td>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <p class="help-card-short"><b>What clean-only changes:</b> It runs <b>only</b> the surgical vocoder cleaner and strips third-party AI generator metadata comments by default (you can opt in to keep them under <b>Settings &rarr; Metadata &amp; Seed Archive</b>). Zero mastering, zero EQ, zero re-limiting, and identical length and sample rate. Seed JSON logs are saved in your app settings folder and <code>&lt;root&gt;\_Shimmer_Seeds\</code> (never inside <code>distribute\</code>).</p>
+                </div>
+
+                <div class="help-card">
+                    <h4>Before &rarr; After Cleanup Report &amp; Master tab integration</h4>
+                    <p>When a batch clean finishes, Shimmer re-scans every cleaned file and shows a verified <b>Cleanup Report</b> with average strength before &rarr; after, percent reduction, per-track drops, one-click <b>Copy report</b>, and instant <b>Listen A/B</b> (even in <i>Update in place</i> mode, comparing your archived original in <code>_originals\</code> against the updated track).</p>
+                    <p class="help-card-short"><b>In the Master tab:</b> <b>Auto-clean vocoder artifacts</b> is on by default in Zone 1 Cleanup so new masters are cleaned automatically before Tone EQ and limiting, with a live <b>AI Vocoder Shield</b> visualizer in the export modal. Clean tracks bypass automatically.</p>
                 </div>
             </section>
 

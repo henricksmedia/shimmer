@@ -58,15 +58,16 @@ JSON archives, automatic generator-tag stripping, faster full-song live
 audition, and DAW-style Trim & Fades looping on top of the 2.x studio:
 
 - **Local AI Detector tab & pre-master vocoder comb cleaner.** A dedicated
-  **AI Detector** tab in the left menu scans individual tracks or whole folders
-  (with subfolder support) 100% locally using a 4-gate neural-vocoder spectral
-  comb detector — zero uploads, zero rate limits. Clean past mastered tracks in
-  bulk with **Clean vocoder artifacts only** (zero mastering, zero EQ, zero
-  re-limiting, preserving tags and originals) and audition them inline with
-  **`1` Original · `2` Cleaned · `3` Removed**. In Master & Batch,
-  **Auto-clean vocoder artifacts** (on by default) surgically levels verified
-  `1–20 kHz` vocoder combs before mastering and auto-bypasses bit-exact on clean
-  songs.
+  **AI Detector** tab in the left menu scans individual tracks, albums, or
+  targeted release subfolders (via **Only inside folder**, e.g. `distribute`)
+  100% locally using a 4-gate neural-vocoder detector — zero uploads, zero rate
+  limits. Clean past mastered tracks selectively with per-row checkboxes, 3
+  safe save modes (`_AI_Cleaned`, **Update in place + `_originals\` archive**,
+  or `_cleaned` copies), inline **`1` Original · `2` Cleaned · `3` Removed**
+  A/B Compare, a verified **Before → After Cleanup Report**, and an in-app
+  **Help → AI Detector** guide. In Master & Batch, **Auto-clean vocoder
+  artifacts** (on by default) surgically levels verified `1–20 kHz` vocoder
+  spikes before mastering and auto-bypasses bit-exact on clean songs.
 - **Live AI Vocoder Shield & granular export modal.** When the AI Detector
   triggers during **Clean & Master**, the cancelable progress modal opens a
   live `1–8 kHz` micro-spectrum visualizer flattening detected comb spikes,
@@ -212,7 +213,7 @@ reports from other platforms are genuinely useful.
 
 ### Updating from 1.1.1
 
-Get 2.7.2 the same way you got 1.1.1 (a new release zip, or `git pull` in
+Get 2.7.3 the same way you got 1.1.1 (a new release zip, or `git pull` in
 your clone), then launch it as before.
 
 - **A git clone keeps itself up to date.** From now on, `start.bat` and
