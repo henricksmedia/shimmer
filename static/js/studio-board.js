@@ -32,6 +32,9 @@ export async function initStudioBoard({
     getTonePlan = () => null,
     isToneApplied = () => false,
     onApplyTonePlan = () => {},
+    isAiFlagged = () => false,
+    getCombInfo = () => ({ detected: false, enabled: true, score: 0, count: 0, verdict: 'none' }),
+    onToggleComb = () => {},
 } = {}) {
     const $ = (id) => document.getElementById(id);
     const work = $('master-work');
@@ -185,6 +188,12 @@ export async function initStudioBoard({
         const isTrim = stage === 'trim';
         const isReport = stage === 'report';
         const isSweep = stage === 'sweep';
+        const isSpec = stage === 'spec' || stage === 'both';
+        const specAiBtn = $('spec-ai-toggle');
+        if (specAiBtn) {
+            const c = getCombInfo() || {};
+            specAiBtn.hidden = !(isSpec && c.detected);
+        }
         const isPlayer = !isTrim && !isReport && !isSweep;
 
         work.classList.toggle('stage-tall', isReport || isSweep);
@@ -473,7 +482,11 @@ export async function initStudioBoard({
             return `${name} · ${list.length === 1 ? `${(list[0].value / 1000).toFixed(2)} kHz` : `${list.length} tones`}`;
         }
         if (cardKey === 'loudness') return `Loudness ${list[0].value.toFixed(1)} dB under · Zone 3`;
-        if (cardKey === 'air') return `Dull top (${list[0].value.toFixed(1)} dB) · Tilt suggested`;
+        if (cardKey === 'air') {
+            return isAiFlagged()
+                ? `Dull top (${list[0].value.toFixed(1)} dB) · Neutral safer on AI tracks`
+                : `Dull top (${list[0].value.toFixed(1)} dB) · Tilt suggested`;
+        }
         if (cardKey === 'mud') return `${name} (+${list[0].value.toFixed(1)} dB)`;
         if (cardKey === 'grain') return `${name} (${list[0].level || 'detected'})`;
         return `${name}${list[0].level ? ` (${list[0].level})` : ''}`;
@@ -555,19 +568,64 @@ export async function initStudioBoard({
         if (phase === 'done') {
             const foundCount = artifactKeys.length;
             const hintCount = hints.length;
-            sweepStrip.classList.add(foundCount ? 'is-found' : (hintCount ? 'is-hints' : 'is-clean'));
+            const comb = getCombInfo() || {};
+            const combFlagged = !!comb.detected;
+            const combOn = combFlagged && !!comb.enabled;
+
+            sweepStrip.classList.add(
+                foundCount ? 'is-found'
+                    : (hintCount || (combFlagged && !combOn)) ? 'is-hints'
+                        : 'is-clean',
+            );
             sweepLabel.textContent = foundCount
                 ? `AI Sweep found ${foundCount} artifact${foundCount === 1 ? '' : 's'} · Auto-armed`
                 : hintCount
-                    ? `AI Sweep · ${hintCount} spot${hintCount === 1 ? '' : 's'} worth a quick listen`
-                    : 'AI Sweep complete · Track sounds clean';
+                    ? (combOn
+                        ? `AI Sweep · Shield armed + ${hintCount} spot${hintCount === 1 ? '' : 's'} to check`
+                        : `AI Sweep · ${hintCount} spot${hintCount === 1 ? '' : 's'} worth a quick listen`)
+                    : combFlagged
+                        ? (combOn
+                            ? 'AI Sweep · Shield armed · mix clean'
+                            : 'AI Sweep · AI fingerprint found (Shield off)')
+                        : 'AI Sweep complete · Track sounds clean';
 
             if (sweepStagePill) {
                 sweepStagePill.hidden = false;
                 sweepStagePill.className = `stage-pill ${foundCount ? 'found' : (hintCount ? 'hints' : 'clean')}`;
                 sweepStagePill.textContent = foundCount
                     ? `${foundCount} found`
-                    : hintCount ? `${hintCount} to check` : '✓ Clean';
+                    : hintCount
+                        ? `${hintCount} to check`
+                        : combFlagged
+                            ? (combOn ? 'Shield ON' : 'Shield OFF')
+                            : '✓ Clean';
+            }
+
+            // AI Fingerprint Shield status pill inside the top AI Sweep strip
+            if (combFlagged) {
+                const sb = document.createElement('button');
+                sb.type = 'button';
+                sb.className = `sw-pill ${combOn ? 'shield-on' : 'shield-off'}`;
+                const nTones = comb.count ? `${comb.count} AI tone${comb.count === 1 ? '' : 's'}` : `${comb.score.toFixed(0)}/100`;
+                sb.innerHTML = combOn
+                    ? `<span class="ms" aria-hidden="true">verified_user</span>Shield ON · ${nTones}`
+                    : `<span class="ms" aria-hidden="true">gpp_maybe</span>Shield OFF · ${nTones} · Turn ON`;
+                sb.title = combOn
+                    ? 'AI Fingerprint Shield is ON and will remove these hidden high-pitched tones before mastering. Click to focus Zone 1.'
+                    : 'AI Fingerprint Shield is OFF. Click to turn Shield ON and remove these hidden tones.';
+                sb.addEventListener('click', () => {
+                    if (!combOn) {
+                        onToggleComb();
+                        return;
+                    }
+                    const card = $('ai-shield-card');
+                    if (card) {
+                        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        card.classList.add('flash');
+                        setTimeout(() => card.classList.remove('flash'), 1100);
+                    }
+                });
+                sweepPills.appendChild(sb);
             }
 
             // Clickable artifact finding pills
@@ -620,7 +678,9 @@ export async function initStudioBoard({
                     + findingSummary(k, groups.get(k));
                 btn.title = k === 'loudness'
                     ? 'Handled automatically by Zone 3 Loudness target'
-                    : 'Try Bright or Crisp & Punchy in Zone 2';
+                    : isAiFlagged()
+                        ? 'AI track detected — Vocal Clarity or Neutral + Safe Air in Zone 2 is safer than Bright'
+                        : 'Try Bright or Crisp & Punchy in Zone 2';
                 btn.addEventListener('click', () => {
                     const zone = work.querySelector(k === 'loudness' ? '.bzone.z-out' : '.bzone.z-sound');
                     if (zone) {
@@ -671,6 +731,11 @@ export async function initStudioBoard({
         const scanning = state.sweepPhase === 'scanning';
         const done = state.sweepPhase === 'done';
         const foundSet = new Set(state.findings.map((f) => f.card));
+        const hints = activeListenHints();
+        const hintMap = new Map(hints.map((h) => [h.card, h]));
+        const comb = getCombInfo() || {};
+        const combFlagged = !!comb.detected;
+        const combOn = combFlagged && !!comb.enabled;
         let activeCount = 0;
 
         detGrid.innerHTML = '';
@@ -678,6 +743,7 @@ export async function initStudioBoard({
             const pct = amts[c.key] || 0;
             const on = pct > 0;
             if (on) activeCount += 1;
+            const hint = hintMap.get(c.key) || null;
             const autoPicked = on && (c.key in state.baseFixes) && !state.userTouchedFix;
             const btn = document.createElement('button');
             btn.type = 'button';
@@ -689,6 +755,9 @@ export async function initStudioBoard({
             } else if (scanning) {
                 cls += ' scanning';
                 st = '…';
+            } else if (hint) {
+                cls += ' hint';
+                st = fmtAt(hint.at_s) || 'Check';
             } else if (done && !foundSet.has(c.key)) {
                 cls += ' clean';
                 st = '✓';
@@ -696,13 +765,23 @@ export async function initStudioBoard({
                 st = 'found';
             }
             btn.className = cls;
-            btn.title = `${c.label}: ${c.descriptor}. Click to toggle ${on ? 'off' : 'on'}.`;
+            if (hint && !on) {
+                const at = fmtAt(hint.at_s);
+                const tryPct = Math.round((Number(hint.try_amount) || 0.4) * 100);
+                btn.title = `AI Sweep: ${hint.headline}${at ? ` (${at})` : ''}. Click to try gentle cleanup (${tryPct}%) and jump there.`;
+            } else {
+                btn.title = `${c.label}: ${c.descriptor}. Click to toggle ${on ? 'off' : 'on'}.`;
+            }
             btn.setAttribute('aria-pressed', on ? 'true' : 'false');
             btn.innerHTML = `<span class="ms" aria-hidden="true">${c.icon}</span>`
                 + `<span class="dc-name">${c.label}</span>`
                 + `<span class="dc-st">${st}</span>`;
             btn.addEventListener('click', () => {
                 if (!picker) return;
+                if (hint && !on) {
+                    tryListenHint(hint);
+                    return;
+                }
                 picker.setOn(c.key, !picker.isOn(c.key));
                 state.userTouchedFix = true;
                 sync();
@@ -710,20 +789,36 @@ export async function initStudioBoard({
             detGrid.appendChild(btn);
         });
 
+        const hintCount = hints.length;
         if (cleanSub) {
-            cleanSub.textContent = scanning ? 'sweeping…'
-                : activeCount ? `${activeCount} active`
-                : done ? '✓ all clean' : `${detectorCards.length} detectors`;
+            if (scanning) {
+                cleanSub.textContent = 'sweeping…';
+            } else if (combOn) {
+                cleanSub.textContent = activeCount
+                    ? `Shield + ${activeCount} active`
+                    : hintCount
+                        ? `Shield ON · ${hintCount} to check`
+                        : 'Shield ON · mix clean';
+            } else if (combFlagged && !combOn) {
+                cleanSub.textContent = hintCount ? `Shield OFF · ${hintCount} to check` : 'Shield OFF';
+            } else if (activeCount) {
+                cleanSub.textContent = `${activeCount} active`;
+            } else if (done) {
+                cleanSub.textContent = hintCount ? `0 auto · ${hintCount} to check` : '✓ all clean';
+            } else {
+                cleanSub.textContent = `${detectorCards.length} detectors`;
+            }
         }
         const emptyNote = $('hear-fixes-empty');
         if (emptyNote) {
-            const hintCount = activeListenHints().length;
             emptyNote.textContent = scanning
                 ? `Running automatic AI sweep across all ${detectorCards.length} detectors…`
                 : done
                     ? (hintCount
-                        ? `No fixes auto-armed. Try a "Worth a quick listen" spot above to hear if gentle cleanup helps.`
-                        : '✓ Track sounds clean. Click any chip above if you still want to add a fix.')
+                        ? `No broadband fixes auto-armed. Click a purple chip above (or Try ${hintCount} suggested) to audition gentle cleanup.`
+                        : combOn
+                            ? '✓ AI Fingerprint Shield is active; broadband mix looks clean. Click any chip above to add a fix.'
+                            : '✓ Track sounds clean. Click any chip above if you still want to add a fix.')
                     : 'No cleanup fixes active. Click any detector chip above to turn one on.';
         }
     }
@@ -731,33 +826,91 @@ export async function initStudioBoard({
     // ── 80% Smart Cleanup Macro (Off / Light / Auto / Strong) ────────
     const macroBtns = [...document.querySelectorAll('#bento-macro button[data-macro]')];
     const macroNote = $('bento-macro-note');
-    function syncMacroLabel() {
-        if (!macroNote) return;
-        const foundCount = Object.keys(state.baseFixes).length;
-        const activeCount = picker ? Object.values(picker.amounts()).filter((v) => v > 0).length : 0;
-        if (state.sweepPhase === 'scanning') macroNote.textContent = 'Sweeping…';
-        else if (!activeCount && !foundCount) macroNote.textContent = '0 detected';
-        else if (!activeCount) macroNote.textContent = 'All off';
-        else if (state.userTouchedFix) macroNote.textContent = `${activeCount} custom`;
-        else macroNote.textContent = `Auto (${activeCount})`;
+    const tryHintsBtn = $('bento-try-hints');
+
+    function hintBaseAmounts() {
+        const out = {};
+        activeListenHints().forEach((h) => {
+            out[h.card] = Math.max(15, Math.min(100, Math.round((Number(h.try_amount) || 0.4) * 100)));
+        });
+        return out;
     }
+
+    function applySuggestedHints() {
+        if (!picker) return;
+        const hBase = hintBaseAmounts();
+        const keys = Object.keys(hBase);
+        if (!keys.length) return;
+        picker.setAmounts(hBase, 'you');
+        state.userTouchedFix = true;
+        macroBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.macro) === 1));
+        sync();
+    }
+    if (tryHintsBtn) {
+        tryHintsBtn.addEventListener('click', applySuggestedHints);
+    }
+
+    function syncMacroLabel() {
+        const foundCount = Object.keys(state.baseFixes).length;
+        const amts = picker ? picker.amounts() : {};
+        const activeCount = Object.values(amts).filter((v) => v > 0).length;
+        const hints = activeListenHints();
+        const unappliedHints = hints.filter((h) => !((amts[h.card] || 0) > 0)).length;
+        const hasScalableBase = foundCount > 0 || activeCount > 0 || hints.length > 0;
+
+        if (macroNote) {
+            if (state.sweepPhase === 'scanning') macroNote.textContent = 'Sweeping…';
+            else if (!activeCount && !foundCount) {
+                macroNote.textContent = hints.length ? `0 auto · ${hints.length} optional` : 'All clean';
+            } else if (!activeCount) macroNote.textContent = 'All off';
+            else if (state.userTouchedFix) macroNote.textContent = `${activeCount} active`;
+            else macroNote.textContent = `Auto (${activeCount})`;
+        }
+
+        if (tryHintsBtn) {
+            if (state.sweepPhase === 'done' && unappliedHints > 0) {
+                tryHintsBtn.hidden = false;
+                tryHintsBtn.textContent = `Try ${unappliedHints} suggested`;
+                tryHintsBtn.title = 'Apply AI Sweep’s gentle optional suggestions in one click so you can A/B them';
+            } else {
+                tryHintsBtn.hidden = true;
+            }
+        }
+
+        macroBtns.forEach((b) => {
+            const m = Number(b.dataset.macro);
+            b.classList.toggle('is-dim', m > 0 && !hasScalableBase);
+            if (!activeCount && m === 0 && state.sweepPhase === 'done') {
+                b.classList.add('active');
+            } else if (!activeCount && m > 0 && state.sweepPhase === 'done') {
+                b.classList.remove('active');
+            }
+        });
+    }
+
     function applyMacro(mult) {
         if (!picker) return;
-        const base = Object.keys(state.baseFixes).length ? state.baseFixes : picker.amounts();
+        const foundBase = Object.keys(state.baseFixes).length ? state.baseFixes : null;
+        const activeBase = Object.keys(picker.amounts()).length ? picker.amounts() : null;
+        const hintBase = Object.keys(hintBaseAmounts()).length ? hintBaseAmounts() : null;
+        const base = foundBase || (mult === 0 ? (activeBase || {}) : (hintBase || activeBase || {}));
         const out = {};
         Object.keys(picker.amounts()).forEach((k) => { out[k] = 0; });
         Object.entries(base).forEach(([k, pct]) => {
             const cap = k === 'grain' ? 75 : 100;
             out[k] = Math.min(cap, Math.round(pct * mult));
         });
-        picker.setAmounts(out, mult === 1 ? 'Analyze' : 'you');
-        macroBtns.forEach((b) => b.classList.toggle('active', Number(b.dataset.macro) === mult));
-        if (macroNote) {
-            macroNote.textContent = mult === 0 ? 'All off'
-                : mult < 1 ? 'Gentle (0.5×)' : mult === 1 ? 'Auto picks' : 'Strong (1.4×)';
+        const fromHints = !foundBase && !activeBase && !!hintBase && mult > 0;
+        picker.setAmounts(out, (mult === 1 && !fromHints) ? 'Analyze' : 'you');
+        if (fromHints || mult !== 1) state.userTouchedFix = true;
+        else state.userTouchedFix = false;
+        const nowActive = Object.values(picker.amounts()).filter((v) => v > 0).length;
+        macroBtns.forEach((b) => b.classList.toggle('active',
+            nowActive > 0 ? Number(b.dataset.macro) === mult : Number(b.dataset.macro) === 0));
+        sync();
+        if (macroNote && nowActive > 0) {
+            macroNote.textContent = mult < 1 ? 'Light (0.5×)' : mult === 1 ? (fromHints ? `${nowActive} suggested` : 'Auto picks') : 'Strong (1.4×)';
         }
-        syncCleanupCollapse();
-        renderDetectors();
         renderSweepStrip();
         onSettingsChange();
     }
@@ -811,7 +964,7 @@ export async function initStudioBoard({
         syncTelemetry();
     }
 
-    function pickStyle(key) {
+    function pickStyle(key, { auto = false } = {}) {
         if (key === 'none') {
             if (masterEnabled.checked) {
                 masterEnabled.checked = false;
@@ -829,8 +982,12 @@ export async function initStudioBoard({
         } else if (refMatch) {
             refMatch.setStyle(key, { notify: true });
             const meta = byKey.get(key);
-            if (meta && meta.default_tilt && masterTilt.value !== meta.default_tilt) {
-                masterTilt.value = meta.default_tilt;
+            let wantTilt = meta && meta.default_tilt ? meta.default_tilt : null;
+            if (auto && isAiFlagged() && (wantTilt === 'bright' || wantTilt === 'brightest')) {
+                wantTilt = 'neutral';
+            }
+            if (wantTilt && masterTilt.value !== wantTilt) {
+                masterTilt.value = wantTilt;
                 masterTilt.dispatchEvent(new Event('change'));
             }
         }
@@ -863,7 +1020,7 @@ export async function initStudioBoard({
         });
     }
 
-    $('bento-auto-style')?.addEventListener('click', () => pickStyle(state.autoStyle || 'standard'));
+    $('bento-auto-style')?.addEventListener('click', () => pickStyle(state.autoStyle || 'standard', { auto: true }));
 
     // ── Tactile Tone Tilt & Tone Match Pill Bars (mirror real <select>s) ──
     const tiltBtns = [...document.querySelectorAll('#bento-tilt-pills button[data-tilt]')];
@@ -874,7 +1031,7 @@ export async function initStudioBoard({
         const t = masterTilt ? masterTilt.value : 'neutral';
         const m = masterIntensity ? masterIntensity.value : 'med';
         const air = state.findings.find((f) => f.card === 'air');
-        const recTilt = air ? (air.level === 'a lot' ? 'brightest' : 'bright') : null;
+        const recTilt = (!isAiFlagged() && air) ? (air.level === 'a lot' ? 'brightest' : 'bright') : null;
         tiltBtns.forEach((b) => {
             b.classList.toggle('active', b.dataset.tilt === t);
             b.classList.toggle('rec', b.dataset.tilt === recTilt);
@@ -1063,14 +1220,27 @@ export async function initStudioBoard({
         }
 
         // Transparent Auto Style recommendation from Analyze findings
-        const hasAir = state.findings.some((f) => f.card === 'air');
-        const hasHarsh = state.findings.some((f) => f.card === 'harshness');
-        state.autoStyle = hasAir ? 'crisp_punch' : hasHarsh ? 'warm_analog' : 'standard';
+        state.autoStyle = computeAutoStyle();
 
         sync();
     }
 
+    function computeAutoStyle() {
+        const hasAir = state.findings.some((f) => f.card === 'air');
+        const hasHarsh = state.findings.some((f) => f.card === 'harshness');
+        if (hasHarsh) return 'warm_analog';
+        if (hasAir) return isAiFlagged() ? 'vocal_clarity' : 'crisp_punch';
+        return 'standard';
+    }
+
     function sync() {
+        state.autoStyle = computeAutoStyle();
+        const specAiBtn = $('spec-ai-toggle');
+        if (specAiBtn) {
+            const c = getCombInfo() || {};
+            const isSpec = state.stage === 'spec' || state.stage === 'both';
+            specAiBtn.hidden = !(isSpec && c.detected);
+        }
         renderStyleGrid();
         syncTonePills();
         syncCleanupCollapse();

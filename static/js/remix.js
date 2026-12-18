@@ -1269,6 +1269,7 @@ export async function initRemixTab() {
     }
 
     async function play() {
+        document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'remix' } }));
         try { await activeEl().play(); state.playing = true; } catch (_) {}
         playBtn.textContent = state.playing ? '⏸' : '▶';
         if (state.playing && !waveRaf) waveAnimate();
@@ -1282,6 +1283,10 @@ export async function initRemixTab() {
         redrawAll();
         syncListening();
     }
+    document.addEventListener('shimmer:audio-play', (e) => {
+        if (e.detail && e.detail.source === 'remix') return;
+        if (state.playing) pause();
+    });
     playBtn.addEventListener('click', () => {
         if (state.playing) pause();
         else {

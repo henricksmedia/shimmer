@@ -1,4 +1,5 @@
 // recents.js — clickable Recent sessions with real file restore.
+import { reportError } from './errors.js';
 //
 // Browsers never expose a dropped file's path, so a plain "path in
 // localStorage" is impossible.  Chromium's File System Access API is the
@@ -143,6 +144,9 @@ async function restore(rec, rowEl, inputId) {
         adoptInto(inputId, file);
     } catch (e) {
         errEl.textContent = 'couldn’t reopen (moved or deleted?) — re-drop the file';
+        if (e && e.name !== 'NotFoundError' && e.name !== 'NotAllowedError') {
+            reportError(e, { where: 'Recent Sessions' });
+        }
     }
 }
 

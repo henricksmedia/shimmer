@@ -999,6 +999,85 @@ body[data-tab="detector"] .page {
 }
 .det-arm-btn.active.kind-rem .arm-name { color: #f0526b; }
 
+.det-ab-signals {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 9px;
+    padding: 9px 11px;
+    margin-bottom: 12px;
+}
+
+.det-ab-sig-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+}
+
+.det-ab-sig-title {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--fg-2, #cbd5e1);
+}
+
+.det-ab-sig-count {
+    font-size: 11px;
+    color: var(--fg-3);
+    font-family: var(--font-mono, monospace);
+}
+
+.det-ab-sig-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.det-sig-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 9px;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--fg-1, #e5e7eb);
+    font-size: 11.5px;
+    line-height: 1.2;
+    cursor: pointer;
+    transition: border-color 0.12s, background 0.12s, color 0.12s;
+}
+
+.det-sig-chip:hover {
+    border-color: rgba(240, 82, 107, 0.55);
+    background: rgba(240, 82, 107, 0.09);
+}
+
+.det-sig-chip.active {
+    border-color: #f0526b;
+    background: rgba(240, 82, 107, 0.22);
+    color: #fff;
+}
+
+.det-sig-chip.is-loading {
+    opacity: 0.7;
+    cursor: wait;
+}
+
+.det-sig-chip .sig-hz {
+    font-weight: 700;
+    font-family: var(--font-mono, monospace);
+}
+
+.det-sig-chip .sig-meta {
+    font-size: 10.5px;
+    color: var(--fg-3);
+}
+
+.det-sig-chip.active .sig-meta {
+    color: rgba(255, 255, 255, 0.85);
+}
+
 .det-wave-wrap {
     position: relative;
     height: 60px;

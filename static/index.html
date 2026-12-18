@@ -58,7 +58,7 @@
         <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 6a2 2 0 0 1 2-2h3l2 2h5a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
         <span class="txt">Batch<span class="sub">whole folders</span></span>
     </button>
-    <button class="tab nav-btn" role="tab" data-tab="detector" aria-selected="false" title="Scan files or folders locally for AI vocoder artifacts">
+    <button class="tab nav-btn" role="tab" data-tab="detector" aria-selected="false" title="Scan files or folders locally for hidden AI audio fingerprints">
         <svg class="icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="9.2" cy="9.2" r="5.7"/><path d="M13.6 13.6L17 17" stroke-linecap="round"/><path d="M6.8 10.6V7.8M9.2 11.4V6.8M11.6 10.2V8.2" stroke-linecap="round"/></svg>
         <span class="txt">AI Detector<span class="sub">scan files &amp; folders</span></span>
     </button>
@@ -300,6 +300,17 @@
                             </button>
                         </div>
                         <div class="bento-spacer"></div>
+                        <button type="button" class="bz-btn spec-solo-pill" id="spec-solo-pill" hidden
+                                title="Click to stop soloing this isolated AI frequency">
+                            <span class="ms" aria-hidden="true">volume_up</span>
+                            <span id="spec-solo-lbl">Soloing…</span>
+                            <span aria-hidden="true">×</span>
+                        </button>
+                        <button type="button" class="bz-btn spec-ai-toggle active" id="spec-ai-toggle" hidden
+                                title="Show or hide AI Fingerprint Shield frequency lines on the Spectrogram">
+                            <span class="ms" aria-hidden="true">shield</span>
+                            <span id="spec-ai-toggle-lbl">AI Signals</span>
+                        </button>
                         <button type="button" class="bz-btn" id="hero-rescan-btn" title="Re-run the full AI Sweep (artifacts, timeline &amp; Suggested EQ)">
                             <span class="ms" aria-hidden="true">refresh</span> Re-scan
                         </button>
@@ -715,8 +726,50 @@
                             </button>
                         </div>
                         <div class="bz-body">
+                            <!-- Hero AI Fingerprint Shield Card (Antivirus-style threat & protection banner) -->
+                            <div class="ai-shield-card" id="ai-shield-card" data-state="ready">
+                                <div class="ais-top">
+                                    <div class="ais-brand">
+                                        <span class="ais-emblem" aria-hidden="true">
+                                            <span class="ms ais-ico" id="ais-ico">shield</span>
+                                        </span>
+                                        <div class="ais-title-col">
+                                            <div class="ais-title-row">
+                                                <span class="ais-title">AI Fingerprint Shield</span>
+                                                <span class="ais-help-dot" tabindex="0"
+                                                      title="AI music generators often leave faint, repeating high-pitched tones (a neural-vocoder fingerprint) that both harsh up highs and get spotted by AI detectors. With Shield ON, Shimmer removes only those hidden tones before mastering — leaving clean music 100% untouched."
+                                                      aria-label="What is AI Fingerprint Shield?">?</span>
+                                                <span class="ais-pill" id="comb-guard-badge"
+                                                      title="AI Fingerprint Score (0–100). Strong (60–100) or Moderate (35–59) means hidden AI tones were found. Clean (0–34) means none were found and Shield bypasses bit-exact.">Ready</span>
+                                            </div>
+                                            <div class="ais-sub" id="ais-sub">Scans every track for hidden AI fingerprints automatically.</div>
+                                        </div>
+                                    </div>
+                                    <label class="ais-switch" title="Automatically remove hidden AI audio fingerprints &amp; high-pitched whistles (1–20 kHz) before mastering. Auto-bypasses (0.00 dB) when a track is clean.">
+                                        <input type="checkbox" id="comb-clean-toggle" checked aria-label="Enable AI Fingerprint Shield">
+                                        <span class="ais-switch-txt" id="ais-switch-txt">ON</span>
+                                    </label>
+                                </div>
+                                <div class="ais-signals" id="ais-signals" hidden></div>
+                                <div class="ais-foot" id="ais-foot" hidden>
+                                    <span class="ais-foot-note" id="ais-foot-note"></span>
+                                    <div class="ais-foot-btns">
+                                        <button type="button" class="ais-spec-btn" id="ais-spec-btn"
+                                                title="View these hidden high-pitched AI lines on the Spectrogram">Spectrogram ↗</button>
+                                        <button type="button" class="ais-solo-btn" id="ais-solo-btn" hidden
+                                                title="Open this song in AI Detector Listen A/B to solo each removed high-pitched signal">Solo signals ↗</button>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div>
-                                <div class="tp-box-head"><b>Smart AI Cleanup</b><span id="bento-macro-note">Auto picks</span></div>
+                                <div class="tp-box-head">
+                                    <b>Smart AI Cleanup</b>
+                                    <span class="macro-head-right">
+                                        <span id="bento-macro-note">Auto picks</span>
+                                        <button type="button" class="macro-try-btn" id="bento-try-hints" hidden></button>
+                                    </span>
+                                </div>
                                 <div class="macro-seg" id="bento-macro">
                                     <button type="button" data-macro="0">Off</button>
                                     <button type="button" data-macro="0.5">Light</button>
@@ -730,15 +783,6 @@
 
                             <!-- Real active fix sliders from fault-picker.js -->
                             <div class="pb-effect hear-fixes" id="hear-fixes"></div>
-
-                            <div class="comb-guard-row" id="comb-guard-row" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-radius:8px;background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.07);font-size:12px;">
-                                <label style="display:flex;align-items:center;gap:7px;cursor:pointer;margin:0;color:var(--fg-1);"
-                                       title="Automatically levels periodic neural-vocoder artifacts (1–20 kHz) before mastering. Auto-bypasses (0.00 dB change) whenever a track is clean.">
-                                    <input type="checkbox" id="comb-clean-toggle" checked>
-                                    <span>Auto-clean vocoder artifacts</span>
-                                </label>
-                                <span id="comb-guard-badge" style="font-size:11px;color:var(--fg-3);white-space:nowrap;">Pre-master · auto-bypass</span>
-                            </div>
 
                             <div class="safety-removed">
                                 <div>
@@ -854,6 +898,18 @@
                                 </div>
                             </div>
 
+                            <!-- Inline AI High-End Guard (only shown on AI-flagged tracks when high-risk top-end settings are active) -->
+                            <div class="ai-treble-guard" id="ai-treble-guard" hidden role="status" aria-live="polite">
+                                <div class="atg-head">
+                                    <span class="ms atg-ico" id="atg-ico" aria-hidden="true">warning</span>
+                                    <div class="atg-copy">
+                                        <div class="atg-title" id="atg-title"></div>
+                                        <div class="atg-sub" id="atg-sub"></div>
+                                    </div>
+                                </div>
+                                <div class="atg-actions" id="atg-actions"></div>
+                            </div>
+
                             <!-- Hidden native selects kept in sync for single.js & saved settings -->
                             <select id="master-intensity" class="select" hidden>
                                 <option value="low">Low</option>
@@ -907,15 +963,25 @@
                                     <button type="button" class="cl-genre" data-lufs="-7.5" title="EDM / Club safe range: −8 to −6 LUFS">EDM <span>&minus;8 to &minus;6</span></button>
                                 </div>
                             </div>
-                            <!-- Live Loudness Health & Sub-Bass Headroom Readout -->
+                            <!-- Live Smart Loudness Advisor & Headroom Readout -->
                             <div class="lh-card" id="loudness-health" hidden role="status" aria-live="polite">
                                 <div class="lh-top">
                                     <span class="lh-badge" id="lh-badge">Punchy</span>
-                                    <span class="lh-metrics" id="lh-metrics"></span>
+                                    <span class="lh-headline" id="lh-headline">Clean headroom and punch</span>
                                 </div>
+                                <div class="lh-bar" aria-hidden="true"><i id="lh-bar-fill"></i></div>
                                 <div class="lh-note" id="lh-note"></div>
-                                <button type="button" class="btn btn-secondary btn-sm lh-sub-btn" id="lh-tighten-sub-btn" hidden
-                                        title="Add a clean 35 Hz high-pass filter in Parametric EQ to free up limiter headroom">Tighten Sub (35 Hz)</button>
+                                <div class="lh-actions" id="lh-actions">
+                                    <button type="button" class="btn btn-sm lh-act-btn lh-autofit-btn" id="lh-autofit-btn" hidden
+                                            title="Set the loudest target this exact song can reach while keeping drums punchy"></button>
+                                    <button type="button" class="btn btn-secondary btn-sm lh-act-btn lh-sub-btn" id="lh-tighten-sub-btn" hidden
+                                            title="Add a clean 35 Hz high-pass filter in 12-Band EQ to clear rumble that chokes the limiter">Cut sub-bass (&lt; 35 Hz)</button>
+                                    <button type="button" class="btn btn-ghost btn-sm lh-act-btn lh-chorus-btn" id="lh-hear-chorus-btn" hidden
+                                            title="Jump Live Preview straight to the loudest 3-second chorus so you can judge with your ears">Hear chorus</button>
+                                    <button type="button" class="btn btn-ghost btn-sm lh-act-btn lh-undo-btn" id="lh-undo-btn" hidden
+                                            title="Restore your previous loudness target and EQ">Undo</button>
+                                </div>
+                                <div class="lh-metrics" id="lh-metrics"></div>
                             </div>
                         </div>
 
@@ -1549,7 +1615,7 @@
             <section class="card det-guide" id="det-empty" aria-label="How AI Detector works">
                 <div class="det-guide-head">
                     <div>
-                        <div class="det-guide-kicker">Local Vocoder Shield</div>
+                        <div class="det-guide-kicker">AI Fingerprint Shield</div>
                         <h3 class="det-guide-heading">How this works</h3>
                     </div>
                     <div class="det-guide-trust" aria-label="Safety guarantees">
@@ -1720,6 +1786,14 @@
                                 <span class="arm-name">Removed</span>
                                 <span class="arm-sub" id="det-ab-rem-sub">Only what was taken out</span>
                             </button>
+                        </div>
+
+                        <div class="det-ab-signals" id="det-ab-signals" hidden>
+                            <div class="det-ab-sig-head">
+                                <span class="det-ab-sig-title">Hear each removed high-pitched signal</span>
+                                <span class="det-ab-sig-count" id="det-ab-sig-count"></span>
+                            </div>
+                            <div class="det-ab-sig-list" id="det-ab-sig-list" role="group" aria-label="Isolate individual removed high-pitched signals"></div>
                         </div>
 
                         <div class="det-wave-wrap" id="det-ab-wave-wrap" title="Click anywhere to seek">
@@ -1905,6 +1979,19 @@
                         <input type="text" id="settings-seeds-path" class="input" readonly value=""
                                title="Central Seed JSON archive folder">
                         <button type="button" class="btn btn-secondary browse-btn" id="settings-open-seeds-btn">Open Seeds folder</button>
+                    </div>
+                </div>
+            </div>
+            <div class="card">
+                <div class="card-head"><span class="title">Sound</span><span class="gloss">signature Shimmer sound when work finishes</span></div>
+                <div class="card-body">
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                        <label class="checkbox-row"
+                               title="Plays the signature Shimmer sonic logo when AI Sweep or Clean &amp; Master finishes. Automatically skips while audio is playing.">
+                            <input type="checkbox" id="sweep-chime-toggle" checked>
+                            <span>Play Shimmer signature sound when AI Sweep or mastering finishes <small class="pv-note">skips automatically while audio is playing</small></span>
+                        </label>
+                        <button type="button" class="btn btn-secondary btn-sm" id="test-chime-btn" title="Listen to the Shimmer signature sound">▶ Preview sound</button>
                     </div>
                 </div>
             </div>
@@ -2357,6 +2444,25 @@
                 </div>
 
                 <div class="help-card">
+                    <h4>Loudness says "Squashed" or "Loud" — what should I click?</h4>
+                    <p>When mastering is on, Zone 3 shows a live <b>Loudness Advisor</b>
+                    card under <b>Fine target</b>. It checks how hard the limiter is
+                    working on your loudest chorus and tells you why in plain words:</p>
+                    <ul>
+                        <li><b>Auto-fit (&minus;X.X LUFS):</b> Shimmer tests your actual
+                        song against the limiter and finds the loudest level that still
+                        keeps drums and vocals punchy. Click once to jump straight there.</li>
+                        <li><b>Cut sub-bass (&lt; 35 Hz):</b> Deep rumble below 35 Hz can
+                        eat headroom and make the limiter pump. Click once to add a clean
+                        35 Hz low-cut in 12-Band EQ.</li>
+                        <li><b>Hear chorus:</b> Jumps Live Preview straight to the
+                        loudest 3-second chorus so you can judge with your own ears.</li>
+                        <li><b>Undo:</b> Reverts your last one-click loudness or sub-bass
+                        change so you can compare without losing your spot.</li>
+                    </ul>
+                </div>
+
+                <div class="help-card">
                     <h4>I saved a song with the wrong title</h4>
                     <p>You do not need to run <b>Clean &amp; Master</b> again. Fix the
                     title and file name in two ways:</p>
@@ -2585,8 +2691,8 @@
 
                 <div class="help-card">
                     <h4>Before &rarr; After Cleanup Report &amp; Master tab integration</h4>
-                    <p>When a batch clean finishes, Shimmer re-scans every cleaned file and shows a verified <b>Cleanup Report</b> with average strength before &rarr; after, percent reduction, per-track drops, one-click <b>Copy report</b>, and instant <b>Listen A/B</b> (even in <i>Update in place</i> mode, comparing your archived original in <code>_originals\</code> against the updated track).</p>
-                    <p class="help-card-short"><b>In the Master tab:</b> <b>Auto-clean vocoder artifacts</b> is on by default in Zone 1 Cleanup so new masters are cleaned automatically before Tone EQ and limiting, with a live <b>AI Vocoder Shield</b> visualizer in the export modal. Clean tracks bypass automatically.</p>
+                    <p>When a batch clean finishes, Shimmer re-scans every cleaned file and shows a verified <b>Cleanup Report</b> with average strength before &rarr; after, percent reduction, per-track drops, one-click <b>Copy report</b>, and instant <b>Listen A/B</b> (even in <i>Update in place</i> mode, comparing your archived original in <code>_originals\</code> against the updated track). Inside <b>Listen A/B</b>, click any high-pitched signal chip (like <code>14.2 kHz</code> or <code>6.45 kHz</code>) to solo that one removed tone by itself alongside <b>Original</b> and <b>Cleaned</b>.</p>
+                    <p class="help-card-short"><b>In the Master tab:</b> <b>AI Fingerprint Shield</b> is on by default at the top of Zone 1 Cleanup so hidden AI fingerprints (neural-vocoder comb lines and whistles) are removed automatically before Tone EQ and limiting, with a live visualizer and verified receipt in the export modal. On AI tracks, Shimmer also guards stereo highs above 4&nbsp;kHz automatically and warns you (with a 1-click <b>Safe Air</b> button) if Bright tilt or high EQ boosts could bring back sharp high-pitched edge. Clean tracks bypass with 0.00&nbsp;dB change.</p>
                 </div>
             </section>
 
@@ -2930,9 +3036,13 @@
             <div class="pm-comb-viz" id="pm-comb-viz" hidden>
                 <div class="pm-comb-head">
                     <div class="pm-comb-title-wrap">
-                        <span class="pm-comb-dot" aria-hidden="true"></span>
-                        <span class="pm-comb-title">AI Vocoder Shield</span>
-                        <span class="pm-comb-meta" id="pm-comb-meta"></span>
+                        <span class="pm-shield-emblem" aria-hidden="true">
+                            <span class="ms pm-comb-ico" id="pm-comb-ico">gpp_maybe</span>
+                        </span>
+                        <div class="pm-comb-brand-col">
+                            <span class="pm-comb-title">AI Fingerprint Shield</span>
+                            <span class="pm-comb-meta" id="pm-comb-meta"></span>
+                        </div>
                     </div>
                     <span class="pm-comb-badge" id="pm-comb-badge">Armed</span>
                 </div>
@@ -2964,6 +3074,23 @@
         <div class="pm-download" id="process-modal-download" hidden>
             <div class="pm-dl-title" id="process-modal-dl-title">Your file is ready</div>
             <div class="pm-dl-sub" id="process-modal-dl-sub" aria-live="polite"></div>
+            <!-- AI Fingerprint Shield Verified Protection Receipt -->
+            <div class="pm-shield-receipt" id="pm-shield-receipt" hidden>
+                <div class="pmsr-top">
+                    <div class="pmsr-left">
+                        <span class="pm-shield-emblem is-lg" aria-hidden="true">
+                            <span class="ms pmsr-ico" id="pmsr-ico">verified_user</span>
+                        </span>
+                        <div>
+                            <div class="pmsr-title" id="pmsr-title">AI Fingerprint Shield · Verified Clean</div>
+                            <div class="pmsr-score" id="pmsr-score"></div>
+                        </div>
+                    </div>
+                    <span class="pmsr-badge" id="pmsr-badge">PROTECTED</span>
+                </div>
+                <div class="pmsr-detail" id="pmsr-detail"></div>
+                <div class="pmsr-chips" id="pmsr-chips" hidden></div>
+            </div>
             <!-- Over the size limit: the formats that fit (size-limit.js). -->
             <div class="sl-dl-block" id="process-modal-dl-extra" hidden></div>
             <div class="pm-dl-actions">
@@ -3006,6 +3133,71 @@
 </aside>
 
 
+<div id="shimmer-err-host" class="sh-err-host" role="alert" aria-live="assertive"></div>
+<script>
+(function () {
+    window.__shimmerEarlyErrors = [];
+    function showBootCard(raw, loc) {
+        if (typeof window.__shimmerReportError === 'function') return;
+        var host = document.getElementById('shimmer-err-host');
+        if (!host) return;
+        var card = document.createElement('div');
+        card.className = 'sh-err-card is-error sh-err-boot-fallback';
+        var top = document.createElement('div');
+        top.className = 'sh-err-top';
+        var ico = document.createElement('span');
+        ico.className = 'ms sh-err-ico';
+        ico.textContent = 'error';
+        var body = document.createElement('div');
+        body.className = 'sh-err-body';
+        var t = document.createElement('div');
+        t.className = 'sh-err-title';
+        t.textContent = 'A screen error stopped part of Shimmer';
+        var p = document.createElement('div');
+        p.className = 'sh-err-plain';
+        p.textContent = 'Try reloading the page. If it keeps happening, click Copy details to share with support or your AI assistant.';
+        body.appendChild(t); body.appendChild(p);
+        var x = document.createElement('button');
+        x.type = 'button'; x.className = 'sh-err-close'; x.textContent = '×';
+        x.onclick = function () { card.remove(); };
+        top.appendChild(ico); top.appendChild(body); top.appendChild(x);
+        var acts = document.createElement('div');
+        acts.className = 'sh-err-actions';
+        var rel = document.createElement('button');
+        rel.type = 'button'; rel.className = 'sh-err-act'; rel.textContent = 'Reload page';
+        rel.onclick = function () { window.location.reload(); };
+        acts.appendChild(rel);
+        var tw = document.createElement('div'); tw.className = 'sh-err-tech-wrap';
+        var tb = document.createElement('div'); tb.className = 'sh-err-tech-bar';
+        var tog = document.createElement('button'); tog.type = 'button'; tog.className = 'sh-err-link';
+        tog.textContent = '▸ Technical details';
+        var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'sh-err-copy';
+        cp.textContent = 'Copy details';
+        var pre = document.createElement('pre'); pre.className = 'sh-err-pre'; pre.hidden = true;
+        var detail = '[JS_BOOT] ' + raw + (loc ? '\nLocation: ' + loc : '');
+        pre.textContent = detail;
+        tog.onclick = function () {
+            pre.hidden = !pre.hidden;
+            tog.textContent = pre.hidden ? '▸ Technical details' : '▾ Hide technical details';
+        };
+        cp.onclick = function () {
+            if (navigator.clipboard) navigator.clipboard.writeText(detail).then(function () { cp.textContent = 'Copied ✓'; });
+        };
+        tb.appendChild(tog); tb.appendChild(cp);
+        tw.appendChild(tb); tw.appendChild(pre);
+        card.appendChild(top); card.appendChild(acts); card.appendChild(tw);
+        host.appendChild(card);
+    }
+    window.addEventListener('error', function (ev) {
+        if (typeof window.__shimmerReportError === 'function') return;
+        var raw = (ev && (ev.message || (ev.error && ev.error.message))) || 'Script load error';
+        var file = (ev && ev.filename) ? String(ev.filename).replace(/^https?:\/\/[^/]+/, '') : '';
+        var loc = file ? (file + (ev.lineno ? ':' + ev.lineno : '') + (ev.colno ? ':' + ev.colno : '')) : '';
+        window.__shimmerEarlyErrors.push({ error: ev && ev.error, message: raw, context: { where: 'App Startup', filename: file, lineno: ev && ev.lineno, colno: ev && ev.colno } });
+        showBootCard(raw, loc);
+    });
+})();
+</script>
 <script type="module" src="/static/js/main.js"></script>
 </body>
 </html>

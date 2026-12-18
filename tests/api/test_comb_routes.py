@@ -115,6 +115,16 @@ def test_comb_audition_builds_synced_orig_clean_and_removed_wavs(tmp_path):
         assert ar.status_code == 200
         assert ar.content[:4] == b"RIFF" and len(ar.content) > 1000
 
+    # Per-signal isolated audition streams are listed and playable individually
+    sigs = d.get("signals") or []
+    assert len(sigs) >= 1
+    first = sigs[0]
+    assert first["hz"] >= 2000.0 and first["url"].endswith("/signal/0")
+    sr_resp = client.get(first["url"])
+    assert sr_resp.status_code == 200
+    assert sr_resp.content[:4] == b"RIFF" and len(sr_resp.content) > 1000
+    assert "x-shimmer-pregain-db" in {k.lower() for k in sr_resp.headers.keys()}
+
 
 def test_comb_scan_folder_subfolder_filter_matches_distribute_and_skips_backups(tmp_path):
     t1_dist = tmp_path / "01 - Track A" / "distribute"
@@ -206,3 +216,47 @@ def test_comb_clean_only_sibling_cleaned_writes_beside_original(tmp_path):
     assert sibling.is_file()
     assert combed_wav.read_bytes() == orig_bytes
     assert not (dist / "_Shimmer_Seeds").exists()
+
+
+def test_session_comb_signal_isolates_each_frequency_independently(tmp_path):
+    """Clicking two different Spectrogram tags on an uploaded Master session
+    returns genuinely distinct isolated frequencies (>= 25 dB separation)."""
+    import io
+    import soundfile as sf
+
+    combed_wav = tmp_path / "combed.wav"
+    _write_wav(combed_wav, combed=True)
+    client = TestClient(app)
+
+    with open(combed_wav, "rb") as f:
+        up = client.post("/api/upload", files={"file": ("combed.wav", f, "audio/wav")})
+    assert up.status_code == 200
+    body = up.json()
+    sid = body["session_id"]
+    sigs = (body.get("comb") or {}).get("signals") or []
+    assert len(sigs) >= 2
+
+    # Pick two well-separated signals
+    s0 = sigs[0]
+    s1 = next((s for s in sigs[1:] if abs(float(s["hz"]) - float(s0["hz"])) >= 300.0), sigs[1])
+
+    r0 = client.get(f"/api/session/{sid}/comb-signal/{s0['index']}?start_s=0&dur_s=8")
+    r1 = client.get(f"/api/session/{sid}/comb-signal/{s1['index']}?start_s=0&dur_s=8")
+    assert r0.status_code == 200 and r1.status_code == 200
+    assert r0.content != r1.content
+
+    x0, sr0 = sf.read(io.BytesIO(r0.content), dtype="float64", always_2d=True)
+    x1, sr1 = sf.read(io.BytesIO(r1.content), dtype="float64", always_2d=True)
+    assert sr0 == sr1
+
+    def _band_power(arr, sr, hz):
+        freqs = np.fft.rfftfreq(arr.shape[0], 1.0 / sr)
+        spec = np.abs(np.fft.rfft(arr.mean(axis=1))) ** 2
+        m = (freqs >= hz - 35.0) & (freqs <= hz + 35.0)
+        return float(np.sum(spec[m])) + 1e-20
+
+    f0, f1 = float(s0["hz"]), float(s1["hz"])
+    sep0_db = 10.0 * np.log10(_band_power(x0, sr0, f0) / _band_power(x0, sr0, f1))
+    sep1_db = 10.0 * np.log10(_band_power(x1, sr1, f1) / _band_power(x1, sr1, f0))
+    assert sep0_db >= 25.0, f"Signal 0 ({f0} Hz) bled into {f1} Hz: {sep0_db:.1f} dB"
+    assert sep1_db >= 25.0, f"Signal 1 ({f1} Hz) bled into {f0} Hz: {sep1_db:.1f} dB"

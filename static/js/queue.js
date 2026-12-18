@@ -82,7 +82,12 @@ export function normalizeTrackRecipe(raw) {
         trim_silence: typeof r.trim_silence === 'boolean' ? r.trim_silence : false,
     };
     if (r.eq && typeof r.eq === 'object') out.eq = r.eq;
-    if (r.trim && typeof r.trim === 'object') out.trim = r.trim;
+    if (r.trim && typeof r.trim === 'object') out.trim = { ...r.trim };
+    if (r.tags && typeof r.tags === 'object') out.tags = { ...r.tags };
+    if (Array.isArray(r.disabled_notches) && r.disabled_notches.length) {
+        out.disabled_notches = r.disabled_notches.map(Number).filter(Number.isFinite);
+    }
+    if (typeof r.comb_clean === 'boolean') out.comb_clean = r.comb_clean;
     if (typeof r.tone_family === 'string' && r.tone_family) out.tone_family = r.tone_family;
     return out;
 }

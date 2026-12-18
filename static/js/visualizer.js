@@ -16,10 +16,13 @@ const EQ_TYPE_MAP = {
     notch: 'notch',
 };
 
-// Audition boost for the Removed track during preview (≈5x). Applied as
-// a client-side gain, capped against the slice's own peak so it never
-// clips the output.
-const REMOVED_BOOST_DB = 14;
+// Audition boost for the Removed track during monitoring (up to +24 dB,
+// ~16x). Applied purely as a client-side playback gain (never baked into
+// exported files) and strictly peak-capped against the buffer's own peak
+// at 0.95 (-0.45 dBFS) so surgical AI Fingerprint Shield removals are
+// clearly audible while louder broadband removals never clip.
+const REMOVED_BOOST_DB = 24;
+const REMOVED_FALLBACK_BOOST_DB = 14;
 
 // ── Live analyzer calibration ───────────────────────────────────────
 // AnalyserNode magnitudes are Blackman-windowed and scaled by 1/N, so a
@@ -201,9 +204,9 @@ function computePeaks(buffer, width) {
 function computeSpectrogram(buffer, widthPx, heightPx) {
     const data = displayData(buffer);
     const sr = buffer.sampleRate;
-    const nFft = 1024;
+    const nFft = 2048;
     const bins = nFft / 2;
-    const targetCols = Math.min(1600, Math.max(200, widthPx));
+    const targetCols = Math.min(1100, Math.max(200, widthPx));
     const hop = Math.max(256, Math.floor((data.length - nFft) / targetCols));
     const cols = Math.max(1, Math.floor((data.length - nFft) / hop));
     const rows = Math.min(320, heightPx);
@@ -294,6 +297,7 @@ export function createUnifiedPlayer({
     onNeedStreamChunk = null,    // (t) => ..., user sought to unbuffered spot in Full Song mode
     onSeekOutsideLoop = null,    // (t) => ..., user clicked outside loop box in 10/20/30 s mode
     onBufferChange = null,       // (ranges, dur) => ..., buffered segments changed
+    onInspectAiSignal = null,    // (sig) => ..., user clicked a Spectrogram AI signal tag
 }) {
     const state = {
         active: 'original',
@@ -313,6 +317,15 @@ export function createUnifiedPlayer({
     const baseLayer = document.createElement('canvas');
     let baseValid = false;
     let specData = null;            // {canvas, yOfFreq} for current base
+    const aiSig = {
+        detected: false,
+        shieldOn: true,
+        visible: true,
+        list: [],                   // [{ hz, label, excess_db, channel, kind_label, index }]
+        hoverIdx: -1,
+        soloIdx: -1,
+        hitBoxes: [],               // [{ x, y, w, h, lineY, idx, sig }]
+    };
     let audioCtx = null;
     let analyser = null;
     let meterIn = null;             // everything audible fans out from here
@@ -327,6 +340,7 @@ export function createUnifiedPlayer({
     // Ghost traces: smoothed display-dB spectrum per track, so the other
     // A/B track can be drawn behind the live one.
     const ghost = { original: null, processed: null, removed: null };
+    let fullRemovedBoostDb = REMOVED_FALLBACK_BOOST_DB;
     const sourceNodes = new WeakMap();  // <audio> -> MediaElementSourceNode
     const elementGains = new WeakMap(); // <audio> -> GainNode (level control)
 
@@ -616,7 +630,7 @@ export function createUnifiedPlayer({
     function trackGainDb(key) {
         if (key === 'removed') {
             if (state.stream) return stream.removedBoostDb;
-            return state.preview ? prev.removedBoostDb : REMOVED_BOOST_DB;
+            return state.preview ? prev.removedBoostDb : fullRemovedBoostDb;
         }
         return state.matchEnabled ? (state.gainDb[key] || 0) : 0;
     }
@@ -1016,8 +1030,7 @@ export function createUnifiedPlayer({
         stream.chunks.sort((a, b) => a.startS - b.startS);
 
         if (removedBuf) {
-            const peak = Math.max(bufferPeak(removedBuf), 1e-6);
-            const safeBoost = Math.min(REMOVED_BOOST_DB, 20 * Math.log10(0.98 / peak));
+            const safeBoost = safeRemovedBoostDb(removedBuf);
             stream.removedBoostDb = Math.min(stream.removedBoostDb, safeBoost);
         }
 
@@ -1098,6 +1111,7 @@ export function createUnifiedPlayer({
     }
 
     async function play() {
+        document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'main' } }));
         // Always unlock Web Audio synchronously inside the user's Play gesture
         // so later stream handoffs (from <audio> -> Web Audio) never stall silent!
         const ctx = ensureCtx();
@@ -1153,6 +1167,11 @@ export function createUnifiedPlayer({
     function toggle() {
         if (isPlaying()) pause(); else play();
     }
+
+    document.addEventListener('shimmer:audio-play', (e) => {
+        if (e.detail && e.detail.source === 'main') return;
+        if (isPlaying()) pause();
+    });
 
     function setTrack(key) {
         if (!TRACK_KEYS.includes(key)) return;
@@ -1235,6 +1254,10 @@ export function createUnifiedPlayer({
             const ctx = ensureCtx();
             const buf = await ctx.decodeAudioData(ab);
             buffers.set(key, buf);
+            if (key === 'removed') {
+                fullRemovedBoostDb = safeRemovedBoostDb(buf);
+                applyVolume();
+            }
             if (key === state.active || state.preview || state.stream) {
                 invalidateBase();
                 drawFrame();
@@ -1256,7 +1279,13 @@ export function createUnifiedPlayer({
         // New audio: forget the ghost spectrum for it (and, for a new
         // upload, for every track).
         ghost[key] = null;
-        if (key === 'original') { ghost.processed = null; ghost.removed = null; }
+        if (key === 'original') {
+            ghost.processed = null;
+            ghost.removed = null;
+            fullRemovedBoostDb = REMOVED_FALLBACK_BOOST_DB;
+        } else if (key === 'removed') {
+            fullRemovedBoostDb = REMOVED_FALLBACK_BOOST_DB;
+        }
         if (!url) {
             el.removeAttribute('src');
             el.load();
@@ -1293,6 +1322,11 @@ export function createUnifiedPlayer({
             }
         }
         return peak;
+    }
+
+    function safeRemovedBoostDb(buf) {
+        const peak = Math.max(bufferPeak(buf), 1e-6);
+        return Math.max(0, Math.min(REMOVED_BOOST_DB, 20 * Math.log10(0.95 / peak)));
     }
 
     // Preview render arrived: install decoded slice buffers for the
@@ -1333,11 +1367,9 @@ export function createUnifiedPlayer({
         // Cap the removed audition boost against the slice's own peak
         // so the boost can never clip the output.
         if (removedBuf) {
-            const peak = Math.max(bufferPeak(removedBuf), 1e-6);
-            prev.removedBoostDb = Math.min(
-                REMOVED_BOOST_DB, 20 * Math.log10(0.98 / peak));
+            prev.removedBoostDb = safeRemovedBoostDb(removedBuf);
         } else {
-            prev.removedBoostDb = REMOVED_BOOST_DB;
+            prev.removedBoostDb = REMOVED_FALLBACK_BOOST_DB;
         }
 
         updateTabs();
@@ -1552,6 +1584,13 @@ export function createUnifiedPlayer({
             }
         }
 
+        // Spectrogram left-edge frequency ruler + AI Fingerprint Shield signal lines
+        if (specData && (state.mode === 'spectrogram' || state.mode === 'overlay')) {
+            drawSpecOverlays(ctx, w, h);
+        } else {
+            aiSig.hitBoxes = [];
+        }
+
         // Playhead
         if (dur > 0) {
             const px = (getTime() / dur) * w;
@@ -1563,6 +1602,156 @@ export function createUnifiedPlayer({
             ctx.stroke();
         }
         updateTimeLabel();
+    }
+
+    function drawRoundRect(ctx, x, y, rw, rh, rad) {
+        const r = Math.min(rad, rw / 2, rh / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + r, y);
+        ctx.arcTo(x + rw, y, x + rw, y + rh, r);
+        ctx.arcTo(x + rw, y + rh, x, y + rh, r);
+        ctx.arcTo(x, y + rh, x, y, r);
+        ctx.arcTo(x, y, x + rw, y, r);
+        ctx.closePath();
+    }
+
+    function drawSpecOverlays(ctx, w, h) {
+        const dpr = window.devicePixelRatio || 1;
+        aiSig.hitBoxes = [];
+
+        // 1. Subtle left-edge log-frequency ruler (20k, 10k, 5k, 2k, 1k, 200)
+        ctx.save();
+        ctx.font = `600 ${Math.round(9.5 * dpr)}px var(--font-mono, monospace)`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        for (const [hz, txt] of [[16000, '16k'], [10000, '10k'], [5000, '5k'], [2000, '2k'], [1000, '1k'], [250, '250']]) {
+            const y = specData.yOfFreq(hz) * h;
+            if (y < 10 * dpr || y > h - 8 * dpr) continue;
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.48)';
+            ctx.fillRect(3 * dpr, y - 6 * dpr, 26 * dpr, 12 * dpr);
+            ctx.fillStyle = 'rgba(226, 232, 240, 0.72)';
+            ctx.fillText(txt, 5 * dpr, y);
+        }
+        ctx.restore();
+
+        // 2. AI Fingerprint Shield high-pitched signal laser lines + right-edge tags
+        if (!aiSig.detected || !aiSig.visible || !aiSig.list.length) return;
+
+        const isClearedView = state.active === 'processed' && aiSig.shieldOn;
+        const isRemovedView = state.active === 'removed';
+        const shown = aiSig.list.slice(0, 10).map((sig, idx) => ({
+            sig,
+            idx,
+            lineY: specData.yOfFreq(Number(sig.hz) || 4000) * h,
+        })).filter((it) => it.lineY >= 4 * dpr && it.lineY <= h - 4 * dpr);
+
+        // Sort top-to-bottom (highest Hz first) for clean tag stacking
+        shown.sort((a, b) => a.lineY - b.lineY);
+        const pillH = Math.round(16 * dpr);
+        const minGap = pillH + Math.round(3 * dpr);
+        let prevY = 4 * dpr;
+        for (const it of shown) {
+            let py = Math.max(prevY, it.lineY - pillH / 2);
+            if (py + pillH > h - 4 * dpr) py = h - 4 * dpr - pillH;
+            it.pillY = py;
+            prevY = py + minGap;
+        }
+        // Bottom-up push in case several clustered near bottom
+        for (let i = shown.length - 2; i >= 0; i -= 1) {
+            if (shown[i].pillY + minGap > shown[i + 1].pillY) {
+                shown[i].pillY = Math.max(4 * dpr, shown[i + 1].pillY - minGap);
+            }
+        }
+
+        ctx.save();
+        ctx.font = `700 ${Math.round(10 * dpr)}px var(--font-mono, monospace)`;
+        ctx.textBaseline = 'middle';
+
+        for (const it of shown) {
+            const isSolo = aiSig.soloIdx === it.idx;
+            const isHover = aiSig.hoverIdx === it.idx || isSolo;
+            const s = it.sig;
+            const tagText = isSolo
+                ? `🔊 ${s.label} · solo`
+                : isClearedView
+                    ? `✓ ${s.label}`
+                    : isRemovedView
+                        ? `${s.label} · solo`
+                        : `${s.label} +${Number(s.excess_db || 0).toFixed(0)}dB`;
+
+            const textW = ctx.measureText(tagText).width;
+            const padX = Math.round(7 * dpr);
+            const pillW = Math.ceil(textW + padX * 2);
+            const pillX = w - pillW - Math.round(6 * dpr);
+            const pillCy = it.pillY + pillH / 2;
+
+            // Horizontal frequency guide line across spectrogram
+            const lineRgb = isSolo
+                ? '56, 189, 248'
+                : isClearedView
+                    ? '52, 211, 153'
+                    : (isRemovedView ? '56, 189, 248' : '248, 113, 113');
+            ctx.strokeStyle = `rgba(${lineRgb}, ${isSolo ? 0.98 : isHover ? 0.92 : (isClearedView ? 0.34 : 0.44)})`;
+            ctx.lineWidth = (isSolo ? 2.2 : isHover ? 1.8 : 1.0) * dpr;
+            ctx.setLineDash((isHover || isSolo) ? [] : [5 * dpr, 4 * dpr]);
+            ctx.beginPath();
+            ctx.moveTo(32 * dpr, it.lineY);
+            ctx.lineTo(pillX - 6 * dpr, it.lineY);
+            if (Math.abs(pillCy - it.lineY) > 1) {
+                ctx.lineTo(pillX, pillCy);
+            } else {
+                ctx.lineTo(pillX, it.lineY);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            // Right-edge frosted tag pill
+            drawRoundRect(ctx, pillX, it.pillY, pillW, pillH, 5 * dpr);
+            ctx.fillStyle = isSolo
+                ? 'rgba(56, 189, 248, 0.32)'
+                : isHover
+                    ? `rgba(${lineRgb}, 0.28)`
+                    : 'rgba(10, 14, 22, 0.84)';
+            ctx.fill();
+            ctx.strokeStyle = `rgba(${lineRgb}, ${isSolo ? 1.0 : isHover ? 0.95 : 0.58})`;
+            ctx.lineWidth = (isSolo ? 1.4 : 1) * dpr;
+            ctx.stroke();
+
+            ctx.fillStyle = isSolo ? '#ffffff' : (isClearedView ? '#a7f3d0' : (isRemovedView ? '#bae6fd' : '#fecaca'));
+            ctx.textAlign = 'left';
+            ctx.fillText(tagText, pillX + padX, pillCy + 0.5 * dpr);
+
+            aiSig.hitBoxes.push({
+                x: pillX, y: it.pillY, w: pillW, h: pillH,
+                lineY: it.lineY, idx: it.idx, sig: s,
+            });
+        }
+
+        // Hover detail banner right above the hovered signal line
+        const hov = shown.find((it) => it.idx === aiSig.hoverIdx);
+        if (hov) {
+            const s = hov.sig;
+            const status = isClearedView
+                ? '✓ Cleared by AI Fingerprint Shield'
+                : `+${Number(s.excess_db || 0).toFixed(1)} dB · ${s.channel || 'Mid+Side'} · ${s.kind_label || 'AI signal'}`;
+            const hint = onInspectAiSignal ? ' · Click tag to solo' : '';
+            const tip = `${s.label} — ${status}${hint}`;
+            ctx.font = `600 ${Math.round(10.5 * dpr)}px var(--font-sans, Inter, sans-serif)`;
+            const tw = ctx.measureText(tip).width + 16 * dpr;
+            const th = 20 * dpr;
+            const tx = Math.max(36 * dpr, Math.min(w - tw - 120 * dpr, w * 0.42 - tw / 2));
+            const ty = hov.lineY > th + 10 * dpr ? hov.lineY - th - 5 * dpr : hov.lineY + 6 * dpr;
+            drawRoundRect(ctx, tx, ty, tw, th, 6 * dpr);
+            ctx.fillStyle = 'rgba(10, 14, 24, 0.92)';
+            ctx.fill();
+            ctx.strokeStyle = isClearedView ? 'rgba(52, 211, 153, 0.7)' : 'rgba(248, 113, 113, 0.75)';
+            ctx.lineWidth = 1 * dpr;
+            ctx.stroke();
+            ctx.fillStyle = '#f8fafc';
+            ctx.textAlign = 'left';
+            ctx.fillText(tip, tx + 8 * dpr, ty + th / 2 + 0.5 * dpr);
+        }
+        ctx.restore();
     }
 
     // ── Live meters ─────────────────────────────────────────────────
@@ -1854,7 +2043,56 @@ export function createUnifiedPlayer({
         el.addEventListener('loadedmetadata', () => { updateTimeLabel(); });
     }
 
+    function hitTestAiTag(clientX, clientY) {
+        if (!aiSig.hitBoxes.length) return null;
+        const rect = canvas.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        const x = (clientX - rect.left) * dpr;
+        const y = (clientY - rect.top) * dpr;
+        // Direct hit on right-edge pill tag
+        for (const box of aiSig.hitBoxes) {
+            if (x >= box.x - 4 * dpr && x <= box.x + box.w + 4 * dpr
+                && y >= box.y - 2 * dpr && y <= box.y + box.h + 2 * dpr) {
+                return { box, onTag: true };
+            }
+        }
+        // Soft hover near a horizontal line (only for highlighting, never blocks seek)
+        let nearest = null;
+        let bestD = 7 * dpr;
+        for (const box of aiSig.hitBoxes) {
+            const d = Math.abs(y - box.lineY);
+            if (d < bestD) { bestD = d; nearest = box; }
+        }
+        return nearest ? { box: nearest, onTag: false } : null;
+    }
+
+    canvas.addEventListener('mousemove', (ev) => {
+        if (!specData || !aiSig.detected || !aiSig.visible) return;
+        const hit = hitTestAiTag(ev.clientX, ev.clientY);
+        const nextIdx = hit ? hit.box.idx : -1;
+        canvas.style.cursor = (hit && hit.onTag && onInspectAiSignal) ? 'pointer' : '';
+        if (nextIdx !== aiSig.hoverIdx) {
+            aiSig.hoverIdx = nextIdx;
+            drawFrame();
+        }
+    });
+
+    canvas.addEventListener('mouseleave', () => {
+        canvas.style.cursor = '';
+        if (aiSig.hoverIdx !== -1) {
+            aiSig.hoverIdx = -1;
+            drawFrame();
+        }
+    });
+
     canvas.addEventListener('click', (ev) => {
+        if (specData && aiSig.detected && aiSig.visible) {
+            const hit = hitTestAiTag(ev.clientX, ev.clientY);
+            if (hit && hit.onTag && onInspectAiSignal) {
+                onInspectAiSignal(hit.box.sig);
+                return;
+            }
+        }
         const rect = canvas.getBoundingClientRect();
         const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
         const dur = totalDuration();
@@ -1977,6 +2215,25 @@ export function createUnifiedPlayer({
             drawFrame();
         },
         setTargetLufs(v) { state.targetLufs = v; },
+        setAiSignals({ detected = false, shieldOn = true, signals = [] } = {}) {
+            aiSig.detected = !!detected;
+            aiSig.shieldOn = !!shieldOn;
+            aiSig.list = Array.isArray(signals) ? signals : [];
+            aiSig.hoverIdx = -1;
+            aiSig.soloIdx = -1;
+            drawFrame();
+        },
+        setActiveSoloIdx(idx) {
+            aiSig.soloIdx = (typeof idx === 'number' && idx >= 0) ? idx : -1;
+            drawFrame();
+        },
+        setShowAiSignals(on) {
+            aiSig.visible = !!on;
+            aiSig.hoverIdx = -1;
+            drawFrame();
+        },
+        getShowAiSignals: () => aiSig.visible,
+        getMode: () => state.mode,
         setLoudnessMatch(enabled, gainDbByKey = {}) {
             state.matchEnabled = !!enabled;
             Object.assign(state.gainDb, gainDbByKey);

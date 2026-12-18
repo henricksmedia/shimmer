@@ -307,7 +307,7 @@ def _recipe_summary(s: core.Settings, active_eq: int, has_trim: bool,
         parts.append(f"{active_eq} EQ band{'s' if active_eq != 1 else ''}")
     fix_bits = []
     if comb_ran:
-        fix_bits.append("Vocoder Shield")
+        fix_bits.append("AI Fingerprint Shield")
     for k, v in s.fixes.items():
         if float(v) > 0:
             try:
@@ -330,7 +330,8 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
                   tone_family: str = "neutral",
                   fixes_report: Optional[Dict[str, Any]] = None,
                   metrics_summary: Optional[Dict[str, Any]] = None,
-                  tags_written: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+                  tags_written: Optional[Dict[str, str]] = None,
+                  disabled_notches: Optional[List[float]] = None) -> Dict[str, Any]:
     active_eq = sum(1 for b in s.eq_bands if b.enabled) if s.eq_enabled else 0
     has_trim = (float(trim_in_s or 0.0) > 0 or trim_out_s is not None
                 or float(fade_in_s or 0.0) > 0 or float(fade_out_s or 0.0) > 0)
@@ -403,6 +404,7 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
             "fade_out_shape": str(fade_out_shape or "scurve"),
             "fade_in_tension": round(float(fade_in_tension or 0.0), 3),
             "fade_out_tension": round(float(fade_out_tension or 0.0), 3),
+            "edges_reviewed": True,
         },
         "tone_family": str(tone_family or "neutral"),
         "output_format": s.format,
@@ -410,6 +412,7 @@ def _build_recipe(seed: str, source_name: str, output_name: str, s: core.Setting
         "trim_silence": bool(s.trim_silence),
         "metrics": dict(metrics_summary or {}),
         "tags": clean_tags,
+        "disabled_notches": [round(float(h), 1) for h in (disabled_notches or []) if np.isfinite(float(h))],
     })
 
 
@@ -447,7 +450,8 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
                 fade_in_shape: str = "smooth", fade_out_shape: str = "scurve",
                 fade_in_tension: float = 0.0, fade_out_tension: float = 0.0,
                 source_digest: str = "", source_name: str = "",
-                tone_family: str = "neutral") -> None:
+                tone_family: str = "neutral",
+                disabled_notches: Optional[List[float]] = None) -> None:
     """The worker: runs in a thread. Every stage checks for cancel.
     `reference`: a reference track the tone moves toward, or None.
     `fade_in_s`, `fade_out_s`: the Trim card's fades, 0 for none."""
@@ -609,6 +613,7 @@ def _run_export(job: jobs_mod.Job, source_path: str, s: core.Settings,
             fixes_report=rendered.report.get("fixes", {}),
             metrics_summary=metrics_sum,
             tags_written=tag_report.get("tags") if tag_report.get("written") else None,
+            disabled_notches=disabled_notches,
         )
         projects_store.save_recipe(seed, recipe, source_digest=digest)
         if saved.get("enabled") and not saved.get("error") and saved.get("folder"):
@@ -785,12 +790,14 @@ async def process(background: BackgroundTasks,
     job.original_path = source_path
     src_digest = sess.digest if sess is not None else ""
     tone_family = str(p.get("tone_family") or "neutral")
+    raw_disabled = (p.get("repair") or {}).get("disabled_notches") if isinstance(p.get("repair"), dict) else None
+    disabled_notches = [float(h) for h in raw_disabled if isinstance(h, (int, float))] if isinstance(raw_disabled, list) else None
     asyncio.create_task(_run_export_async(
         job, source_path, s, explicit_notches(p, 48000 if sess is None else sess.sr),
         trim_in_s, trim_out_s, p.get("tags") if isinstance(p.get("tags"), dict) else None,
         folder, reference_for(p, sess), fade_in_s, fade_out_s,
         fade_in_shape, fade_out_shape, fade_in_tension, fade_out_tension,
-        src_digest, name, tone_family))
+        src_digest, name, tone_family, disabled_notches))
     jobs_mod.JOB_STORE.sweep()
     return JSONResponse({"job_id": job.id, "seed": job.id[:8].lower()})
 

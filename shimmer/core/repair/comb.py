@@ -25,6 +25,7 @@ from scipy import signal
 from scipy.ndimage import median_filter
 
 from ..analyze.comb import (
+    MAX_TOOTH_FWHM_HZ,
     CombAnalysis,
     CombTooth,
     _analysis_nfft,
@@ -36,10 +37,72 @@ from ..analyze.comb import (
 # immediate +/- 3-8 Hz flanking troughs, and +/- 9 Hz modulation sidebands.
 TOOTH_HALF_BW_HZ = 16.0
 SUBGRID_HALF_BW_HZ = 10.0
+CLOCK_HALF_BW_HZ = 8.0
+MODULATED_MAX_HALF_BW_HZ = 28.0
 MAX_CUT_DB = 18.0
-MAX_BOOST_DB = 2.5              # gentle flanking-trough leveling cap
+MAX_BOOST_DB = 2.5              # gentle flanking-trough leveling cap (primary teeth only)
 _KAISER_BETA = 3.5
 _PRECOMP_ITERS = 3
+
+
+def tooth_half_bw_hz(t: CombTooth) -> float:
+    """Window half-bandwidth (Hz) used by both FIR design and single-signal audition."""
+    if t.tooth_kind == "clock":
+        return CLOCK_HALF_BW_HZ
+    if t.tooth_kind == "whistle":
+        return max(12.0, min(26.0, 1.45 * t.fwhm_hz))
+    if t.tooth_kind == "modulated" or t.fwhm_hz > MAX_TOOTH_FWHM_HZ:
+        return max(TOOTH_HALF_BW_HZ, min(MODULATED_MAX_HALF_BW_HZ, 1.55 * t.fwhm_hz))
+    if t.is_subgrid or t.tooth_kind == "subgrid":
+        return SUBGRID_HALF_BW_HZ
+    return TOOTH_HALF_BW_HZ
+
+
+def _channel_spectra_with_q85(
+    sig: np.ndarray,
+    sr: int,
+    n_fft: int,
+    teeth: Sequence[CombTooth],
+    max_scan_s: float = 300.0,
+) -> Tuple[np.ndarray, np.ndarray, Dict[int, float]]:
+    """Compute whole-song mean excess `ex` PLUS per-tooth 85th-percentile peak
+    excess `q85_by_bin` so verified high-pitched whistles are cut deeply enough
+    to stay silent in quiet verses and outros (not just loud choruses)."""
+    n_cap = min(sig.shape[0], int(max_scan_s * sr))
+    s = np.ascontiguousarray(sig[:n_cap], dtype=np.float32)
+    hop = n_fft // 2
+    f, _, Z = signal.stft(s, fs=sr, window="hann", nperseg=n_fft,
+                          noverlap=n_fft - hop, boundary=None, padded=False)
+    mag = np.abs(Z).astype(np.float64)
+    if mag.shape[1] == 0:
+        return f, np.zeros_like(f, dtype=np.float64), {}
+    fe = np.mean(mag ** 2, axis=0)
+    peak_fe = float(np.max(fe))
+    if peak_fe <= 1e-20:
+        return f, np.zeros_like(f, dtype=np.float64), {}
+    act = fe > peak_fe * 1e-5
+    if int(act.sum()) < 4:
+        act = np.ones_like(act, dtype=bool)
+    log_m = 20.0 * np.log10(mag[:, act] + 1e-10)
+    S_all = np.mean(log_m, axis=1)
+    bin_hz = float(f[1] - f[0])
+    med_bins = max(15, int(round(100.0 / bin_hz)) | 1)
+    ex_all = S_all - median_filter(S_all, size=med_bins, mode="nearest")
+
+    # Measure per-frame 85th-percentile excess ONLY at verified tooth center bins
+    half_med = med_bins // 2
+    q85_map: Dict[int, float] = {}
+    for t in teeth:
+        if t.hz < 2000.0:
+            continue
+        bi = int(round(t.hz / bin_hz))
+        if bi <= 0 or bi >= f.size - 1 or bi in q85_map:
+            continue
+        lo = max(0, bi - half_med)
+        hi = min(f.size, bi + half_med + 1)
+        frame_ex = log_m[bi, :] - np.median(log_m[lo:hi, :], axis=0)
+        q85_map[bi] = float(np.percentile(frame_ex, 85))
+    return f, ex_all, q85_map
 
 
 @dataclass(frozen=True, eq=False)
@@ -87,6 +150,7 @@ def _build_channel_fir(
     teeth: Sequence[CombTooth],
     sr: int,
     n_fft: int,
+    q85_map: Optional[Dict[int, float]] = None,
 ) -> Tuple[Optional[np.ndarray], float]:
     """Build a compact zero-phase Kaiser-windowed FIR kernel that flattens
     each verified comb tooth and its flanking troughs back to the local baseline."""
@@ -98,22 +162,35 @@ def _build_channel_fir(
     bin_hz = float(f[1] - f[0])
 
     for t in teeth:
-        half_bw = SUBGRID_HALF_BW_HZ if t.is_subgrid else TOOTH_HALF_BW_HZ
+        half_bw = tooth_half_bw_hz(t)
+        is_mod = (t.tooth_kind == "modulated" or t.fwhm_hz > MAX_TOOTH_FWHM_HZ)
         lo_i = max(1, int(np.floor((t.hz - half_bw) / bin_hz)))
         hi_i = min(f.size - 1, int(np.ceil((t.hz + half_bw) / bin_hz)) + 1)
         if hi_i <= lo_i:
             continue
         fw = f[lo_i:hi_i]
-        ew = ex[lo_i:hi_i]
+        ew = ex[lo_i:hi_i].copy()
+        # On the razor-narrow center core (+/- 4.5 Hz) of >= 2 kHz whistles/teeth,
+        # lift the target cut toward the 85th-percentile excess so the whistle
+        # stays silent in quiet verses and outros too (zero extra flank impact).
+        if q85_map and t.hz >= 2000.0:
+            bi = int(round(t.hz / bin_hz))
+            q85 = q85_map.get(bi)
+            peak_mean = float(ex[bi]) if 0 <= bi < ex.size else 0.0
+            if q85 is not None and q85 > peak_mean + 0.8 and peak_mean > 0.5:
+                extra_core = min(7.0, q85 - peak_mean)
+                core_r = max(4.5, min(14.0 if (t.tooth_kind == "whistle" and t.fwhm_hz > 10.0) else 8.0, 0.9 * t.fwhm_hz))
+                core_w = np.clip(1.0 - np.abs(fw - t.hz) / core_r, 0.0, 1.0)
+                ew = ew + extra_core * (core_w ** 1.5)
         dist = np.abs(fw - t.hz) / half_bw
         # Flat-top Tukey taper: 1.0 out to 65% of half_bw, smooth cosine fade to 0
         taper = np.where(
             dist <= 0.65, 1.0,
             0.5 * (1.0 + np.cos(np.pi * np.clip((dist - 0.65) / 0.35, 0.0, 1.0))),
         )
-        # Cut spikes (<= 0 dB) and gently level immediate flanking troughs (<= +MAX_BOOST_DB).
-        # Sub-grid teeth are cut-only so we never boost between main grid teeth.
-        boost_cap = 0.0 if t.is_subgrid else MAX_BOOST_DB
+        # Cut spikes (<= 0 dB); only razor-narrow primary teeth may level immediate
+        # flanking troughs. Sub-grid, clock, whistle, and modulated teeth are strictly cut-only.
+        boost_cap = 0.0 if (t.is_subgrid or is_mod or t.tooth_kind in ("subgrid", "clock", "whistle")) else MAX_BOOST_DB
         corr = np.clip(-ew, -MAX_CUT_DB, boost_cap) * taper
         # Keep the strongest move where windows slightly overlap (never double-cut)
         cur = target_db[lo_i:hi_i]
@@ -175,15 +252,15 @@ def plan(audio: np.ndarray, sr: int, analysis: Optional[CombAnalysis] = None) ->
 
     has_side = arr.shape[1] >= 2
     mid = 0.5 * (arr[:, 0] + arr[:, 1]) if has_side else arr[:, 0]
-    f, _, ex_m, _, _ = _channel_spectra(mid, sr, n_fft)
-    h_mid, cut_m = _build_channel_fir(f, ex_m, info.mid_teeth, sr, n_fft)
+    f, ex_m, q85_m = _channel_spectra_with_q85(mid, sr, n_fft, info.mid_teeth)
+    h_mid, cut_m = _build_channel_fir(f, ex_m, info.mid_teeth, sr, n_fft, q85_map=q85_m)
 
     h_side, cut_s = None, 0.0
     if has_side and info.side_teeth:
         side = 0.5 * (arr[:, 0] - arr[:, 1])
         if float(np.mean(side ** 2)) > float(np.mean(mid ** 2)) * 1e-4:
-            _, _, ex_s, _, _ = _channel_spectra(side, sr, n_fft)
-            h_side, cut_s = _build_channel_fir(f, ex_s, info.side_teeth, sr, n_fft)
+            _, ex_s, q85_s = _channel_spectra_with_q85(side, sr, n_fft, info.side_teeth)
+            h_side, cut_s = _build_channel_fir(f, ex_s, info.side_teeth, sr, n_fft, q85_map=q85_s)
 
     if h_mid is None and h_side is None:
         return Plan(enabled=False, analysis=info)
@@ -250,6 +327,49 @@ def summary(p: Optional[Plan], amount: float = 1.0) -> Dict[str, Any]:
     if p is None:
         return {"enabled": False, "teeth": 0}
     return p.summary_dict(amount)
+
+
+def isolate_removed_signal(
+    removed: np.ndarray,
+    sr: int,
+    hz: float,
+    half_bw_hz: float = 16.0,
+    channel: str = "Mid+Side",
+) -> np.ndarray:
+    """Extract the exact isolated waveform removed around `hz` (+/- `half_bw_hz`)
+    from `removed = orig - clean`, phase-aligned with the full song so the user
+    can audition each individual removed AI signal alongside Original and Cleaned."""
+    arr = np.asarray(removed, dtype=np.float64)
+    if arr.size == 0 or sr <= 0 or hz <= 0.0:
+        return np.zeros_like(removed, dtype=np.float32)
+    was_1d = arr.ndim == 1
+    x2 = arr[:, None] if was_1d else arr
+    n = x2.shape[0]
+    freqs = np.fft.rfftfreq(n, d=1.0 / float(sr))
+    bw = max(6.0, float(half_bw_hz))
+    # Flat-top Tukey spectral mask matching the FIR tooth band (zero bleed into neighbors)
+    dist = np.abs(freqs - float(hz)) / (bw * 1.15)
+    mask = np.where(
+        dist <= 0.70, 1.0,
+        np.where(dist < 1.0, 0.5 * (1.0 + np.cos(np.pi * (dist - 0.70) / 0.30)), 0.0),
+    )
+
+    def _filt(sig: np.ndarray) -> np.ndarray:
+        return np.fft.irfft(np.fft.rfft(sig) * mask, n=n)
+
+    if x2.shape[1] >= 2:
+        mid = 0.5 * (x2[:, 0] + x2[:, 1])
+        side = 0.5 * (x2[:, 0] - x2[:, 1])
+        ch = str(channel or "Mid+Side").lower()
+        ym = _filt(mid) if ch in ("mid", "mid+side", "both") else np.zeros(n, dtype=np.float64)
+        ys = _filt(side) if ch in ("side", "mid+side", "both") else np.zeros(n, dtype=np.float64)
+        out = np.empty_like(x2)
+        out[:, 0] = ym + ys
+        out[:, 1] = ym - ys
+        return out.astype(np.float32)
+
+    ym = _filt(x2[:, 0])
+    return ym.astype(np.float32) if was_1d else ym[:, None].astype(np.float32)
 
 
 def _format_key_for_source(in_path: str, sr: int) -> str:

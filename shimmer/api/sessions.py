@@ -211,13 +211,23 @@ async def _open_session_from_file(original: str, name: str, sid: str,
         rec = projects_store.load_recipe(export_seed)
         if rec:
             recipe_match = {"kind": "export_seed", "seed": export_seed, "recipe": rec}
-    if recipe_match is None and isinstance(project.get("master_recipe"), dict):
-        rec = project["master_recipe"]
-        recipe_match = {
-            "kind": "source_hash",
-            "seed": project.get("last_seed") or rec.get("seed") or "",
-            "recipe": rec,
-        }
+    if recipe_match is None:
+        draft = project.get("master_draft") if isinstance(project.get("master_draft"), dict) else None
+        master_rec = project.get("master_recipe") if isinstance(project.get("master_recipe"), dict) else None
+        draft_ts = float(draft.get("updated_at") or 0.0) if draft else 0.0
+        master_ts = float(master_rec.get("created_at") or 0.0) if master_rec else 0.0
+        if draft is not None and (master_rec is None or draft_ts > master_ts):
+            recipe_match = {
+                "kind": "draft",
+                "seed": "",
+                "recipe": draft,
+            }
+        elif master_rec is not None:
+            recipe_match = {
+                "kind": "source_hash",
+                "seed": project.get("last_seed") or master_rec.get("seed") or "",
+                "recipe": master_rec,
+            }
 
     SESSIONS.sweep()
     size_bytes = os.path.getsize(original) if os.path.isfile(original) else 0

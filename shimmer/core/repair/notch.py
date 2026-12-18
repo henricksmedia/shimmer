@@ -39,6 +39,9 @@ LOW_LINE_MIN_DUTY = 0.9
 MIN_NOTCH_HZ = 2000.0
 MAX_NOTCHES = 24
 NOTCH_BW_BINS = 4.0             # width in analysis bins (sr / 4096): ~43 Hz at 44.1 kHz
+GRID_NOTCH_BW_HZ = 24.0         # ultra-narrow Q (~300-750) for verified >= 6 kHz 200-Hz grid carriers
+GRID_MIN_HZ = 6000.0
+GRID_MIN_EXCESS_DB = 5.0
 # A held note can pass the rules above: on "Alive Again" the scan found A7
 # (3514 Hz, 3 cents flat) and the plan cut it by 15.8 dB (CHAIN-AUDIT §3).
 # The generator's lines sit on a 200 Hz grid (14.2, 16.0, 17.6, 19.2 kHz on
@@ -132,22 +135,33 @@ def plan_from_lines(lines: Sequence[Dict[str, Any]], sr: int,
         hz = float(L.get("hz", 0.0))
         ex = float(L.get("excess_db", 0.0))
         duty = float(L.get("duty", 0.0))
+        kind = str(L.get("kind", "line"))
         if hz < MIN_NOTCH_HZ or hz >= 0.98 * nyq:
             continue
-        if ex < MIN_LINE_EXCESS_DB:
-            continue
-        if hz < LOW_LINE_HZ and (ex < LOW_LINE_MIN_EXCESS_DB or duty < LOW_LINE_MIN_DUTY):
-            continue
-        if looks_like_a_note(hz):
-            continue
-        if any(abs(hz - n.hz) < bw for n in plan.notches):
+        is_verified_grid = (
+            kind == "grid"
+            and hz >= GRID_MIN_HZ
+            and abs(hz - round(hz / GRID_HZ) * GRID_HZ) <= GRID_TOL_HZ
+        )
+        if is_verified_grid:
+            if ex < GRID_MIN_EXCESS_DB:
+                continue
+        else:
+            if ex < MIN_LINE_EXCESS_DB:
+                continue
+            if hz < LOW_LINE_HZ and (ex < LOW_LINE_MIN_EXCESS_DB or duty < LOW_LINE_MIN_DUTY):
+                continue
+            if looks_like_a_note(hz):
+                continue
+        n_bw = GRID_NOTCH_BW_HZ if is_verified_grid else bw
+        if any(abs(hz - n.hz) < n_bw for n in plan.notches):
             continue
         ex_hi = float(L.get("excess_hi_db", ex) or ex)
         depth = float(min(MAX_NOTCH_DEPTH_DB, max(0.0, ex - 1.0, ex_hi)))
         if depth < 0.5:
             continue
-        plan.notches.append(Notch(hz=hz, depth_db=depth, bw_hz=bw,
-                                  kind=str(L.get("kind", "line")),
+        plan.notches.append(Notch(hz=hz, depth_db=depth, bw_hz=n_bw,
+                                  kind=kind,
                                   excess_db=ex, duty=duty))
         if len(plan.notches) >= MAX_NOTCHES:
             break

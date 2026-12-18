@@ -56,7 +56,7 @@ const STEPS = [
         expandHero: true,
         preferred: 'bottom',
         body: [
-            'Use these tabs to see your song. <strong>Waveform</strong> shows volume over time. <strong>Spectrogram</strong> shows bass, mids, and treble.',
+            'Use these tabs to see your song. <strong>Waveform</strong> shows volume over time. <strong>Spectrogram</strong> shows bass, mids, and treble&mdash;and overlays horizontal <strong>AI Signals</strong> lines whenever AI Fingerprint Shield flags a track.',
             'Open <strong>Trim &amp; Fades</strong> to cut bad starts or endings and shape smooth fades. After export, <strong>What Changed</strong> shows a before-and-after chart and an 11-point Release Check.',
         ],
         tip: 'Drag the bar below this stage to resize it, or click Collapse for extra space.',
@@ -76,6 +76,20 @@ const STEPS = [
         tip: 'AI Sweep only measures your track. Click Inspect Sweep to see the full report and all 11 fix cards.',
     },
     {
+        id: 'ai-shield',
+        kicker: 'Zone 1 · AI Protection',
+        accent: 'cyan',
+        title: 'AI Fingerprint Shield (like antivirus for audio)',
+        target: '#ai-shield-card',
+        studio: true,
+        preferred: 'right',
+        body: [
+            'AI music tools often leave hidden, repeating high-pitched tones (a neural-vocoder fingerprint) that both harsh up highs and get spotted by AI detectors. This shield scans every track automatically and scores what it finds from <strong>0 to 100</strong>.',
+            '<strong>Strong fingerprint</strong> or <strong>Moderate fingerprint</strong> means those hidden tones were found. Leave the shield <strong>ON</strong> and Shimmer removes them cleanly before mastering&mdash;then proves the drop on your final export card. Clean tracks bypass with zero change.',
+        ],
+        tip: 'Hover any badge or kHz pill to see what it means, click Spectrogram to see those lines visually, or click Solo signals to hear each removed pitch by itself.',
+    },
+    {
         id: 'zone-cleanup',
         kicker: 'Zone 1 · Fix first',
         accent: 'cyan',
@@ -85,10 +99,9 @@ const STEPS = [
         preferred: 'right',
         body: [
             'Click any chip to switch a fix on or off, then tap <strong>Gentle, Strong, or Heavy</strong> (or drag the slider) to dial it in.',
-            '<strong>Auto-clean vocoder artifacts</strong> stays on by default&mdash;it levels periodic AI vocoder spikes pre-master (auto-bypassing bit-exact on clean tracks) and lights up the live <strong>AI Vocoder Shield</strong> during export.',
-            '<strong>Shimmer (1&ndash;4.5 kHz)</strong> removes metallic &ldquo;shhh&rdquo; wash in vocals and mids. <strong>High Sheen (5&ndash;12.5 kHz)</strong> tames glassy cymbal fizz up top. <strong>Notch</strong>, <strong>de-esser</strong>, and <strong>dynamic EQ</strong> handle whistles, sharp &ldquo;s&rdquo; sounds, and harsh or muddy bands.',
+            '<strong>Shimmer (1&ndash;4.5 kHz)</strong> removes metallic &ldquo;shhh&rdquo; wash in vocals and mids. <strong>High Sheen (5&ndash;12.5 kHz)</strong> tames glassy cymbal fizz up top. <strong>Fixed tones</strong>, <strong>de-esser</strong>, and <strong>dynamic EQ</strong> handle steady whistles, sharp &ldquo;s&rdquo; sounds, and harsh or muddy bands.',
         ],
-        tip: 'Dial in Cleanup first, then shape tone with EQ afterwards so EQ boosts never lift noise.',
+        tip: 'Purple timestamp chips show optional AI Sweep hints—click one (or Try suggested) to audition gentle cleanup with your own ears.',
     },
     {
         id: 'safety-removed',
@@ -121,7 +134,7 @@ const STEPS = [
             'Pick a style card to set how Shimmer masters your track. <strong>Standard Polish</strong> adds tone EQ, <strong>multiband compression</strong>, and <strong>glue compression</strong>. It also adds soft <strong>tape saturation</strong> and mono bass under 120 Hz.',
             '<strong>Transparent</strong> shapes tone with no compression. <strong>Match Reference</strong> copies the tone balance of a finished song you load.',
         ],
-        tip: 'The readout strip shows each live DSP setting. Use Tone Tilt to nudge warmer or brighter.',
+        tip: 'On AI-flagged tracks, Shimmer guards stereo highs above 4 kHz automatically and offers a 1-click Safe Air button if Bright tilt or high EQ boosts could add edge.',
     },
     {
         id: 'zone-eq',
@@ -133,7 +146,7 @@ const STEPS = [
         preferred: 'top',
         body: [
             'AI Sweep checks your tone and plans gentle <strong>Suggested EQ</strong> moves. Apply or remove them in one click.',
-            'Want full control? Open the centered <strong>12-Band Parametric EQ</strong> modal to drag bells, shelves, cuts, and notches at 0 ms live audition. You can also start from 13 built-in mastering curves.',
+            'Want full control? Open the centered <strong>12-Band Parametric EQ</strong> modal to drag bells, shelves, cuts, and notches at 0 ms live audition. You can also start from 24 studio &amp; genre mastering curves.',
         ],
         tip: 'Every Suggested EQ move loads as a normal band you can edit or delete.',
     },
@@ -146,8 +159,8 @@ const STEPS = [
         studio: true,
         preferred: 'left',
         body: [
-            'Pick a loudness target in <strong>LUFS</strong> (how streaming apps measure volume). <strong>Commercial (&minus;9)</strong> matches most loud releases. <strong>Balanced (&minus;11)</strong> keeps more punch. <strong>Streaming (&minus;14)</strong> matches app playback.',
-            'A <strong>true-peak limiter</strong> holds peaks under a safe <strong>dBTP ceiling</strong>. MP3, OGG, and M4A files are checked after encoding so they do not clip.',
+            'Pick a loudness target in <strong>LUFS</strong> (how streaming apps measure volume). <strong>Commercial (&minus;9)</strong> matches loud releases, <strong>Balanced (&minus;11)</strong> keeps more punch, and <strong>Streaming (&minus;14)</strong> matches app playback.',
+            'Watch the live <strong>Loudness Advisor</strong> below it. If peaks get squashed, click <strong>Auto-fit</strong> to jump to this song&rsquo;s clean sweet spot, <strong>Cut sub-bass</strong> to clear rumble, or <strong>Hear chorus</strong> to check with your own ears.',
         ],
         tip: 'Shimmer automatically strips AI generator metadata stamps from comments (configurable in Settings) and archives a full Seed JSON in _Shimmer_Seeds\\. Press Esc anytime to cancel an export.',
     },
@@ -174,7 +187,7 @@ const STEPS = [
         studio: true,
         preferred: 'right',
         body: [
-            '<strong>AI Detector</strong> scans whole folders offline in 3 simple steps&mdash;listen with <strong>1 / 2 / 3 A/B</strong> (Original, Cleaned, Removed) and clean vocoder artifacts only without touching mastering or originals.',
+            '<strong>AI Detector</strong> scans whole folders offline in 3 simple steps&mdash;listen with <strong>1 / 2 / 3 A/B</strong>, solo each individual removed high-pitched signal, and clean AI fingerprints without touching mastering or originals.',
             '<strong>Remix</strong> splits stems, <strong>Batch</strong> runs folders with Album mode, <strong>Tag Editor</strong> edits titles &amp; metadata losslessly, and <strong>Signal Chain</strong> maps every active stage in order.',
         ],
         tip: 'Press Ctrl+K anytime to jump to any screen, action, or restart this tour.',

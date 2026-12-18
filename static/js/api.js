@@ -1,9 +1,31 @@
 // api.js — Thin wrappers around the FastAPI endpoints.
 // Keeps all URL and response-shape knowledge in one place.
 
+async function apiError(res, endpoint, fallback) {
+    let msg = fallback || `Request failed (${res.status})`;
+    try {
+        const text = await res.text();
+        if (text) {
+            try {
+                const body = JSON.parse(text);
+                if (body && typeof body.detail === 'string') msg = body.detail;
+                else msg = text;
+            } catch (_) {
+                msg = text;
+            }
+        }
+    } catch (_) {
+        // keep fallback
+    }
+    const err = new Error(msg);
+    err.status = res.status;
+    err.endpoint = endpoint;
+    return err;
+}
+
 export async function fetchPresets() {
     const res = await fetch('/api/presets');
-    if (!res.ok) throw new Error('Failed to load presets');
+    if (!res.ok) throw await apiError(res, '/api/presets', 'Failed to load presets');
     return res.json();
 }
 
@@ -51,10 +73,7 @@ export async function submitProcess(file, paramsBody, outputFormat, preserveVolu
     // ends. Sent only when the user chose a folder for this run.
     if (saveFolder) form.append('save_folder', saveFolder);
     const res = await fetch('/api/process', {method: 'POST', body: form, signal});
-    if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Process failed (${res.status})`);
-    }
+    if (!res.ok) throw await apiError(res, '/api/process', `Process failed (${res.status})`);
     return res.json();  // { job_id }
 }
 
@@ -141,10 +160,7 @@ export async function uploadFile(file) {
     const form = new FormData();
     form.append('file', file);
     const res = await fetch('/api/upload', {method: 'POST', body: form});
-    if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Upload failed (${res.status})`);
-    }
+    if (!res.ok) throw await apiError(res, '/api/upload', `Upload failed (${res.status})`);
     return res.json();  // { session_id, sample_rate, channels, duration_s, name }
 }
 
@@ -278,10 +294,7 @@ export async function renderPreview(payload, {signal} = {}) {
         body: JSON.stringify(payload),
         signal,
     });
-    if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || `Preview failed (${res.status})`);
-    }
+    if (!res.ok) throw await apiError(res, '/api/preview', `Preview failed (${res.status})`);
     const buf = await res.arrayBuffer();
     const view = new DataView(buf);
     const jsonLen = view.getUint32(0, true);
@@ -306,10 +319,7 @@ export async function suggestPreset(file, extras = {}) {
         if (v != null) form.append(k, String(v));
     }
     const res = await fetch('/api/suggest', {method: 'POST', body: form});
-    if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || 'Auto-detect failed');
-    }
+    if (!res.ok) throw await apiError(res, '/api/suggest', 'Auto-detect failed');
     return res.json();
 }
 
@@ -322,10 +332,7 @@ export async function fetchTonePlan(file, fields = {}) {
         if (v != null) form.append(k, String(v));
     }
     const res = await fetch('/api/tone', {method: 'POST', body: form});
-    if (!res.ok) {
-        const text = await res.text();
-        throw new Error(text || 'Tone plan failed');
-    }
+    if (!res.ok) throw await apiError(res, '/api/tone', 'Tone plan failed');
     return res.json();  // { tone_plan, analysis, source_tags }
 }
 
@@ -389,10 +396,7 @@ export function postBatchStream(payload, {onMessage, onError, onDone} = {}) {
                 body: JSON.stringify(payload),
                 signal: ctrl.signal,
             });
-            if (!res.ok) {
-                const text = await res.text();
-                throw new Error(text || `Batch failed (${res.status})`);
-            }
+            if (!res.ok) throw await apiError(res, '/api/batch/stream', `Batch failed (${res.status})`);
             const reader = res.body.getReader();
             const decoder = new TextDecoder();
             let buf = '';

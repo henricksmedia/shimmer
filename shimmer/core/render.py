@@ -43,6 +43,7 @@ render.
 from __future__ import annotations
 
 import dataclasses
+import math
 import os
 import threading
 from dataclasses import dataclass, field
@@ -377,12 +378,21 @@ def _fix(x: np.ndarray, sr: int, plan: List[notch.Notch],
          comb_plan: Optional[comb_repair.Plan] = None) -> np.ndarray:
     """The fixes: de-click, Fixed tones notch, surgical spectral comb cleaner
     (when a verified periodic comb is present), then each other tool. Returns
-    `x` itself when nothing applies, so a bypass render is bit-exact."""
+    `x` itself when nothing applies, so a bypass render is bit-exact.
+
+    When both Fixed tones notches and AI Vocoder Shield are active, notches
+    whose frequency is already covered by the comb cleaner (+/- 18 Hz) are
+    yielded to the linear-phase Mid/Side comb FIR so no pitch is cut twice."""
     y = x
     for card, mod, p, amount in tools:
         if card in _BEFORE_NOTCH:
             y = mod.apply(y, sr, p, amount, offset)
-    y = notch.apply(y, sr, plan) if plan else y
+    eff_plan = plan
+    if plan and comb_plan is not None and comb_plan.enabled and comb_plan.analysis is not None:
+        comb_hz = [t.hz for t in comb_plan.analysis.mid_teeth] + [t.hz for t in comb_plan.analysis.side_teeth]
+        if comb_hz:
+            eff_plan = [n for n in plan if all(abs(n.hz - chz) > 18.0 for chz in comb_hz)]
+    y = notch.apply(y, sr, eff_plan) if eff_plan else y
     if comb_plan is not None and comb_plan.enabled:
         y = comb_repair.apply(y, sr, comb_plan, 1.0, offset)
     for card, mod, p, amount in tools:
@@ -472,12 +482,13 @@ def _cutoff(source: Source, sr: int) -> Optional[float]:
 
 
 def _toned(x: np.ndarray, sr: int, curve: List[float], cutoff: Optional[float],
-           fixes: Optional[Dict[str, float]] = None) -> np.ndarray:
+           fixes: Optional[Dict[str, float]] = None, *,
+           ai_shield_active: bool = False) -> np.ndarray:
     if not curve:
         return x
     return tone.apply_tone_curve(
         x, sr, curve, cutoff_hz=cutoff,
-        side_guard_bands=tone.side_no_boost_bands(fixes),
+        side_guard_bands=tone.side_no_boost_bands(fixes, ai_shield_active=ai_shield_active),
     )
 
 
@@ -541,8 +552,10 @@ def _whole_fixed(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
 def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                      reference: Optional[Source] = None) -> np.ndarray:
     fixed = _whole_fixed(source, sr, s, plan)
+    cplan = _comb_plan(source, sr, s)
     return _premaster(_toned(fixed, sr, _tone_curve(source, sr, s, reference),
-                             _cutoff(source, sr), s.fixes), sr, s)
+                             _cutoff(source, sr), s.fixes,
+                             ai_shield_active=bool(cplan and cplan.enabled)), sr, s)
 
 
 def _standard_on(s: Settings, reference: Optional[Source]) -> bool:
@@ -670,6 +683,50 @@ def _sub_excess_db(x: np.ndarray, sr: int) -> float:
     return round(float(10.0 * np.log10(e_sub / e_body)), 1)
 
 
+def _solve_sweet_spot_lufs(y: np.ndarray, sr: int, premaster_lufs: float,
+                           ceiling_dbtp: float) -> Optional[float]:
+    """Find the loudest 0.5-LUFS target in [-14.0, -7.0] where this exact
+    premaster stays clean (total peak GR <= 3.6 dB and PLR >= 8.0 dB) against
+    Shimmer's actual leveler + soft peak shaper + true-peak limiter."""
+    if not np.isfinite(premaster_lufs) or y.size == 0:
+        return None
+    pre_tp = meters.true_peak_db(y, sr)
+    if not np.isfinite(pre_tp):
+        return None
+    # Upper cap so PLR = (ceiling - target) stays >= 8.0 dB
+    max_plr_lufs = math.floor((float(ceiling_dbtp) - 8.0) * 2.0) / 2.0
+    hi_cap = min(-7.0, max(-15.0, max_plr_lufs))
+    lo_cap = -15.0
+
+    # Analytical first guess: allow ~3.2 dB peak overshoot above ceiling
+    pre_plr = float(pre_tp) - float(premaster_lufs)
+    raw_guess = float(ceiling_dbtp) + 3.2 - pre_plr
+    cand = float(np.clip(round(raw_guess * 2.0) / 2.0, lo_cap, hi_cap))
+
+    def _eval_gr(tgt_lufs: float) -> float:
+        g = loudness.gain_to_target(premaster_lufs, tgt_lufs)
+        _, lv, sh, lm = _level(y, sr, ceiling_dbtp, g, offset=0)
+        return (abs(float(lv.get("max_gain_reduction_db", 0.0)))
+                + abs(float(sh.get("max_gain_reduction_db", 0.0)))
+                + abs(float(lm.get("max_gain_reduction_db", 0.0))))
+
+    gr = _eval_gr(cand)
+    # If sustained leveler pushed GR over 3.6 dB, step down cleanly (up to 3 steps)
+    for _ in range(3):
+        if gr <= 3.6 or cand <= lo_cap:
+            break
+        drop = max(0.5, math.ceil((gr - 3.2) * 2.0) / 2.0)
+        cand = max(lo_cap, round((cand - drop) * 2.0) / 2.0)
+        gr = _eval_gr(cand)
+
+    # If still very light (< 2.2 dB GR) and headroom remains, try nudging up 0.5 dB
+    if gr < 2.2 and cand + 0.5 <= hi_cap:
+        up = round((cand + 0.5) * 2.0) / 2.0
+        if _eval_gr(up) <= 3.6:
+            cand = up
+    return round(cand, 1)
+
+
 def _whole_song_gain(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                      reference: Optional[Source] = None) -> Tuple[float, float]:
     """(loudness before mastering, gain to the target), for the whole song.
@@ -686,6 +743,10 @@ def _whole_song_gain(source: Source, sr: int, s: Settings, plan: List[notch.Notc
                                 lambda: meters.loudness(y, sr))
         sub_db = source._remember(_whole_key(s, sr, plan, "sub_excess_db", reference),
                                   lambda: _sub_excess_db(y, sr))
+        rec_lufs = source._remember(
+            _whole_key(s, sr, plan, "sweet_spot_lufs", reference) + (round(float(ceiling), 2),),
+            lambda: _solve_sweet_spot_lufs(y, sr, lufs, ceiling),
+        )
         gain = loudness.gain_to_target(lufs, target)
         leveled = None
         lev_rep = {"max_gain_reduction_db": 0.0}
@@ -704,16 +765,17 @@ def _whole_song_gain(source: Source, sr: int, s: Settings, plan: List[notch.Notc
         if leveled is None:
             leveled, lev_rep, sh_rep, lim_rep = _level(y, sr, ceiling, gain, offset=0)
         out_lufs = meters.loudness(leveled, sr)
-        out_st = meters.short_term_max_lufs(leveled, sr)
+        out_st, loudest_at_s = meters.short_term_max_with_time(leveled, sr)
         out_tp = meters.true_peak_db(leveled, sr)
         health = meters.loudness_health(
             out_lufs, out_st, out_tp,
             leveler_gr_db=lev_rep.get("max_gain_reduction_db", 0.0),
             shaper_gr_db=sh_rep.get("max_gain_reduction_db", 0.0),
             limiter_gr_db=lim_rep.get("max_gain_reduction_db", 0.0),
+            loudest_at_s=loudest_at_s,
+            sub_excess_db=sub_db,
+            recommended_lufs=rec_lufs,
         )
-        health["sub_excess_db"] = sub_db
-        health["sub_heavy"] = bool(sub_db >= 3.5)
         source._remember(health_key, lambda: health)
         return lufs, float(gain)
     return source._remember(_gain_key(s, sr, plan, reference), make)
@@ -939,14 +1001,14 @@ def render(source: Source, settings: Optional[Settings] = None,
         _frac(progress, 0.28)
         sp = cplan.analysis.spacing_hz
         sp_txt = f"{sp:g} Hz · " if sp else ""
-        _stage(progress, "fixes", "AI Vocoder Shield",
-               f"{sp_txt}{cplan.teeth_mid} comb peaks found — preparing fixes")
+        _stage(progress, "fixes", "AI Fingerprint Shield",
+               f"{sp_txt}{cplan.teeth_mid} hidden tones found — preparing fixes")
     tools = _tools(source, sr, s, progress)
     if plan or cplan or tools:
         _frac(progress, 0.48)
         names = (
             (["Fixed tones"] if plan else [])
-            + (["Vocoder artifacts"] if cplan else [])
+            + (["AI Fingerprint Shield"] if cplan else [])
             + [catalog.card(c).label for c, _, _, _ in tools]
         )
         details = []
@@ -1011,7 +1073,8 @@ def render(source: Source, settings: Optional[Settings] = None,
         )
         _stage(progress, "tone", "Tone shaping", tone_detail)
         report["mastering"]["tone_curve_db"] = [round(v, 2) for v in curve]
-    toned = _toned(fixed, sr, curve, _cutoff(source, sr) if curve else None, s.fixes)
+    toned = _toned(fixed, sr, curve, _cutoff(source, sr) if curve else None, s.fixes,
+                   ai_shield_active=bool(cplan and cplan.enabled))
 
     # 3. The user EQ, and the mastering low-cut.
     eq_designs = user_eq.designs(s.eq_bands, sr) if s.eq_enabled else []

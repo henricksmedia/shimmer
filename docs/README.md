@@ -48,6 +48,9 @@ Background and rules:
 - [CHAIN-AUDIT.md](CHAIN-AUDIT.md) — every stage of the sound chain checked
   against user reports, pro mastering practice and measurement, with a
   ranked build plan.
+- [SIGNAL-VERIFICATION.md](SIGNAL-VERIFICATION.md) — internal engineering &
+  AI-agent brief for the 4-point end-to-end verification contract connecting
+  AI Fingerprint Shield, `Processed`, `Removed`, and Spectrogram soloing.
 - [STEMS_MODELS.md](STEMS_MODELS.md) — the stem-separation model shortlist,
   with licences.
 - [DEPLOYMENT.md](DEPLOYMENT.md) — remote access and hosting options, and

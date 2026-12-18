@@ -173,7 +173,9 @@ def test_signal_chain_shows_comb_active_and_auto_bypassed():
     fixes_on = next(st for st in v_on["stages"] if st["key"] == "fixes")
     assert fixes_on["on"] is True
     assert any(r["key"] == "comb" and r["tag"]["kind"] == "on" for r in fixes_on["fixes"])
-    assert [800.0, 19500.0] in (fixes_on["band"].get("ranges") or [])
+    assert [800.0, 20200.0] in (fixes_on["band"].get("ranges") or [])
+    tone_on = next(st for st in v_on["stages"] if st["key"] == "tone")
+    assert "mid-only air >4 kHz" in tone_on["badges"]
 
     # Clean track -> auto-bypassed
     v_off = describe_chain(s, comb={"detected": False, "spacing_hz": None, "teeth_1_8k": 0})
@@ -219,3 +221,213 @@ def test_generator_comment_stripping_default_and_opt_in():
                                    note="Shimmer 2.7.0: pass 1, seed #70309c4c")
     assert "made with suno" in out_keep.get("comment", "").lower()
     assert "Mixed at Treq Studio" in out_keep.get("comment", "")
+
+
+def test_comb_repair_removes_modulated_grid_whistles_and_clock_subgrid_spikes():
+    """On a verified vocoder-comb track, modulated primary-grid whistles (e.g.
+    14.2 kHz with +/- 5 Hz sidebands) and verified 50/25 Hz clock spikes are
+    also caught, removed, and individually isolatable — while clean audio with
+    isolated tones still auto-bypasses bit-exact."""
+    base = _pink(16.0, seed=7)
+    t = np.arange(base.shape[0]) / SR
+
+    # Clean track with an isolated 14.2 kHz modulated tone + 3 isolated spikes
+    # (NO periodic 1-8 kHz comb) must STILL auto-bypass bit-exact!
+    mod_142 = (0.0018 * (1.0 + 0.7 * np.cos(2.0 * np.pi * 5.0 * t))
+               * np.sin(2.0 * np.pi * 14200.0 * t))
+    clean_plus = base.astype(np.float64).copy()
+    clean_plus[:, 0] += mod_142
+    clean_plus[:, 1] += mod_142
+    clean_plus = clean_plus.astype(np.float32)
+    assert not analyze_comb(clean_plus, SR).detected
+    pl_bypass = comb_repair.plan(clean_plus, SR)
+    assert not pl_bypass.enabled
+    assert comb_repair.apply(clean_plus, SR, pl_bypass) is clean_plus
+
+    # Verified 200 Hz comb track + modulated 14.2 kHz whistle + 50 Hz clock spikes
+    combed = _with_comb(base, 200.0, amp=0.0014).astype(np.float64)
+    combed[:, 0] += mod_142
+    combed[:, 1] += mod_142
+    for clk_hz in (6450.0, 7350.0, 8250.0, 12950.0):
+        sig = 0.0007 * np.sin(2.0 * np.pi * clk_hz * t)
+        combed[:, 0] += sig
+        combed[:, 1] -= sig  # Side-channel clock spikes
+    combed = combed.astype(np.float32)
+
+    before = analyze_comb(combed, SR)
+    assert before.detected
+    mid_hz = [round(tooth.hz) for tooth in before.mid_teeth]
+    side_hz = [round(tooth.hz) for tooth in before.side_teeth]
+    assert any(abs(h - 14200) <= 5 for h in mid_hz), f"Missed modulated 14.2 kHz: {mid_hz}"
+    for clk_hz in (6450, 7350, 8250, 12950):
+        assert any(abs(h - clk_hz) <= 5 for h in side_hz), f"Missed clock spike {clk_hz}: {side_hz}"
+
+    sigs = before.audible_signals()
+    assert len(sigs) >= 2
+    assert any(abs(s["hz"] - 14200.0) <= 5.0 for s in sigs)
+
+    pl = comb_repair.plan(combed, SR, analysis=before)
+    cleaned = comb_repair.apply(combed, SR, pl, amount=1.0)
+    assert not analyze_comb(cleaned, SR).detected
+
+    # Isolating 14.2 kHz from `removed` keeps 14.2 kHz and rejects 6450 Hz by >= 25 dB
+    removed = (combed.astype(np.float64) - cleaned.astype(np.float64)).astype(np.float32)
+    iso_142 = comb_repair.isolate_removed_signal(removed, SR, 14200.0, half_bw_hz=24.0, channel="Mid")
+    assert iso_142.shape == removed.shape
+    freqs = np.fft.rfftfreq(iso_142.shape[0], 1.0 / SR)
+    spec = np.abs(np.fft.rfft(iso_142.mean(axis=1)))
+    p_142 = float(np.max(spec[(freqs >= 14170) & (freqs <= 14230)]))
+    p_6450 = float(np.max(spec[(freqs >= 6430) & (freqs <= 6470)])) + 1e-12
+    assert 20.0 * np.log10(p_142 / p_6450) >= 25.0
+
+
+def test_render_deduplicates_shared_notch_and_comb_frequencies():
+    """When both Fixed tones (notch) and AI Vocoder Shield (comb_clean) are active,
+    shared grid frequencies are handled once (no double-cut spectral hole)."""
+    base = _pink(16.0, seed=11)
+    combed = _with_comb(base, 200.0, amp=0.0014).astype(np.float64)
+    t = np.arange(base.shape[0]) / SR
+    # Plant a strong 14,200 Hz whistle that both Fixed tones and comb_clean detect
+    w = 0.003 * np.sin(2.0 * np.pi * 14200.0 * t)
+    combed[:, 0] += w
+    combed[:, 1] += w
+    combed = combed.astype(np.float32)
+
+    src = Source.from_array(combed, SR)
+    s_comb_only = Settings(auto=False, comb_clean=True, mastering=False, preserve_volume=False)
+    s_both = Settings(auto=True, comb_clean=True, mastering=False, preserve_volume=False)
+    y_comb = render(src, s_comb_only).audio
+    y_both = render(src, s_both).audio
+
+    # Energy around 14,200 Hz must not be over-cut deeper than comb-only (+/- 1.5 dB)
+    freqs = np.fft.rfftfreq(y_comb.shape[0], 1.0 / SR)
+    band = (freqs >= 14190.0) & (freqs <= 14210.0)
+    e_comb = float(np.mean(np.abs(np.fft.rfft(y_comb.mean(axis=1)))[band] ** 2)) + 1e-20
+    e_both = float(np.mean(np.abs(np.fft.rfft(y_both.mean(axis=1)))[band] ** 2)) + 1e-20
+    diff_db = 10.0 * np.log10(e_both / e_comb)
+    assert abs(diff_db) <= 1.5, f"Double-cut detected at 14.2 kHz: {diff_db:+.2f} dB"
+
+
+def test_comb_repair_removes_offgrid_whistles_and_preserves_musical_notes():
+    """On a verified vocoder-comb track, stationary off-grid whistles (both
+    stereo-locked razor spikes like 4253.4 Hz / 5346.7 Hz and ultra-high
+    off-tune carriers like 15279 Hz) are removed, while on-tune musical notes
+    (e.g. A7 = 3520 Hz) are untouched, and clean tracks still bypass bit-exact."""
+    base = _pink(16.0, seed=19)
+    t = np.arange(base.shape[0]) / SR
+
+    # Off-grid whistles (+28c at 4253.4 Hz, +24c at 5346.7 Hz, +41c at 15279 Hz)
+    # plus a real musical note A7 (3520.0 Hz, slight vibrato -> ~18 Hz wide)
+    w_4253 = 0.0022 * np.sin(2.0 * np.pi * 4253.4 * t)
+    w_5347 = 0.0016 * np.sin(2.0 * np.pi * 5346.7 * t)
+    w_15279 = (0.0014 * (1.0 + 0.6 * np.cos(2.0 * np.pi * 6.0 * t))
+               * np.sin(2.0 * np.pi * 15279.0 * t))
+    note_a7 = 0.0040 * np.sin(2.0 * np.pi * 3520.0 * t + 1.8 * np.sin(2.0 * np.pi * 5.0 * t))
+
+    # Clean track (NO periodic comb) + those exact tones -> MUST bypass bit-exact!
+    clean_plus = base.astype(np.float64).copy()
+    clean_plus[:, 0] += w_4253 + w_5347 + w_15279 + note_a7
+    clean_plus[:, 1] += 0.3 * w_4253 + 0.3 * w_5347 + w_15279 + note_a7
+    clean_plus = clean_plus.astype(np.float32)
+    assert not analyze_comb(clean_plus, SR).detected
+    pl_clean = comb_repair.plan(clean_plus, SR)
+    assert not pl_clean.enabled
+    assert comb_repair.apply(clean_plus, SR, pl_clean) is clean_plus
+
+    # Verified 200 Hz comb track + off-grid whistles + musical A7 note
+    combed = _with_comb(base, 200.0, amp=0.0014).astype(np.float64)
+    combed[:, 0] += w_4253 + w_5347 + w_15279 + note_a7
+    combed[:, 1] += 0.3 * w_4253 + 0.3 * w_5347 + w_15279 + note_a7
+    combed = combed.astype(np.float32)
+
+    before = analyze_comb(combed, SR)
+    assert before.detected
+    mid_whistles = [round(tooth.hz) for tooth in before.mid_teeth if tooth.tooth_kind == "whistle"]
+    side_whistles = [round(tooth.hz) for tooth in before.side_teeth if tooth.tooth_kind == "whistle"]
+    assert any(abs(h - 4253) <= 4 for h in mid_whistles), f"Missed Mid 4253 Hz: {mid_whistles}"
+    assert any(abs(h - 4253) <= 4 for h in side_whistles), f"Missed Side 4253 Hz: {side_whistles}"
+    assert any(abs(h - 5347) <= 4 for h in mid_whistles), f"Missed Mid 5347 Hz: {mid_whistles}"
+    assert any(abs(h - 15279) <= 10 for h in mid_whistles), f"Missed Mid 15279 Hz: {mid_whistles}"
+    # Musical A7 (3520 Hz) must NEVER be flagged as a whistle
+    assert all(abs(tooth.hz - 3520.0) > 15.0 for tooth in before.mid_teeth)
+
+    pl = comb_repair.plan(combed, SR, analysis=before)
+    cleaned = comb_repair.apply(combed, SR, pl, amount=1.0)
+    assert not analyze_comb(cleaned, SR).detected
+
+    freqs = np.fft.rfftfreq(combed.shape[0], 1.0 / SR)
+    S_b = np.abs(np.fft.rfft(combed.mean(axis=1))) ** 2
+    S_a = np.abs(np.fft.rfft(cleaned.mean(axis=1))) ** 2
+
+    def _band_delta_db(hz: float, bw: float) -> float:
+        m = (freqs >= hz - bw) & (freqs <= hz + bw)
+        return float(10.0 * np.log10((np.sum(S_a[m]) + 1e-20) / (np.sum(S_b[m]) + 1e-20)))
+
+    assert _band_delta_db(4253.4, 6.0) <= -8.0
+    assert _band_delta_db(5346.7, 6.0) <= -6.0
+    assert _band_delta_db(15279.0, 14.0) <= -6.0
+    assert abs(_band_delta_db(3520.0, 20.0)) <= 0.35, "Musical A7 note was altered!"
+
+
+def test_ai_shield_enables_mid_only_side_treble_guard():
+    """When AI Fingerprint Shield cleans a verified AI track, Tone EQ boosts
+    above 4 kHz stay in Mid only (Side <= 0 dB), preview matches full render,
+    and clean human tracks are completely unaffected."""
+    from shimmer.core.master import tone as tone_mod
+
+    # 1. Unit check on side_no_boost_bands
+    assert tone_mod.side_no_boost_bands({}, ai_shield_active=False) == ()
+    assert (4000.0, 20000.0) in tone_mod.side_no_boost_bands({}, ai_shield_active=True)
+
+    # 2. Stereo pink noise + high-frequency Side energy: apply bright curve with vs without guard
+    rng = np.random.default_rng(77)
+    n = int(6.0 * SR)
+    mid = rng.standard_normal(n).astype(np.float64) * 0.05
+    side = rng.standard_normal(n).astype(np.float64) * 0.04
+    stereo = np.column_stack([mid + side, mid - side]).astype(np.float32)
+    bright_curve = [0.0 if f < 3000.0 else 3.0 for f in tone_mod.REF_FREQS]
+
+    y_unguarded = tone_mod.apply_tone_curve(stereo, SR, bright_curve)
+    y_guarded = tone_mod.apply_tone_curve(
+        stereo, SR, bright_curve,
+        side_guard_bands=tone_mod.side_no_boost_bands({}, ai_shield_active=True),
+    )
+
+    freqs = np.fft.rfftfreq(n, 1.0 / SR)
+    hi = (freqs >= 5000.0) & (freqs <= 14000.0)
+
+    def _ms_hi_db(arr):
+        m = 0.5 * (arr[:, 0] + arr[:, 1])
+        s = 0.5 * (arr[:, 0] - arr[:, 1])
+        em = float(np.mean(np.abs(np.fft.rfft(m))[hi] ** 2)) + 1e-20
+        es = float(np.mean(np.abs(np.fft.rfft(s))[hi] ** 2)) + 1e-20
+        return 10.0 * np.log10(em), 10.0 * np.log10(es)
+
+    m0, s0 = _ms_hi_db(stereo)
+    mu, su = _ms_hi_db(y_unguarded)
+    mg, sg = _ms_hi_db(y_guarded)
+
+    # Mid STILL gets the full ~+3 dB bright boost; Side stays <= +0.1 dB with guard
+    assert (mg - m0) >= 2.2, f"Mid boost was lost: {mg - m0:+.2f} dB"
+    assert abs(mg - mu) <= 0.15
+    assert (su - s0) >= 2.2
+    assert (sg - s0) <= 0.15, f"Side > 4 kHz was still boosted: {sg - s0:+.2f} dB"
+
+    # 3. Clean track in full render(): comb_clean=True vs False is bit-exact identical
+    clean = _pink(12.0, seed=42)
+    src_clean = Source.from_array(clean, SR)
+    r_on = render(src_clean, Settings(auto=False, comb_clean=True, mastering=True, tilt="bright"))
+    r_off = render(src_clean, Settings(auto=False, comb_clean=False, mastering=True, tilt="bright"))
+    assert np.max(np.abs(r_on.audio - r_off.audio)) == 0.0
+
+    # 4. Combed track in render(): preview window matches full render (> 55 dB)
+    combed = _with_comb(_pink(14.0, seed=43), 200.0, amp=0.0014)
+    src_comb = Source.from_array(combed, SR)
+    s_bright = Settings(auto=False, comb_clean=True, mastering=True, tilt="bright")
+    r_full = render(src_comb, s_bright)
+    r_win = render(src_comb, s_bright, window=(4.0, 9.0))
+    sl = r_full.audio[int(4.0 * SR):int(9.0 * SR)]
+    diff_rms = float(np.sqrt(np.mean((sl - r_win.audio) ** 2))) + 1e-12
+    sig_rms = float(np.sqrt(np.mean(sl ** 2))) + 1e-12
+    match_db = 20.0 * np.log10(sig_rms / diff_rms)
+    assert match_db >= 55.0, f"Preview vs export mismatch with Mid-Only Air Guard: {match_db:.1f} dB"

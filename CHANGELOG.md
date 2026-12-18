@@ -3,6 +3,67 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.8.0] — 2026-12-18
+
+### Added
+
+- **Hero AI Fingerprint Shield & Unified Modal Branding.** Renamed to plain-English
+  **AI Fingerprint Shield** across Zone 1, the live Master export visualizer, the
+  final **Verified Clean** export receipt, AI Detector, Tour, and Help — all sharing
+  a unified glowing shield emblem, hover explanations, and live score drop proof.
+- **Upgraded High-Pitch AI Whistle & Comb Removal (Repair-Only, Zero Clean-Track Impact).**
+  Extended repair passes (running only after all 4 strict detector gates confirm a
+  periodic vocoder comb) to remove modulated primary-grid whistles (`8–22 Hz` FWHM),
+  verified `sp/4`, `sp/8`, `sp/10` clock sub-grid spikes, stereo-locked and ultra-high
+  (`>= 12 kHz`) off-grid generator whistles (while leaving A440 musical notes untouched),
+  plus per-tooth `q85` center-core depth so whistles stay quiet in verses and outros too.
+  Deduplicated shared frequencies between **Fixed tones** and **AI Fingerprint Shield**.
+- **Per-Signal Solo Audition in AI Detector Listen A/B.** Click any individual
+  removed frequency chip (`14.2 kHz`, `8.6 kHz`, `6.45 kHz`, etc.) to isolate and
+  hear that single removed tone with ear-safe normalization alongside **Original**,
+  **Cleaned**, and **All removed**.
+- **Spectrogram AI Signals Overlay (`Spectrogram ↗`).** Upgraded the Spectrogram
+  view to `2048`-pt FFT with a subtle log-frequency ruler, track-aware horizontal
+  guide lines and collision-avoided right-edge frequency tags (coral on Original,
+  emerald `✓` on Processed, cyan on Removed), live hover readout, click-to-solo
+  handoff, and a 1-click **`AI Signals`** toggle pill.
+- **AI High-End Protection, Mid-Only Air Guard & 1-Click `Safe Air`.**
+  Automatically keeps Tone EQ / Tilt boosts above `4 kHz` in the Mid channel only on
+  AI-flagged tracks (leaving Stereo Side `<= 0 dB` above `4 kHz`, with `0.000 dB`
+  change on clean music). Guards Auto-Pick from pushing AI tracks to `Bright`, and
+  adds an inline Zone 2 + 12-Band EQ warning with 1-click **`Switch to Neutral`**,
+  **`Soften highs`**, and **`Safe Air`** (+ **`Undo`**).
+- **Zone 3 Smart Loudness Advisor.** Solves each song's exact loudest clean `0.5 LUFS`
+  sweet spot against the real limiter, locates the loudest chorus timestamp, detects
+  sub-bass choking (`< 35 Hz`), and provides plain-English guidance with 1-click
+  **`Auto-fit`**, **`Cut sub-bass`**, **`Hear chorus`**, and **`Undo`** controls.
+- **Two-Tier Error & Diagnostics System.** Added an early boot guard (catches even
+  module-load `SyntaxError`s) plus `errors.js` translating common local-engine,
+  session-expired, locked-file, decode, FFmpeg, and runtime errors into plain-English
+  cards with collapsible **`Technical details`** and 1-click **`Copy details`** for
+  support or AI troubleshooting.
+- **Signature Shimmer Sonic Logo (`Settings → Sound`).** Synthesized a Web Audio
+  sonic logo when AI Sweep or Clean & Master finishes (with a **`▶ Preview sound`**
+  button, auto-skips while audio is playing, and can be turned off in Settings).
+- **Full Master Draft & Trim Persistence.** Auto-saves pre-export Master drafts
+  (restored cleanly when re-dropping a track, cleared on export without touching
+  Remix), persists `trim.edges_reviewed` so accepted/edited cuts stop re-prompting
+  `"Use suggested cut"`, and restores saved tags, tone target, match amount, disabled
+  notches, and live EQ preview.
+
+### Fixed
+
+- **Global Single-Audio Lock.** Wired all 5 audio players (Master transport, Trim
+  audition, Reference deck, AI Detector A/B, and Remix) to pause each other so two
+  players never play simultaneously.
+- **Zone 1 & AI Sweep Status Consistency.** Unified the top AI Sweep strip, Zone 1
+  header, Smart AI Cleanup macro bar (`Off / Light / Auto / Strong` + 1-click
+  `Try N suggested`), and purple hinted detector chips so Shield, auto-armed fixes,
+  and optional hints always tell one consistent story.
+- **Recent Sessions & Banner Proximity.** Fixed `ReferenceError` when clicking a
+  Recent Session row and moved the `Restore Draft / Restore Settings` action buttons
+  directly beside the banner message on widescreen monitors.
+
 ## [2.7.3] — 2026-12-16
 
 ### Added

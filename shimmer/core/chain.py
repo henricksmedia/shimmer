@@ -409,24 +409,24 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
             sp_txt = f"{_num(sp)} Hz grid" if sp else "periodic grid"
             n_t = int(comb.get("teeth_1_8k") or 0)
             rows.append({
-                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
-                "tool": "Comb cleaner",
-                "text": (f"Levels {n_t} razor-narrow comb teeth ({sp_txt}) in 1–8 kHz "
-                         f"and highs before mastering, leaving musical notes untouched."),
+                "key": "comb", "icon": "shield", "label": "AI Fingerprint Shield",
+                "tool": "AI Fingerprint Shield",
+                "text": (f"Removes {n_t} hidden comb peaks ({sp_txt}) and off-grid whistles "
+                         f"across 800 Hz–20.2 kHz before mastering, leaving musical notes untouched."),
                 "tag": _tag("on", "On"), "muted": False,
             })
         elif s.comb_clean:
             rows.append({
-                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
-                "tool": "Comb cleaner",
-                "text": "No periodic spectral comb detected — auto-bypassed (audio untouched).",
+                "key": "comb", "icon": "shield", "label": "AI Fingerprint Shield",
+                "tool": "AI Fingerprint Shield",
+                "text": "No hidden AI fingerprints detected — auto-bypassed (0.00 dB change).",
                 "tag": _tag("nb", "Bypassed"), "muted": True,
             })
         elif comb_detected:
             rows.append({
-                "key": "comb", "icon": "tune", "label": "Vocoder artifacts",
-                "tool": "Comb cleaner",
-                "text": "Periodic vocoder comb detected, but Auto-clean vocoder artifacts is turned off.",
+                "key": "comb", "icon": "shield", "label": "AI Fingerprint Shield",
+                "tool": "AI Fingerprint Shield",
+                "text": "Hidden AI fingerprints detected, but AI Fingerprint Shield is turned off.",
                 "tag": _tag("nb", "Off"), "muted": True,
             })
     on = notch_on or comb_on or bool(runs)
@@ -441,13 +441,13 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
             labels.append(label)
     running = (
         (["Notch filter"] if notch_on else [])
-        + (["Spectral comb cleaner"] if comb_on else [])
+        + (["AI Fingerprint Shield"] if comb_on else [])
         + labels
     )
     if len(running) > 1:
         name, gloss = ", ".join(running), "Runs the fix for each card that is on."
     elif comb_on and not notch_on and not runs:
-        name, gloss = "Spectral comb cleaner", "Levels periodic neural-vocoder comb peaks before mastering."
+        name, gloss = "AI Fingerprint Shield", "Removes hidden AI comb lines and high-pitched whistles before mastering."
     elif runs and not notch_on:
         name, gloss = running[0], _TOOL_GLOSS.get(catalog.card(runs[0]).tool, "")
     else:
@@ -461,8 +461,8 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
     spans = [f"{catalog.card(k).label} {_hz(lo)}–{_hz(hi)}" for k, (lo, hi) in ranges]
     band_ranges = [[lo, hi] for _, (lo, hi) in ranges]
     if comb_on:
-        band_ranges.insert(0, [800.0, 19500.0])
-        spans.insert(0, "Vocoder artifacts 800 Hz–19.5 kHz")
+        band_ranges.insert(0, [800.0, 20200.0])
+        spans.insert(0, "AI Fingerprint Shield 800 Hz–20.2 kHz")
     if plan or band_ranges:
         d["band"] = {"notches": [hz for hz, _ in (plan or [])]}
         if band_ranges:
@@ -540,7 +540,8 @@ def _fixes(s: Settings, notches: Optional[Sequence[Notch]], cards_on: List[str],
     return d
 
 
-def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]:
+def _tone(s: Settings, reference: Optional[Mapping[str, Any]], *,
+          ai_shield_active: bool = False) -> Dict[str, Any]:
     band = {"whole": True}
     band_text = "Works across the whole spectrum, one band at a time."
     act = _action("Open Mastering", "mastering")
@@ -561,12 +562,19 @@ def _tone(s: Settings, reference: Optional[Mapping[str, Any]]) -> Dict[str, Any]
            "found. Up there it is mostly noise.")
     guard_cards = [catalog.card(k).label for k in ("shimmer", "sheen", "harshness", "sibilance")
                    if float(s.fixes.get(k, 0.0)) > 0.0]
-    guard_words = (
-        f"Cleanup guard is active for {_join(guard_cards)}: Tone match restrains boosts in "
-        "those bands so it never puts back artifacts Cleanup just removed."
-        if guard_cards else ""
-    )
-    guard_badge = ["cleanup guard"] if guard_cards else []
+    guard_parts = []
+    if guard_cards:
+        guard_parts.append(
+            f"Cleanup guard is active for {_join(guard_cards)}: Tone match restrains boosts in "
+            "those bands so it never puts back artifacts Cleanup just removed."
+        )
+    if ai_shield_active:
+        guard_parts.append(
+            "Mid-only air guard (> 4 kHz) is active for this AI track: positive Tone EQ boosts "
+            "above 4 kHz apply to the center (Mid) channel only so brittle stereo highs stay clean."
+        )
+    guard_words = " ".join(guard_parts)
+    guard_badge = (["cleanup guard"] if guard_cards else []) + (["mid-only air >4 kHz"] if ai_shield_active else [])
     if reference is not None:
         pct = round(s.match_amount * 100)
         name = reference.get("name") or "your reference"
@@ -944,6 +952,7 @@ def describe_chain(settings: Optional[Settings] = None, *,
     on_keys = [c.key for c in catalog.CARDS if c.key in picked]
     noted_keys = [c.key for c in catalog.CARDS if c.key in set(noted) and c.key not in picked]
 
+    ai_shield_active = bool(s.comb_clean and comb and comb.get("detected"))
     fixes = _fixes(s, notches, on_keys, noted_keys, comb=comb)
     eq = _eq(s, int(out_sr or 48000))
     stages = [
@@ -951,7 +960,7 @@ def describe_chain(settings: Optional[Settings] = None, *,
         _trim(trim, fades, song.get("duration_s")),
         _rate(fmt, song_sr),
         fixes,
-        _tone(s, reference),
+        _tone(s, reference, ai_shield_active=ai_shield_active),
         eq,
         _master(s, fmt, changed=fixes["on"] or eq["on"], gain_db=gain_db,
                 gain_checked=gain_checked,

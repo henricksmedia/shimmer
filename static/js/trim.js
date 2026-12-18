@@ -190,7 +190,8 @@ export function initTrim({
         wheelTimer: 0,
         undoStack: [],            // up to 25 trim/fade snapshots for Ctrl+Z / Undo
         smartTrim: null,          // opt-in server Smart Auto-Start / Auto-End plan
-        smartNote: '',            // 1-line explanation shown after clicking Auto-Start / Auto-End
+        smartNote: '',
+        edgesReviewed: false,     // true once user accepted/reviewed/restored cuts so notice won't nag again            // 1-line explanation shown after clicking Auto-Start / Auto-End
     };
 
     const UNDO_MAX = 25;
@@ -205,6 +206,7 @@ export function initTrim({
             fadeOutShape: state.fadeOutShape,
             fadeInTension: state.fadeInTension,
             fadeOutTension: state.fadeOutTension,
+            edgesReviewed: !!state.edgesReviewed,
         };
     }
     function sameSnap(a, b) {
@@ -339,13 +341,18 @@ export function initTrim({
             if (fadeLen('out') > 0) tParts.push(`${fmtFade(fadeLen('out'))} ${state.fadeOutShape}`);
             trsTailEl.textContent = tParts.length ? tParts.join(' · ') : 'Untouched';
         }
-        // Hide the "Use suggested cut" banner once cuts already cover every
-        // flagged end (whether dragged/typed manually or restored from JSON).
+        // Hide the "Use suggested cut" banner once the user has already
+        // reviewed/accepted cuts (including restored recipes) or covered every flagged end.
         const e = state.edges || {};
-        if (e.found) {
+        if (state.edgesReviewed) {
+            notice.hidden = true;
+        } else if (e.found) {
             const headCovered = !e.head || state.inS > 0.005;
             const tailCovered = !e.tail || (state.outS != null && state.outS < state.durationS - 0.005);
-            if (headCovered && tailCovered) notice.hidden = true;
+            if (headCovered && tailCovered) {
+                state.edgesReviewed = true;
+                notice.hidden = true;
+            }
         }
         if (onChange) onChange(getTrim());
     }
@@ -1753,6 +1760,7 @@ export function initTrim({
                 state.auditionRaf = requestAnimationFrame(frame);
             };
             const begin = () => {
+                document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'trim' } }));
                 a.currentTime = from;
                 a.volume = Math.max(0, Math.min(1, gainAt(from)));
                 a.play().then(() => { state.auditionRaf = requestAnimationFrame(frame); }).catch(() => stopAudition());
@@ -1766,6 +1774,14 @@ export function initTrim({
     }
 
     // ── Wiring ──────────────────────────────────────────────────────
+    document.addEventListener('shimmer:audio-play', (e) => {
+        const src = e.detail && e.detail.source;
+        if (src === 'trim') return;
+        if (src === 'main' && state.auditionViaPlayer) return;
+        if (state.auditionViaPlayer || (state.audio && !state.audio.paused)) {
+            stopAudition();
+        }
+    });
 
     function syncEdgeButtons() {
         headBtn.classList.toggle('active', state.edge === 'head');
@@ -2001,11 +2017,15 @@ export function initTrim({
         const e = state.edges || {};
         if (e.head) state.inS = e.head.suggested_s;
         if (e.tail) state.outS = e.tail.suggested_s;
+        state.edgesReviewed = true;
+        notice.hidden = true;
         refreshState();
         setOpen(true);
-        notice.hidden = true;
     });
     reviewBtn.addEventListener('click', () => {
+        state.edgesReviewed = true;
+        notice.hidden = true;
+        refreshState();
         setOpen(true);
         canvas.focus();
     });
@@ -2029,6 +2049,7 @@ export function initTrim({
             fadeOutShape: state.fadeOutShape,
             fadeInTension: state.fadeInTension,
             fadeOutTension: state.fadeOutTension,
+            edgesReviewed: !!state.edgesReviewed,
         };
     }
 
@@ -2053,6 +2074,7 @@ export function initTrim({
             state.undoStack = [];
             state.smartTrim = null;
             state.smartNote = '';
+            state.edgesReviewed = false;
             syncUndoBtn();
             state.spanS = 3;
             syncZoomSelect();
@@ -2074,22 +2096,32 @@ export function initTrim({
             stateEl.title = 'Checking both ends for render artifacts.';
         },
 
-        setSession(sessionId, durationS, edges, dips, smartTrim = null) {
+        setSession(sessionId, durationS, edges, dips, smartTrim = null, { suppressNotice = false } = {}) {
             state.sessionId = sessionId;
             state.durationS = durationS || 0;
             state.edges = edges || { found: false, head: null, tail: null };
             state.dips = Array.isArray(dips) ? dips : [];
             state.smartTrim = smartTrim || null;
             state.smartNote = '';
-            showNotice();
+            if (suppressNotice) {
+                notice.hidden = true;
+            } else {
+                showNotice();
+            }
             syncEdgeButtons();
             refreshState();
             // Strictly opt-in: only auto-apply when the user explicitly ticked "Auto-end on drop".
             if (autoDropChk && autoDropChk.checked && state.smartTrim) {
                 applySmartTrim('both');
             }
-            if (state.edges.found) setOpen(true);
+            if (state.edges.found && !suppressNotice && !state.edgesReviewed) setOpen(true);
             else if (!body.hidden) { loadOverview(); loadEnvelope(); }
+        },
+
+        revealPendingEdgeNotice() {
+            if (state.edgesReviewed) return;
+            showNotice();
+            if (state.edges && state.edges.found) setOpen(true);
         },
 
         setScanFailed() {
@@ -2140,6 +2172,18 @@ export function initTrim({
                 state.fadeOutTension = Math.max(-1, Math.min(1, Number(t.fade_out_tension)));
             }
             state.smartNote = '';
+            const hasSavedEdit = (
+                state.inS > 0.001
+                || (state.outS != null && (dur <= 0 || state.outS < dur - 0.001))
+                || state.fadeInS > 0.001
+                || state.fadeOutS > 0.001
+            );
+            // Any restored recipe with explicit `edges_reviewed` OR saved trim/fade edits
+            // suppresses the "Use suggested cut" nag while keeping Trim 100% editable.
+            if (t.edges_reviewed === true || hasSavedEdit) {
+                state.edgesReviewed = true;
+                notice.hidden = true;
+            }
             syncEdgeButtons();
             refreshState();
             if (!body.hidden) { drawOverview(); drawDetail(); }

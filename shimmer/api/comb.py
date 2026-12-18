@@ -29,9 +29,10 @@ from typing import Any, Dict, List
 
 import numpy as np
 from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 from .. import core, projects_store, settings_store
+from . import sessions
 
 router = APIRouter()
 
@@ -510,8 +511,24 @@ def _prepare_audition_sync(in_path: str, cleaned_path: str = "") -> Dict[str, An
             f.write(core.wav_bytes(arr, sr))
         paths[key] = out_p
 
+    # Keep full float32 `removed` for zero-quantization per-signal isolation
+    rem_npy = os.path.join(workdir, "rem.npy")
+    np.save(rem_npy, rem.astype(np.float32))
+
+    signals = before.audible_signals(max_signals=12)
+    for sig in signals:
+        sig["url"] = f"/api/comb/audition/{aid}/signal/{sig['index']}"
+
     dur = float(x.shape[0] / sr) if sr > 0 else 0.0
-    entry = {"dir": workdir, "paths": paths, "created": time.time()}
+    entry = {
+        "dir": workdir,
+        "paths": paths,
+        "rem_npy": rem_npy,
+        "sr": int(sr),
+        "signals": signals,
+        "signal_cache": {},
+        "created": time.time(),
+    }
     _AUDITIONS[aid] = entry
     _evict_auditions()
 
@@ -525,6 +542,7 @@ def _prepare_audition_sync(in_path: str, cleaned_path: str = "") -> Dict[str, An
         "removed_rel_db": round(rem_rel_db, 1),
         "auto_boost_db": round(auto_boost_db, 1),
         "peaks": _waveform_bars(x, 240),
+        "signals": signals,
         "urls": {
             "orig": f"/api/comb/audition/{aid}/orig",
             "clean": f"/api/comb/audition/{aid}/clean",
@@ -559,3 +577,134 @@ async def api_comb_audition_audio(audition_id: str, kind: str) -> FileResponse:
     if not path or not os.path.isfile(path):
         raise HTTPException(404, "Audition file missing.")
     return FileResponse(path, media_type="audio/wav")
+
+
+def _build_isolated_signal_sync(entry: Dict[str, Any], idx: int) -> tuple[str, float]:
+    cached = entry["signal_cache"].get(idx)
+    if cached and os.path.isfile(cached[0]):
+        return cached
+    sig_meta = entry["signals"][idx]
+    rem = np.load(entry["rem_npy"])
+    sr = int(entry["sr"])
+    iso = core.comb_repair.isolate_removed_signal(
+        rem, sr,
+        hz=float(sig_meta["hz"]),
+        half_bw_hz=float(sig_meta.get("half_bw_hz", 16.0)),
+        channel=str(sig_meta.get("channel", "Mid+Side")),
+    )
+    # Ear-safe comfortable loudness normalization: target ~-24 dBFS RMS and
+    # cap peak strictly at -10.5 dBFS (0.30) with max +42 dB gain so pure
+    # high-pitched tones are crystal-clear without ever blasting headphones.
+    iso64 = iso.astype(np.float64)
+    rms = float(np.sqrt(np.mean(iso64 ** 2))) + 1e-12
+    pk = float(np.max(np.abs(iso64))) + 1e-12
+    gain_lin = max(1.0, min(0.063 / rms, 0.30 / pk, 10.0 ** (42.0 / 20.0)))
+    pre_gain_db = round(20.0 * math.log10(gain_lin), 1)
+    out_arr = np.clip(iso64 * gain_lin, -0.95, 0.95).astype(np.float32)
+
+    out_p = os.path.join(entry["dir"], f"sig_{idx}.wav")
+    with open(out_p, "wb") as f:
+        f.write(core.wav_bytes(out_arr, sr))
+    entry["signal_cache"][idx] = (out_p, pre_gain_db)
+    return out_p, pre_gain_db
+
+
+@router.get("/api/comb/audition/{audition_id}/signal/{idx}")
+async def api_comb_audition_signal(audition_id: str, idx: int) -> FileResponse:
+    """Serve one isolated removed AI signal (phase-aligned with orig & clean)."""
+    entry = _AUDITIONS.get(audition_id)
+    if entry is None:
+        raise HTTPException(404, "Audition clip not found or expired.")
+    signals = entry.get("signals") or []
+    if idx < 0 or idx >= len(signals):
+        raise HTTPException(404, "Signal index out of range.")
+    loop = asyncio.get_running_loop()
+    try:
+        out_p, pre_gain_db = await loop.run_in_executor(
+            None, _build_isolated_signal_sync, entry, idx,
+        )
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"Could not isolate signal: {e}")
+    return FileResponse(
+        out_p,
+        media_type="audio/wav",
+        headers={
+            "X-Shimmer-PreGain-Db": str(pre_gain_db),
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+def _session_comb_signal_sync(sess: Any, idx: int, start_s: float, dur_s: float) -> tuple[bytes, float]:
+    cache = getattr(sess, "_comb_solo_cache", None)
+    if cache is None:
+        x = sess.source.audio
+        sr = int(sess.source.sr)
+        analysis = core.analyze_comb(x, sr)
+        if not analysis.detected:
+            raise ValueError("No AI fingerprint detected on this session.")
+        plan = core.comb_repair.plan(x, sr, analysis=analysis)
+        cleaned = core.comb_repair.apply(x, sr, plan, amount=1.0)
+        rem = (x.astype(np.float64) - cleaned.astype(np.float64)).astype(np.float32)
+        signals = analysis.audible_signals()
+        cache = {"sr": sr, "rem": rem, "signals": signals}
+        sess._comb_solo_cache = cache
+
+    sr = int(cache["sr"])
+    rem = cache["rem"]
+    signals = cache["signals"]
+    if idx < 0 or idx >= len(signals):
+        raise IndexError("Signal index out of range.")
+    sig_meta = signals[idx]
+
+    n_total = rem.shape[0]
+    win_n = min(n_total, max(sr * 4, int(round(float(dur_s) * sr))))
+    i0 = max(0, min(n_total - win_n, int(round(float(start_s) * sr))))
+    i1 = min(n_total, i0 + win_n)
+    seg = rem[i0:i1]
+
+    iso = core.comb_repair.isolate_removed_signal(
+        seg, sr,
+        hz=float(sig_meta["hz"]),
+        half_bw_hz=float(sig_meta.get("half_bw_hz", 16.0)),
+        channel=str(sig_meta.get("channel", "Mid+Side")),
+    )
+    iso64 = iso.astype(np.float64)
+    rms = float(np.sqrt(np.mean(iso64 ** 2))) + 1e-12
+    pk = float(np.max(np.abs(iso64))) + 1e-12
+    gain_lin = max(1.0, min(0.063 / rms, 0.30 / pk, 10.0 ** (42.0 / 20.0)))
+    pre_gain_db = round(20.0 * math.log10(gain_lin), 1)
+    out_arr = np.clip(iso64 * gain_lin, -0.95, 0.95).astype(np.float32)
+    return core.wav_bytes(out_arr, sr), pre_gain_db
+
+
+@router.get("/api/session/{session_id}/comb-signal/{idx}")
+async def api_session_comb_signal(
+    session_id: str,
+    idx: int,
+    start_s: float = 0.0,
+    dur_s: float = 16.0,
+) -> Response:
+    """Isolate and stream a single removed AI frequency for the active Master session."""
+    sess = sessions.SESSIONS.get(session_id)
+    if sess is None:
+        raise HTTPException(404, "Unknown session_id")
+    loop = asyncio.get_running_loop()
+    try:
+        wav, pre_gain_db = await loop.run_in_executor(
+            None, _session_comb_signal_sync, sess, idx, max(0.0, float(start_s)), min(30.0, max(4.0, float(dur_s))),
+        )
+    except IndexError as e:
+        raise HTTPException(404, str(e))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001
+        raise HTTPException(500, f"Could not isolate signal: {e}")
+    return Response(
+        content=wav,
+        media_type="audio/wav",
+        headers={
+            "X-Shimmer-PreGain-Db": str(pre_gain_db),
+            "Cache-Control": "no-store",
+        },
+    )

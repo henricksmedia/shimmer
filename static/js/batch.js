@@ -1,6 +1,7 @@
 // batch.js — Orchestrates the Batch tab.
 
 import { fetchPresets, postBatchStream, browseFolder, fetchSettings, fetchToneFamilies } from './api.js';
+import { reportError } from './errors.js';
 
 export async function initBatchTab() {
     const $ = (id) => document.getElementById(id);
@@ -266,6 +267,7 @@ export async function initBatchTab() {
             },
             onError: (e) => {
                 append(`Stream error: ${e.message || e}`, 'err');
+                reportError(e, { where: 'Batch Export' });
                 runBtn.disabled = false;
                 runBtn.textContent = originalLabel;
             },

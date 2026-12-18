@@ -67,7 +67,7 @@ from .stem_effects import (
     apply_fx_only, apply_gain_mute, fx_signature,
     remix_settings_from_json, render_remix, render_stems,
 )
-from .projects_store import save_project
+from .projects_store import save_master_draft, save_project
 
 
 HERE = Path(__file__).resolve().parent.parent   # project root; package is one level down
@@ -966,6 +966,16 @@ async def api_project_save(digest: str,
                            payload: Dict[str, Any]) -> JSONResponse:
     if not save_project(digest, payload):
         raise HTTPException(400, "Invalid project digest")
+    return JSONResponse({"ok": True})
+
+
+@app.post("/api/project/{digest}/draft")
+async def api_project_save_draft(digest: str,
+                                 payload: Dict[str, Any]) -> JSONResponse:
+    recipe = payload.get("recipe") if isinstance(payload, dict) else None
+    name = str(payload.get("name") or "") if isinstance(payload, dict) else ""
+    if not isinstance(recipe, dict) or not save_master_draft(digest, recipe, name=name):
+        raise HTTPException(400, "Invalid project digest or draft recipe")
     return JSONResponse({"ok": True})
 
 

@@ -287,7 +287,7 @@ function fmtGain(db) {
  * opts.getSpectrum returns {freqs_hz, band_db} or null — drawn as a
  * silhouette behind the curve when available.
  */
-export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutoffHz, getActiveFixes } = {}) {
+export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutoffHz, getActiveFixes, isAiFlagged } = {}) {
     const state = {
         enabled: false,
         bands: [],
@@ -684,6 +684,15 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
                     || (b.type === 'high_shelf' && b.freq_hz >= 4000 && b.freq_hz <= 14000));
                 if (hit) {
                     warns.push(`Note: High Sheen is cleaning 5–12.5 kHz. Boosting ${fmtFreq(hit.freq_hz)} (+${hit.gain_db.toFixed(1)} dB) can lift top-end fizz.`);
+                }
+            }
+            if (typeof isAiFlagged === 'function' && isAiFlagged()) {
+                const hiHit = activeBoosts.find((b) =>
+                    Number(b.gain_db) >= 1.5
+                    && ((b.type === 'bell' && b.freq_hz >= 4000)
+                        || (b.type === 'high_shelf' && b.freq_hz >= 3500)));
+                if (hiHit && !warns.some((w) => w.includes('top-end fizz'))) {
+                    warns.push(`AI track: boosting ${fmtFreq(hiHit.freq_hz)} (+${hiHit.gain_db.toFixed(1)} dB) can bring back sharp high-pitched edge. Try keeping highs ≤ +1 dB or using Safe Air.`);
                 }
             }
         }

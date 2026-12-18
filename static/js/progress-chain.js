@@ -1,4 +1,5 @@
 // progress-chain.js — The processing window: a chain drawn live.
+import { renderInlineError } from './errors.js';
 //
 // One modal (#process-modal in index.html) shared by every long job on
 // the page: Clean & Master, stem separation, the remix render. The caller
@@ -73,9 +74,18 @@ function createProcessModal() {
         dlSub: $('process-modal-dl-sub'), dlPrimary: $('process-modal-dl-primary'),
         dlSecondary: $('process-modal-dl-secondary'), dlClose: $('process-modal-dl-close'),
         dlExtra: $('process-modal-dl-extra'),   // the size limit's suggestions
-        // Live AI Cleanup Shield (comb flatten visualizer + live fix chips).
+        // Final Master Results Modal: AI Vocoder Shield receipt.
+        shieldReceipt: $('pm-shield-receipt'),
+        pmsrIco: $('pmsr-ico'),
+        pmsrTitle: $('pmsr-title'),
+        pmsrScore: $('pmsr-score'),
+        pmsrBadge: $('pmsr-badge'),
+        pmsrDetail: $('pmsr-detail'),
+        pmsrChips: $('pmsr-chips'),
+        // Live AI Fingerprint Shield (comb flatten visualizer + live fix chips).
         aiWrap: $('process-modal-ai'),
         combViz: $('pm-comb-viz'),
+        combIco: $('pm-comb-ico'),
         combMeta: $('pm-comb-meta'),
         combBadge: $('pm-comb-badge'),
         combCanvas: $('pm-comb-canvas'),
@@ -236,6 +246,7 @@ function createProcessModal() {
         if (els.download) els.download.hidden = true;
         if (els.dlTitle) els.dlTitle.classList.remove('sl-over');
         if (els.dlExtra) { els.dlExtra.hidden = true; els.dlExtra.textContent = ''; }
+        if (els.shieldReceipt) els.shieldReceipt.hidden = true;
     }
     // Undo what hold() did to the stage line and the bar.
     function clearHold() {
@@ -437,11 +448,18 @@ function createProcessModal() {
         st.ai.state = nextState;
         els.aiWrap.dataset.state = nextState;
         updateAiChipIcons(nextState);
+        if (els.combIco) {
+            els.combIco.textContent = nextState === 'cleared'
+                ? 'verified_user'
+                : nextState === 'cleaning'
+                    ? 'shield'
+                    : 'gpp_maybe';
+        }
         if (st.ai.comb && els.combBadge) {
             const sc = Number(st.ai.comb.score ?? 0).toFixed(1);
             if (nextState === 'armed') els.combBadge.textContent = `Armed · ${sc}`;
-            else if (nextState === 'cleaning') els.combBadge.textContent = 'Leveling spikes…';
-            else if (nextState === 'cleared') els.combBadge.textContent = `✓ Leveled · ${sc} → Clean`;
+            else if (nextState === 'cleaning') els.combBadge.textContent = 'Removing fingerprints…';
+            else if (nextState === 'cleared') els.combBadge.textContent = `✓ Verified Clean · ${sc} → Clean`;
         }
         if (nextState === 'cleaning' && st.ai.sweep <= 0) st.ai.sweep = 0.02;
         startAiLoop();
@@ -468,13 +486,16 @@ function createProcessModal() {
         st.ai.teeth = comb ? buildCombTeeth(comb) : [];
         els.aiWrap.hidden = false;
         els.aiWrap.dataset.state = 'armed';
+        if (comb && comb.verdict === 'strong') els.aiWrap.dataset.sev = 'strong';
+        else delete els.aiWrap.dataset.sev;
+        if (els.combIco) els.combIco.textContent = 'gpp_maybe';
 
         if (els.combViz) {
             els.combViz.hidden = !comb;
             if (comb) {
-                const sp = comb.spacing_hz ? `${Number(comb.spacing_hz).toFixed(0)} Hz grid` : 'Periodic grid';
+                const sp = comb.spacing_hz ? `${Number(comb.spacing_hz).toFixed(0)} Hz grid` : 'AI comb grid';
                 const nt = Number(comb.teeth_1_8k || 0);
-                if (els.combMeta) els.combMeta.textContent = nt ? `${sp} · ${nt} peaks (1–8 kHz)` : sp;
+                if (els.combMeta) els.combMeta.textContent = nt ? `${sp} · ${nt} hidden tones found` : sp;
                 if (els.combBadge) els.combBadge.textContent = `Armed · ${Number(comb.score ?? 0).toFixed(1)}`;
             }
         }
@@ -499,7 +520,7 @@ function createProcessModal() {
             if (typeof combAfter.after_score === 'number') {
                 const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
                 const lbl = vMap[combAfter.after_verdict] || 'Clean';
-                els.combBadge.textContent = `✓ Cleared · ${bScore} → ${lbl} (${combAfter.after_score.toFixed(1)})`;
+                els.combBadge.textContent = `✓ Verified Clean · ${bScore} → ${lbl} (${combAfter.after_score.toFixed(1)})`;
             }
         }
     }
@@ -592,7 +613,7 @@ function createProcessModal() {
         if (frac >= 1) finish();
     }
 
-    function fail(message) {
+    function fail(message, err = null) {
         cancelClose();
         abortCountdown();
         clearHold();
@@ -600,9 +621,11 @@ function createProcessModal() {
         stopAiAnim();
         setCancel(null);
         showLines(true);
-        if (els.stage) els.stage.textContent = 'Processing failed';
+        if (els.stage) els.stage.textContent = 'Processing stopped';
         if (els.detail) els.detail.textContent = '';
-        if (els.error) { els.error.textContent = message || 'Unknown error'; els.error.hidden = false; }
+        if (els.error) {
+            renderInlineError(els.error, err || message || 'Unknown error', { where: 'Master Export' });
+        }
         if (els.close) { els.close.hidden = false; els.close.focus(); }
     }
 
@@ -624,7 +647,32 @@ function createProcessModal() {
     // `warn` shows the title as an amber warning; `subNode` replaces the
     // plain `sub` line; `extra` (a node) goes between the line and the
     // buttons: the size limit's suggestions.
-    function offerDownload({ title, sub, primary, secondary, warn = false, subNode = null, extra = null } = {}) {
+    function renderShieldReceipt(shield) {
+        if (!els.shieldReceipt) return;
+        if (!shield) {
+            els.shieldReceipt.hidden = true;
+            return;
+        }
+        els.shieldReceipt.hidden = false;
+        els.shieldReceipt.dataset.state = shield.state || 'verified';
+        if (els.pmsrIco) {
+            els.pmsrIco.textContent = shield.state === 'off' ? 'gpp_maybe' : 'verified_user';
+        }
+        if (els.pmsrTitle) els.pmsrTitle.textContent = shield.title || 'AI Fingerprint Shield · Verified Clean';
+        if (els.pmsrScore) els.pmsrScore.textContent = shield.scoreLine || '';
+        if (els.pmsrBadge) els.pmsrBadge.textContent = shield.badge || 'PROTECTED';
+        if (els.pmsrDetail) els.pmsrDetail.textContent = shield.detail || '';
+        if (els.pmsrChips) {
+            els.pmsrChips.innerHTML = '';
+            const chips = Array.isArray(shield.chips) ? shield.chips : [];
+            els.pmsrChips.hidden = chips.length === 0;
+            for (const txt of chips) {
+                els.pmsrChips.appendChild(el('span', 'pmsr-chip', txt));
+            }
+        }
+    }
+
+    function offerDownload({ title, sub, primary, secondary, warn = false, subNode = null, extra = null, shield = null } = {}) {
         if (!els.modal || !els.download) return;
         cancelClose();
         abortCountdown();
@@ -651,6 +699,7 @@ function createProcessModal() {
             els.dlSub.textContent = subNode ? '' : (sub || '');
             if (subNode) els.dlSub.append(subNode);
         }
+        renderShieldReceipt(shield);
         if (els.dlExtra) {
             els.dlExtra.textContent = '';
             if (extra) els.dlExtra.append(extra);

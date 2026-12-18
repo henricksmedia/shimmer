@@ -8,6 +8,7 @@ import {
     scanCombFolderStream,
     scanCombUpload,
 } from './api.js';
+import { renderInlineError } from './errors.js';
 
 const LAST_FOLDER_KEY = 'shimmer.detector.lastFolder';
 const LAST_SUBFILTER_KEY = 'shimmer.detector.subfolderFilter';
@@ -97,6 +98,9 @@ export function initDetectorTab() {
     const abDelta       = $('det-ab-delta');
     const abClose       = $('det-ab-close');
     const abRemSub      = $('det-ab-rem-sub');
+    const abSignalsWrap = $('det-ab-signals');
+    const abSigCount    = $('det-ab-sig-count');
+    const abSigList     = $('det-ab-sig-list');
     const abWaveWrap    = $('det-ab-wave-wrap');
     const abWaveCanvas  = $('det-ab-wave');
     const abPlayBtn     = $('det-ab-play');
@@ -170,14 +174,23 @@ export function initDetectorTab() {
         duration: 0,
         peaks: [],
         autoBoostDb: 18,
+        removedRelDb: -36,
+        signals: [],
+        signalIdx: null,        // null = All removed, number = isolated signal index
+        signalBuffers: {},      // idx -> { buf: AudioBuffer, preGainDb: number }
+        signalLoading: null,
         raf: 0,
         loadSeq: 0,
     };
 
-    function showError(msg) {
+    function showError(errOrMsg) {
         if (!errorEl) return;
-        errorEl.textContent = msg || '';
-        errorEl.hidden = !msg;
+        if (!errOrMsg) {
+            errorEl.innerHTML = '';
+            errorEl.hidden = true;
+            return;
+        }
+        renderInlineError(errorEl, errOrMsg, { where: 'AI Detector' });
     }
 
     function setScanProgress(text, pct, showBar) {
@@ -729,8 +742,124 @@ export function initDetectorTab() {
 
     function currentBoostLinear() {
         const val = abBoostSel ? abBoostSel.value : 'auto';
+        if (ab.signalIdx !== null) {
+            // Isolated signals are already ear-safe normalized on the server (-24 dBFS RMS).
+            if (val === 'auto') return 1.0;
+            const map = { '24': 6, '18': 3, '12': 0, '0': -6 };
+            const relDb = map[val] ?? 0;
+            return Math.pow(10, relDb / 20);
+        }
         const db = val === 'auto' ? ab.autoBoostDb : Number(val || 0);
         return Math.pow(10, (Number.isFinite(db) ? db : 0) / 20);
+    }
+
+    function activeRemovedBuffer() {
+        if (ab.signalIdx !== null && ab.signalBuffers[ab.signalIdx]) {
+            return ab.signalBuffers[ab.signalIdx].buf;
+        }
+        return ab.buffers ? ab.buffers.removed : null;
+    }
+
+    function updateRemovedSubtext() {
+        if (!abRemSub) return;
+        if (ab.signalIdx !== null && ab.signals[ab.signalIdx]) {
+            const s = ab.signals[ab.signalIdx];
+            const loading = ab.signalLoading === ab.signalIdx ? ' · loading…' : '';
+            abRemSub.textContent = `Solo: ${s.label} (+${Number(s.excess_db).toFixed(1)} dB · ${s.channel})${loading}`;
+            return;
+        }
+        abRemSub.textContent = `All removed (${ab.removedRelDb} dB · auto +${ab.autoBoostDb.toFixed(0)} dB)`;
+    }
+
+    function renderSignalChips() {
+        if (!abSignalsWrap || !abSigList) return;
+        const sigs = ab.signals || [];
+        if (!sigs.length) {
+            abSignalsWrap.hidden = true;
+            abSigList.innerHTML = '';
+            return;
+        }
+        abSignalsWrap.hidden = false;
+        if (abSigCount) {
+            abSigCount.textContent = `${sigs.length} high-pitched signal${sigs.length === 1 ? '' : 's'} found · click any to solo`;
+        }
+        const chips = [
+            `<button type="button" class="det-sig-chip${ab.signalIdx === null && ab.arm === 'removed' ? ' active' : ''}" data-sig-idx="all" title="Hear all removed vocoder artifacts combined">`
+            + `<span class="sig-hz">All removed</span></button>`,
+        ];
+        for (const s of sigs) {
+            const isAct = ab.signalIdx === s.index && ab.arm === 'removed';
+            const isLoad = ab.signalLoading === s.index;
+            const tip = `${s.kind_label || 'High-pitched signal'} at ${s.hz} Hz (${s.channel}, +${s.excess_db} dB) — click to hear this signal by itself`;
+            chips.push(
+                `<button type="button" class="det-sig-chip${isAct ? ' active' : ''}${isLoad ? ' is-loading' : ''}" data-sig-idx="${s.index}" title="${esc(tip)}">`
+                + `<span class="sig-hz">${esc(s.label)}</span>`
+                + `<span class="sig-meta">+${Number(s.excess_db).toFixed(1)} dB · ${esc(s.channel)}</span>`
+                + `</button>`,
+            );
+        }
+        abSigList.innerHTML = chips.join('');
+    }
+
+    async function selectRemovedSignal(idx) {
+        if (!ab.buffers) return;
+        const seq = ab.loadSeq;
+        if (idx === null) {
+            const changed = ab.signalIdx !== null;
+            ab.signalIdx = null;
+            ab.signalLoading = null;
+            updateRemovedSubtext();
+            renderSignalChips();
+            setABArm('removed');
+            if (ab.playing) {
+                if (changed) startABPlayback(abPos());
+            } else {
+                startABPlayback(ab.offset);
+            }
+            return;
+        }
+        const sig = (ab.signals || []).find((s) => s.index === idx);
+        if (!sig || !sig.url) return;
+        ab.signalIdx = idx;
+        if (!ab.signalBuffers[idx]) {
+            ab.signalLoading = idx;
+            updateRemovedSubtext();
+            renderSignalChips();
+            try {
+                const resp = await fetch(sig.url);
+                if (!resp.ok) throw new Error(`Failed to isolate ${sig.label}`);
+                const preGainDb = Number(resp.headers.get('X-Shimmer-PreGain-Db') || 0);
+                const arr = await resp.arrayBuffer();
+                const ctx = ensureAudioCtx();
+                const buf = await ctx.decodeAudioData(arr);
+                if (seq !== ab.loadSeq) return;
+                ab.signalBuffers[idx] = { buf, preGainDb };
+            } catch (err) {
+                if (seq !== ab.loadSeq) return;
+                if (ab.signalIdx === idx) {
+                    ab.signalLoading = null;
+                    ab.signalIdx = null;
+                    if (abSub) {
+                        abSub.classList.add('is-error');
+                        abSub.textContent = err.message || 'Could not isolate that signal.';
+                    }
+                    updateRemovedSubtext();
+                    renderSignalChips();
+                }
+                return;
+            }
+            if (seq !== ab.loadSeq || ab.signalIdx !== idx) return;
+            ab.signalLoading = null;
+        }
+        ab.arm = 'removed';
+        abArmBtns.forEach((b) => b.classList.toggle('active', b.dataset.abArm === 'removed'));
+        updateRemovedSubtext();
+        renderSignalChips();
+        if (ab.playing) {
+            startABPlayback(abPos());
+        } else {
+            startABPlayback(ab.offset);
+        }
     }
 
     function abPos() {
@@ -774,6 +903,7 @@ export function initDetectorTab() {
         ab.arm = arm;
         abArmBtns.forEach((b) => b.classList.toggle('active', b.dataset.abArm === arm));
         applyABGains(false);
+        renderSignalChips();
         drawABWave();
     }
 
@@ -813,6 +943,7 @@ export function initDetectorTab() {
 
     function startABPlayback(fromOffset) {
         if (!ab.buffers) return;
+        document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'detector' } }));
         const ctx = ensureAudioCtx();
         stopABNodes();
         ab.offset = Math.max(0, Math.min(Math.max(0, ab.duration - 0.05), fromOffset));
@@ -822,7 +953,7 @@ export function initDetectorTab() {
         const t0 = ctx.currentTime + 0.015;
         for (const key of ['orig', 'clean', 'removed']) {
             const src = ctx.createBufferSource();
-            src.buffer = ab.buffers[key];
+            src.buffer = key === 'removed' ? activeRemovedBuffer() : ab.buffers[key];
             src.loop = loop;
             const gain = ctx.createGain();
             gain.gain.value = 0;
@@ -876,10 +1007,21 @@ export function initDetectorTab() {
         }
     }
 
-    async function openSimpleAB(row) {
+    async function openSimpleAB(row, { autoSoloHz = null } = {}) {
         if (!abCard || !row || !row.path) return;
-        // Clicking Listen on the already-loaded track toggles Play/Pause immediately.
+        const pickSoloMatch = () => {
+            if (autoSoloHz == null || !ab.signals.length) return null;
+            return ab.signals.find((s) => Math.abs(Number(s.hz) - Number(autoSoloHz)) <= 25) || null;
+        };
+        // Clicking Listen on the already-loaded track toggles Play/Pause immediately,
+        // or switches straight to the requested solo frequency when handed off from Spectrogram.
         if (listeningRowId === row.id && !abCard.hidden && ab.buffers && !ab.loading) {
+            const m = pickSoloMatch();
+            if (m) {
+                if (!ab.playing) startABPlayback(ab.offset || 0);
+                selectRemovedSignal(m.index);
+                return;
+            }
             toggleABPlay();
             return;
         }
@@ -893,6 +1035,11 @@ export function initDetectorTab() {
         ab.offset = 0;
         ab.duration = 0;
         ab.peaks = [];
+        ab.signals = [];
+        ab.signalIdx = null;
+        ab.signalBuffers = {};
+        ab.signalLoading = null;
+        if (abSignalsWrap) abSignalsWrap.hidden = true;
         abCard.hidden = false;
         if (abTitle) abTitle.textContent = row.name;
         if (abSub) {
@@ -914,6 +1061,11 @@ export function initDetectorTab() {
             ab.duration = Number(info.duration_s || 0);
             ab.peaks = info.peaks || [];
             ab.autoBoostDb = Number(info.auto_boost_db ?? 18);
+            ab.removedRelDb = Number(info.removed_rel_db ?? -36);
+            ab.signals = Array.isArray(info.signals) ? info.signals : [];
+            ab.signalIdx = null;
+            ab.signalBuffers = {};
+            ab.signalLoading = null;
             const b = info.before || {};
             const a = info.after || {};
             if (abDelta) {
@@ -921,9 +1073,8 @@ export function initDetectorTab() {
                 abDelta.textContent = `${Number(b.score ?? 0).toFixed(1)} → ${aLbl} (${Number(a.score ?? 0).toFixed(1)})`;
                 abDelta.hidden = false;
             }
-            if (abRemSub) {
-                abRemSub.textContent = `Only what was removed (${info.removed_rel_db} dB · auto +${ab.autoBoostDb.toFixed(0)} dB)`;
-            }
+            updateRemovedSubtext();
+            renderSignalChips();
             if (abSub) abSub.textContent = 'Decoding 3 synced tracks…';
             drawABWave();
 
@@ -944,8 +1095,15 @@ export function initDetectorTab() {
             if (abSub) {
                 abSub.textContent = 'Press 1 Original · 2 Cleaned · 3 Removed · Space Play/Pause · ←/→ ±5s';
             }
-            setABArm('orig');
-            startABPlayback(0);
+            const soloMatch = pickSoloMatch();
+            if (soloMatch) {
+                setABArm('removed');
+                startABPlayback(0);
+                selectRemovedSignal(soloMatch.index);
+            } else {
+                setABArm('orig');
+                startABPlayback(0);
+            }
         } catch (err) {
             if (seq !== ab.loadSeq) return;
             ab.loading = false;
@@ -960,6 +1118,14 @@ export function initDetectorTab() {
 
     // ── Event wiring ────────────────────────────────────────────────────
     abArmBtns.forEach((b) => b.addEventListener('click', () => setABArm(b.dataset.abArm)));
+    if (abSigList) {
+        abSigList.addEventListener('click', (e) => {
+            const chip = e.target.closest('button.det-sig-chip[data-sig-idx]');
+            if (!chip) return;
+            const raw = chip.dataset.sigIdx;
+            selectRemovedSignal(raw === 'all' ? null : Number(raw));
+        });
+    }
     if (abPlayBtn) abPlayBtn.addEventListener('click', toggleABPlay);
     if (abBackBtn) abBackBtn.addEventListener('click', () => seekAB(abPos() - 5));
     if (abFwdBtn) abFwdBtn.addEventListener('click', () => seekAB(abPos() + 5));
@@ -1001,6 +1167,15 @@ export function initDetectorTab() {
             }
         });
     });
+    document.addEventListener('shimmer:audio-play', (e) => {
+        if (e.detail && e.detail.source === 'detector') return;
+        if (ab.playing) {
+            ab.offset = abPos();
+            stopABNodes();
+            drawABWave();
+            renderTable();
+        }
+    });
 
     tbody.addEventListener('click', async (ev) => {
         const chk = ev.target.closest('input.det-row-chk[data-act="toggle"]');
@@ -1021,7 +1196,7 @@ export function initDetectorTab() {
             const row = rows.find((r) => r.id === id);
             if (!row || !row.path) return;
             if (btn.dataset.act === 'ab') {
-                openSimpleAB(row);
+                openSimpleAB(row, { autoSoloHz: d.hz != null ? Number(d.hz) : null });
             } else if (btn.dataset.act === 'clean') {
                 runCleanOnly([row.path]);
             } else if (btn.dataset.act === 'master') {
@@ -1322,6 +1497,28 @@ export function initDetectorTab() {
             scanSingleFiles(e.dataTransfer?.files);
         });
     }
+
+    // Handoff from Master tab Hero AI Vocoder Shield ("Solo signals ↗")
+    document.addEventListener('shimmer:inspect-comb-path', (ev) => {
+        const d = ev.detail || {};
+        if (!d.path) return;
+        const detTabBtn = document.querySelector('.tab[data-tab="detector"]');
+        if (detTabBtn) detTabBtn.click();
+        let row = rows.find((r) => r.path && r.path.toLowerCase() === String(d.path).toLowerCase());
+        if (!row) {
+            row = {
+                id: nextId++,
+                name: d.name || String(d.path).split(/[\\/]/).pop() || 'Track',
+                rel_path: d.name || '',
+                path: d.path,
+                result: d.analysis || { detected: true, verdict: 'moderate', score: 50 },
+                selected: true,
+            };
+            rows.unshift(row);
+            renderTable();
+        }
+        openSimpleAB(row, { autoSoloHz: d.hz != null ? Number(d.hz) : null });
+    });
 
     renderTable();
 }

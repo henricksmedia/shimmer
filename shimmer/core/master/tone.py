@@ -360,16 +360,22 @@ def guard_tone_curve(curve_db: List[float],
     return delta.tolist()
 
 
-def side_no_boost_bands(fixes: Optional[Dict[str, float]] = None) -> Tuple[Tuple[float, float], ...]:
+def side_no_boost_bands(
+    fixes: Optional[Dict[str, float]] = None,
+    *,
+    ai_shield_active: bool = False,
+) -> Tuple[Tuple[float, float], ...]:
     """Frequency ranges where Tone EQ should keep Stereo Side <= 0 dB so
-    metallic side shimmer/sheen is never lifted back up."""
-    if not fixes:
-        return ()
+    metallic side shimmer/sheen and brittle AI treble debris are never lifted
+    back up. Mid channel still receives the full Tone EQ boost."""
     bands = []
-    if float(fixes.get("shimmer", 0.0)) > 0.0:
-        bands.append((750.0, 5600.0))
-    if float(fixes.get("sheen", 0.0)) > 0.0:
-        bands.append((4500.0, 14000.0))
+    if fixes:
+        if float(fixes.get("shimmer", 0.0)) > 0.0:
+            bands.append((750.0, 5600.0))
+        if float(fixes.get("sheen", 0.0)) > 0.0:
+            bands.append((4500.0, 14000.0))
+    if ai_shield_active:
+        bands.append((4000.0, 20000.0))
     return tuple(bands)
 
 

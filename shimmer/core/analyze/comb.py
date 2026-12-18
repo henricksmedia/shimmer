@@ -38,7 +38,7 @@ _COMMON_SPACINGS_HZ: Tuple[float, ...] = (
 COMB_LO_HZ = 1000.0
 COMB_HI_HZ = 7950.0
 UPPER_LO_HZ = 3000.0
-EXT_HI_HZ = 19500.0
+EXT_HI_HZ = 20200.0
 
 # Razor-narrow FWHM limit (Hz) that separates crystal-locked vocoder comb
 # spikes (1.5-3.5 Hz) from musical notes/vibrato (8-25 Hz).
@@ -66,7 +66,7 @@ FAINT_MIN_TEETH = 4
 
 @dataclass(frozen=True)
 class CombTooth:
-    """One verified razor-narrow stationary comb tooth."""
+    """One verified stationary comb tooth."""
     hz: float
     grid_hz: float
     excess_db: float
@@ -74,6 +74,7 @@ class CombTooth:
     first_half_db: float
     second_half_db: float
     is_subgrid: bool = False
+    tooth_kind: str = "primary"  # "primary" | "subgrid" | "modulated" | "clock"
 
 
 @dataclass(frozen=True)
@@ -100,6 +101,92 @@ class CombAnalysis:
     mid_teeth: Tuple[CombTooth, ...] = field(default_factory=tuple)
     side_teeth: Tuple[CombTooth, ...] = field(default_factory=tuple)
 
+    def audible_signals(self, max_signals: int = 12,
+                        min_hz: float = 2000.0) -> List[Dict[str, Any]]:
+        """Distinct standout high-pitched AI signals removed on this track,
+        merging Mid & Side teeth within +/- 12 Hz, sorted strongest first."""
+        if not self.detected or (not self.mid_teeth and not self.side_teeth):
+            return []
+
+        def _half_bw(t: CombTooth) -> float:
+            if t.tooth_kind == "clock":
+                return 8.0
+            if t.tooth_kind == "modulated" or t.fwhm_hz > MAX_TOOTH_FWHM_HZ:
+                return max(16.0, min(28.0, 1.55 * t.fwhm_hz))
+            if t.is_subgrid or t.tooth_kind == "subgrid":
+                return 10.0
+            return 16.0
+
+        kind_labels = {
+            "primary": "Vocoder carrier",
+            "modulated": "Modulated whistle",
+            "subgrid": "Sub-grid tone",
+            "clock": "Clock spike",
+            "whistle": "Fixed high-pitch whistle",
+        }
+
+        tagged: List[Tuple[str, CombTooth]] = (
+            [("Mid", t) for t in self.mid_teeth if t.hz >= min_hz]
+            + [("Side", t) for t in self.side_teeth if t.hz >= min_hz]
+        )
+        if not tagged:
+            return []
+
+        # Group Mid & Side teeth at the same frequency (within +/- 12 Hz)
+        tagged.sort(key=lambda item: -item[1].excess_db)
+        groups: List[Dict[str, Any]] = []
+        for ch, t in tagged:
+            match = None
+            for g in groups:
+                if abs(g["hz"] - t.hz) <= 12.0:
+                    match = g
+                    break
+            if match is None:
+                groups.append({
+                    "hz": float(t.hz),
+                    "excess_db": float(t.excess_db),
+                    "fwhm_hz": float(t.fwhm_hz),
+                    "channels": {ch},
+                    "kind": t.tooth_kind,
+                    "half_bw_hz": _half_bw(t),
+                })
+            else:
+                match["channels"].add(ch)
+                if t.excess_db > match["excess_db"]:
+                    match["hz"] = float(t.hz)
+                    match["excess_db"] = float(t.excess_db)
+                    match["fwhm_hz"] = float(t.fwhm_hz)
+                    match["kind"] = t.tooth_kind
+                match["half_bw_hz"] = max(match["half_bw_hz"], _half_bw(t))
+
+        strong = [g for g in groups if g["excess_db"] >= 3.0]
+        if not strong:
+            strong = [g for g in groups if g["excess_db"] >= 1.5][:3]
+        strong.sort(key=lambda g: -g["excess_db"])
+        strong = strong[:max(1, int(max_signals))]
+
+        out: List[Dict[str, Any]] = []
+        for idx, g in enumerate(strong):
+            chs = g["channels"]
+            ch_lbl = "Mid+Side" if len(chs) >= 2 else next(iter(chs))
+            hz = g["hz"]
+            lbl = f"{hz / 1000.0:.2f} kHz" if hz >= 1000.0 else f"{hz:.0f} Hz"
+            # Trim trailing zero on exact tenths (e.g. 14.20 kHz -> 14.2 kHz)
+            if lbl.endswith("0 kHz"):
+                lbl = lbl[:-5] + " kHz"
+            out.append({
+                "index": idx,
+                "hz": round(hz, 1),
+                "label": lbl,
+                "excess_db": round(g["excess_db"], 1),
+                "fwhm_hz": round(g["fwhm_hz"], 1),
+                "channel": ch_lbl,
+                "kind": g["kind"],
+                "kind_label": kind_labels.get(g["kind"], "Vocoder tone"),
+                "half_bw_hz": round(g["half_bw_hz"], 1),
+            })
+        return out
+
     def as_dict(self) -> Dict[str, Any]:
         return {
             "detected": bool(self.detected),
@@ -124,6 +211,7 @@ class CombAnalysis:
             },
             "top_teeth_hz": [round(t.hz, 1) for t in sorted(
                 self.mid_teeth, key=lambda t: -t.excess_db)[:12]],
+            "signals": self.audible_signals(),
         }
 
 
@@ -227,6 +315,22 @@ def _peak_fwhm_hz(ex: np.ndarray, f: np.ndarray, pk_i: int) -> float:
     else:
         f_r = float(f[r_idx])
     return max(0.0, f_r - f_l)
+
+
+def _local_fwhm_hz(ex: np.ndarray, f: np.ndarray, pk_i: int) -> float:
+    """First-crossing FWHM (Hz) around `pk_i` (ignores separate modulation sidebands)."""
+    h = float(ex[pk_i])
+    if h <= 0.0:
+        return 999.0
+    half = 0.5 * h
+    bin_hz = float(f[1] - f[0])
+    l_idx = pk_i
+    while l_idx > 0 and ex[l_idx] > half:
+        l_idx -= 1
+    r_idx = pk_i
+    while r_idx < ex.size - 1 and ex[r_idx] > half:
+        r_idx += 1
+    return max(0.0, (r_idx - l_idx) * bin_hz)
 
 
 def _refine_peak_hz(ex: np.ndarray, f: np.ndarray, pk_i: int) -> float:
@@ -363,11 +467,294 @@ def _evaluate_grid(f: np.ndarray, ex: np.ndarray, ex1: np.ndarray, ex2: np.ndarr
         teeth.append(CombTooth(
             hz=hz, grid_hz=m, excess_db=val, fwhm_hz=fwhm,
             first_half_db=e1, second_half_db=e2, is_subgrid=is_subgrid,
+            tooth_kind="subgrid" if is_subgrid else "primary",
         ))
 
     g_mean = float(np.mean(grid_vals)) if grid_vals else 0.0
     o_mean = float(np.mean(off_vals)) if off_vals else 0.0
     return teeth, g_mean, o_mean, total
+
+
+def _collect_modulated_grid_teeth(
+    f: np.ndarray,
+    ex: np.ndarray,
+    ex1: np.ndarray,
+    ex2: np.ndarray,
+    sp: float,
+    subgrid_hz: Optional[float],
+    existing_teeth: Sequence[CombTooth],
+) -> List[CombTooth]:
+    """Repair-only pass (runs ONLY after all 4 strict detector gates pass):
+    captures slightly modulated vocoder carrier whistles (8-22 Hz FWHM, >= 2.5 kHz)
+    sitting directly on the already-verified `sp` (or `subgrid_hz`) lattice and
+    stationary across both halves of the song."""
+    extra: List[CombTooth] = []
+    bin_hz = float(f[1] - f[0])
+    nyq_lim = min(EXT_HI_HZ, float(f[-1]) * 0.96)
+    seen_hz = [t.hz for t in existing_teeth]
+
+    grids: List[Tuple[float, bool, float, float]] = [(sp, False, LATTICE_TOL_HZ, 3.0)]
+    if subgrid_hz is not None:
+        grids.append((subgrid_hz, True, 2.2, 3.5))
+
+    for g_sp, is_sub, tol_hz, min_ex in grids:
+        half_bins = max(1, int(math.ceil(tol_hz / bin_hz)))
+        k0 = int(math.ceil(2500.0 / g_sp))
+        k1 = int(math.floor(nyq_lim / g_sp))
+        for k in range(k0, k1 + 1):
+            m = k * g_sp
+            if any(abs(m - e) <= 6.0 for e in seen_hz):
+                continue
+            ci = int(round(m / bin_hz))
+            a, b = max(1, ci - half_bins), min(f.size - 1, ci + half_bins + 1)
+            if b <= a:
+                continue
+            pk_i = a + int(np.argmax(ex[a:b]))
+            val = float(ex[pk_i])
+            if val < min_ex:
+                continue
+            e1, e2 = float(ex1[pk_i]), float(ex2[pk_i])
+            req = max(1.2, 0.35 * val)
+            if e1 < req or e2 < req:
+                continue
+            fw = _peak_fwhm_hz(ex, f, pk_i)
+            lfw = _local_fwhm_hz(ex, f, pk_i)
+            if fw > 22.0 or lfw > 20.0:
+                continue
+            hz = _refine_peak_hz(ex, f, pk_i)
+            if abs(hz - m) > tol_hz:
+                continue
+            extra.append(CombTooth(
+                hz=hz, grid_hz=m, excess_db=val, fwhm_hz=fw,
+                first_half_db=e1, second_half_db=e2,
+                is_subgrid=is_sub, tooth_kind="modulated",
+            ))
+            seen_hz.append(hz)
+    return extra
+
+
+def _collect_clock_subgrid_teeth(
+    f: np.ndarray,
+    ex_m: np.ndarray, ex1_m: np.ndarray, ex2_m: np.ndarray,
+    ex_s: np.ndarray, ex1_s: np.ndarray, ex2_s: np.ndarray,
+    has_side: bool,
+    sp: float,
+    existing_m: Sequence[CombTooth],
+    existing_s: Sequence[CombTooth],
+) -> Tuple[List[CombTooth], List[CombTooth]]:
+    """Repair-only pass (runs ONLY after all 4 strict detector gates pass):
+    discovers razor-sharp (<= 6.0 Hz FWHM, <= 1.2 Hz tolerance, stationary across
+    both halves) sub-harmonic clock spikes at sp/4, sp/8 (down to >= 23 Hz), and
+    sp/10 (when ~25 Hz). Activates a divisor lattice ONLY when >= 3 strong
+    (>= 3.0 dB) razor-sharp spikes confirm that clock sub-lattice is present."""
+    bin_hz = float(f[1] - f[0])
+    nyq_lim = min(EXT_HI_HZ, float(f[-1]) * 0.96)
+    seen_m = [t.hz for t in existing_m]
+    seen_s = [t.hz for t in existing_s]
+    add_m: List[CombTooth] = []
+    add_s: List[CombTooth] = []
+
+    divs = [4, 8]
+    if 24.0 <= sp / 10.0 <= 30.0:
+        divs.append(10)
+
+    for div in divs:
+        step = sp / float(div)
+        if step < 23.0:
+            continue
+        tol_hz = 1.2
+        half_bins = max(1, int(math.ceil(tol_hz / bin_hz)))
+        k0 = int(math.ceil(2000.0 / step))
+        k1 = int(math.floor(nyq_lim / step))
+        cand_m: List[CombTooth] = []
+        cand_s: List[CombTooth] = []
+
+        channels: List[Tuple[np.ndarray, np.ndarray, np.ndarray, List[float], List[CombTooth]]] = [
+            (ex_m, ex1_m, ex2_m, seen_m, cand_m),
+        ]
+        if has_side:
+            channels.append((ex_s, ex1_s, ex2_s, seen_s, cand_s))
+
+        for k in range(k0, k1 + 1):
+            if div in (4, 8) and k % 2 == 0:
+                continue  # already covered by coarser power-of-2 lattice
+            m = k * step
+            ci = int(round(m / bin_hz))
+            a, b = max(1, ci - half_bins), min(f.size - 1, ci + half_bins + 1)
+            if b <= a:
+                continue
+            for ch_ex, ch_e1, ch_e2, seen_hz, bucket in channels:
+                if any(abs(m - e) <= 5.0 for e in seen_hz):
+                    continue
+                pk_i = a + int(np.argmax(ch_ex[a:b]))
+                val = float(ch_ex[pk_i])
+                if val < 2.2:
+                    continue
+                e1, e2 = float(ch_e1[pk_i]), float(ch_e2[pk_i])
+                req = max(1.0, 0.35 * val)
+                if e1 < req or e2 < req:
+                    continue
+                fw = _peak_fwhm_hz(ch_ex, f, pk_i)
+                if fw > 6.0:
+                    continue
+                hz = _refine_peak_hz(ch_ex, f, pk_i)
+                if abs(hz - m) > tol_hz:
+                    continue
+                bucket.append(CombTooth(
+                    hz=hz, grid_hz=m, excess_db=val, fwhm_hz=fw,
+                    first_half_db=e1, second_half_db=e2,
+                    is_subgrid=True, tooth_kind="clock",
+                ))
+
+        strong_hits = sum(1 for t in (cand_m + cand_s) if t.excess_db >= 3.0)
+        if strong_hits >= 3:
+            add_m.extend(cand_m)
+            add_s.extend(cand_s)
+            seen_m.extend(t.hz for t in cand_m)
+            seen_s.extend(t.hz for t in cand_s)
+
+    return add_m, add_s
+
+
+def _cents_off_12tet(hz: float) -> float:
+    """Absolute cents distance from the nearest A440 12-TET pitch."""
+    midi = 69.0 + 12.0 * math.log2(max(hz, 1.0) / 440.0)
+    return abs(midi - round(midi)) * 100.0
+
+
+def _collect_offgrid_whistles_stereo(
+    f: np.ndarray,
+    S_m: np.ndarray, ex_m: np.ndarray, ex1_m: np.ndarray, ex2_m: np.ndarray,
+    S_s: np.ndarray, ex_s: np.ndarray, ex1_s: np.ndarray, ex2_s: np.ndarray,
+    has_side: bool,
+    existing_m: Sequence[CombTooth],
+    existing_s: Sequence[CombTooth],
+) -> Tuple[List[CombTooth], List[CombTooth]]:
+    """Repair-only pass (runs ONLY after all 4 strict detector gates pass):
+    catches stationary off-grid generator whistles that sit off the primary comb
+    lattice without touching real musical notes:
+      1. Single-channel razor-sharp (>= 3 kHz, FWHM <= 5.5 Hz, ex >= 4.5 dB,
+         h1/h2 >= 2.5 dB, > -78 dB, off-tune or >= 7.5 kHz & FWHM <= 4.0 Hz).
+      2. Stereo-locked razor-sharp (>= 3 kHz, FWHM <= 5.5 Hz, off-tune, matching
+         in BOTH Mid and Side within +/- 1.5 Hz, >= 3.5 / >= 2.8 dB).
+      3. Ultra-high off-tune modulated carrier (>= 12 kHz, >= 25 cents off 12-TET,
+         FWHM <= 24 Hz, ex >= 4.0 dB, h1/h2 >= 3.0 dB, > -85 dB)."""
+    from ..repair.notch import looks_like_a_note
+
+    bin_hz = float(f[1] - f[0])
+    nyq_lim = min(EXT_HI_HZ, float(f[-1]) * 0.96)
+    hi = np.where((f >= UPPER_LO_HZ) & (f <= nyq_lim))[0]
+    if hi.size < 16:
+        return [], []
+
+    seen_m = [t.hz for t in existing_m]
+    seen_s = [t.hz for t in existing_s]
+    add_m: List[CombTooth] = []
+    add_s: List[CombTooth] = []
+
+    def _scan_razor_cands(S_db, ex, ex1, ex2, seen_hz):
+        pks, _ = signal.find_peaks(ex[hi], height=2.8, distance=max(3, int(round(18.0 / bin_hz))))
+        cands = []
+        for p in pks:
+            bi = int(hi[p])
+            val = float(ex[bi])
+            e1, e2 = float(ex1[bi]), float(ex2[bi])
+            if e1 < 2.0 or e2 < 2.0:
+                continue
+            fw = _peak_fwhm_hz(ex, f, bi)
+            if fw > 6.5:
+                continue
+            hz = _refine_peak_hz(ex, f, bi)
+            if any(abs(hz - e) <= 15.0 for e in seen_hz):
+                continue
+            cands.append((hz, val, fw, e1, e2, float(S_db[bi])))
+        return cands
+
+    cands_m = _scan_razor_cands(S_m, ex_m, ex1_m, ex2_m, seen_m)
+    cands_s = _scan_razor_cands(S_s, ex_s, ex1_s, ex2_s, seen_s) if has_side else []
+
+    def _is_single_razor(hz: float, val: float, fw: float, e1: float, e2: float, lvl: float) -> bool:
+        if lvl < -78.0 or e1 < 2.5 or e2 < 2.5:
+            return False
+        if hz >= 7500.0 and fw <= 4.0 and val >= 3.5:
+            return True
+        if val < 4.5:
+            return False
+        return not looks_like_a_note(hz)
+
+    picked_m: set[int] = set()
+    picked_s: set[int] = set()
+
+    # Pass 1: single-channel verified razor-sharp whistles
+    for i, c in enumerate(cands_m):
+        if _is_single_razor(*c):
+            picked_m.add(i)
+    for j, c in enumerate(cands_s):
+        if _is_single_razor(*c):
+            picked_s.add(j)
+
+    # Pass 2: stereo-locked razor-sharp off-tune whistles (matching Mid & Side <= 1.5 Hz)
+    for i, (hm, vm, fwm, e1m, e2m, lm) in enumerate(cands_m):
+        for j, (hs, vs, fws, e1s, e2s, ls) in enumerate(cands_s):
+            if abs(hm - hs) > 1.5:
+                continue
+            if looks_like_a_note(hm) and looks_like_a_note(hs):
+                continue
+            if max(lm, ls) < -78.0:
+                continue
+            if max(vm, vs) >= 3.5 and min(vm, vs) >= 2.8 and max(min(e1m, e2m), min(e1s, e2s)) >= 2.2:
+                picked_m.add(i)
+                picked_s.add(j)
+
+    for i in sorted(picked_m):
+        hz, val, fw, e1, e2, _ = cands_m[i]
+        add_m.append(CombTooth(
+            hz=hz, grid_hz=hz, excess_db=val, fwhm_hz=fw,
+            first_half_db=e1, second_half_db=e2,
+            is_subgrid=True, tooth_kind="whistle",
+        ))
+        seen_m.append(hz)
+    for j in sorted(picked_s):
+        hz, val, fw, e1, e2, _ = cands_s[j]
+        add_s.append(CombTooth(
+            hz=hz, grid_hz=hz, excess_db=val, fwhm_hz=fw,
+            first_half_db=e1, second_half_db=e2,
+            is_subgrid=True, tooth_kind="whistle",
+        ))
+        seen_s.append(hz)
+
+    # Pass 3: ultra-high (>= 12 kHz) off-tune modulated carriers (>= 25c off 12-TET)
+    uh = np.where((f >= 12000.0) & (f <= nyq_lim))[0]
+    if uh.size >= 16:
+        ch_list = [(S_m, ex_m, ex1_m, ex2_m, seen_m, add_m)]
+        if has_side:
+            ch_list.append((S_s, ex_s, ex1_s, ex2_s, seen_s, add_s))
+        for S_db, ex, ex1, ex2, seen_hz, bucket in ch_list:
+            pks, _ = signal.find_peaks(ex[uh], height=4.0, distance=max(3, int(round(25.0 / bin_hz))))
+            for p in pks:
+                bi = int(uh[p])
+                if float(S_db[bi]) < -85.0:
+                    continue
+                val = float(ex[bi])
+                e1, e2 = float(ex1[bi]), float(ex2[bi])
+                if e1 < 3.0 or e2 < 3.0:
+                    continue
+                fw = _peak_fwhm_hz(ex, f, bi)
+                if fw > 24.0:
+                    continue
+                hz = _refine_peak_hz(ex, f, bi)
+                if any(abs(hz - e) <= 20.0 for e in seen_hz):
+                    continue
+                if _cents_off_12tet(hz) < 25.0:
+                    continue
+                bucket.append(CombTooth(
+                    hz=hz, grid_hz=hz, excess_db=val, fwhm_hz=fw,
+                    first_half_db=e1, second_half_db=e2,
+                    is_subgrid=True, tooth_kind="whistle",
+                ))
+                seen_hz.append(hz)
+
+    return add_m, add_s
 
 
 def _hull_autocorr(f: np.ndarray, S_db: np.ndarray, spacing_hz: float) -> Tuple[float, float, float]:
@@ -415,11 +802,13 @@ def analyze_comb(x: np.ndarray, sr: int, max_scan_s: float = 300.0) -> CombAnaly
         side = 0.5 * (arr[:, 0] - arr[:, 1])
         # Ignore Side if effectively mono (Side RMS > 40 dB below Mid)
         if float(np.mean(side ** 2)) > float(np.mean(mid ** 2)) * 1e-4:
-            _, _, ex_s, ex1_s, ex2_s = _channel_spectra(side, sr, n_fft, max_scan_s)
+            _, S_s, ex_s, ex1_s, ex2_s = _channel_spectra(side, sr, n_fft, max_scan_s)
         else:
             has_side = False
+            S_s = np.full_like(S_m, -120.0)
             ex_s = ex1_s = ex2_s = np.zeros_like(ex_m)
     else:
+        S_s = np.full_like(S_m, -120.0)
         ex_s = ex1_s = ex2_s = np.zeros_like(ex_m)
 
     cands = _discover_candidate_spacings(f, ex_m, ex1_m, ex2_m)
@@ -587,6 +976,33 @@ def analyze_comb(x: np.ndarray, sr: int, max_scan_s: float = 300.0) -> CombAnaly
         and side_hit_1_8 >= MODERATE_HIT_FRAC
     )
     detected = bool(mid_pass or side_pass)
+
+    # Repair-only tooth enrichment: runs ONLY after all 4 strict detector gates
+    # already confirmed a genuine vocoder comb (never alters detection/bypass).
+    if detected:
+        t_m_full = list(t_m_full)
+        t_s_full = list(t_s_full)
+        t_m_full.extend(_collect_modulated_grid_teeth(
+            f, ex_m, ex1_m, ex2_m, sp, subgrid_hz, t_m_full,
+        ))
+        if has_side:
+            t_s_full.extend(_collect_modulated_grid_teeth(
+                f, ex_s, ex1_s, ex2_s, sp, subgrid_hz, t_s_full,
+            ))
+        add_m, add_s = _collect_clock_subgrid_teeth(
+            f, ex_m, ex1_m, ex2_m, ex_s, ex1_s, ex2_s,
+            has_side, sp, t_m_full, t_s_full,
+        )
+        t_m_full = list(t_m_full) + add_m
+        t_s_full = list(t_s_full) + add_s
+        w_m, w_s = _collect_offgrid_whistles_stereo(
+            f, S_m, ex_m, ex1_m, ex2_m, S_s, ex_s, ex1_s, ex2_s,
+            has_side, t_m_full, t_s_full,
+        )
+        t_m_full = list(t_m_full) + w_m
+        t_s_full = list(t_s_full) + w_s
+        t_m_full = sorted(t_m_full, key=lambda t: t.hz)
+        t_s_full = sorted(t_s_full, key=lambda t: t.hz)
 
     if detected and (net_m >= STRONG_NET_DB or hit_1_8 >= STRONG_HIT_FRAC or max(ac1, ac2) >= 0.25):
         verdict = "strong"

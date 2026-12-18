@@ -91,6 +91,21 @@ def load_project(digest: str) -> Dict[str, Any]:
         return {}
 
 
+def save_master_draft(digest: str, recipe: Dict[str, Any],
+                      name: str = "") -> bool:
+    """Persist unsaved Master tab edits (trim, fades, EQ, fixes, tags, loudness)
+    onto the file's project record without touching `remix` or `master_recipe`."""
+    if not digest or not _DIGEST_RE.match(digest) or not isinstance(recipe, dict):
+        return False
+    proj = load_project(digest)
+    if name and not proj.get("name"):
+        proj["name"] = str(name)
+    draft = dict(recipe)
+    draft["updated_at"] = time.time()
+    proj["master_draft"] = draft
+    return save_project(digest, proj)
+
+
 def save_project(digest: str, data: Dict[str, Any]) -> bool:
     path = _project_path(digest)
     if not path:
@@ -202,6 +217,7 @@ def save_recipe(seed: str, recipe: Dict[str, Any],
             proj["name"] = rec["source_name"]
         proj["last_seed"] = s
         proj["master_recipe"] = rec
+        proj.pop("master_draft", None)
         save_project(source_digest, proj)
     return True
 

@@ -25,6 +25,8 @@ import { NAMES as SIZE_NAMES, downloadBlock, fitsSub, judge, mb as fmtMB, mmss,
 import { initReferenceMatch } from './reference-match.js';
 import { initQuickMaster } from './quick-master.js';
 import { initStudioBoard } from './studio-board.js';
+import { initShimmerChime, playShimmerChime } from './shimmer-chime.js';
+import { reportError, renderInlineError } from './errors.js';
 
 // The progress window's colours for the engine's stages (the stage list
 // itself comes from /api/rules). Signal order runs around the colour wheel.
@@ -71,6 +73,10 @@ export async function initSingleTab() {
     const dlLocFolder   = $('dl-location-folder');
     const dlState       = $('dl-state');
     const keepGenTags   = $('keep-gen-tags');
+    const sweepChimeToggle = $('sweep-chime-toggle');
+    const testChimeBtn  = $('test-chime-btn');
+    const sweepChimeEnabled = () => (!sweepChimeToggle || sweepChimeToggle.checked);
+    initShimmerChime();
     const settingsSeedsPath = $('settings-seeds-path');
     const settingsOpenSeedsBtn = $('settings-open-seeds-btn');
     const doneSaveSeedBtn = $('done-save-seed-btn');
@@ -321,9 +327,21 @@ export async function initSingleTab() {
     // startup, and that path (pushSettings -> syncDockStatus) used to
     // hit "Cannot access 'currentFile' before initialization".
     let currentFile = null;
+    let currentFileDigest = null;
+    let draftSaveTimer = null;
+    let lastDraftSig = '';
     let reviewQueue = null;
     let autoSweptSid = null;
     let recipeRestoredSid = null;
+    const combCleanToggle = $('comb-clean-toggle');
+    let lastCombAnalysis = null;
+    let safeAirUndo = null;
+    let applyingSafeAir = false;
+    const aiTrebleGuard = $('ai-treble-guard');
+    const atgIco = $('atg-ico');
+    const atgTitle = $('atg-title');
+    const atgSub = $('atg-sub');
+    const atgActions = $('atg-actions');
     // What stage 3 will do, from the live controls (never a stale copy):
     // the fixes the cards turn on, and master target or cleaning only.
     const dockStatus = $('dock-status');
@@ -826,11 +844,36 @@ export async function initSingleTab() {
     const customLufsGenres = $('custom-lufs-genres');
     const lhCard          = $('loudness-health');
     const lhBadge         = $('lh-badge');
+    const lhHeadline      = $('lh-headline');
+    const lhBarFill       = $('lh-bar-fill');
     const lhMetrics       = $('lh-metrics');
     const lhNote          = $('lh-note');
+    const lhAutoFitBtn    = $('lh-autofit-btn');
     const lhTightenSubBtn = $('lh-tighten-sub-btn');
+    const lhHearChorusBtn = $('lh-hear-chorus-btn');
+    const lhUndoBtn       = $('lh-undo-btn');
     const refTrackTab     = $('ref-track-tab');
     let customLufs = null;
+    let lastLoudnessHealth = null;
+    let lhUndoState = null;  // { fileKey, targetKey, customLufs, eq }
+
+    function fmtClockMinSec(sec) {
+        if (!Number.isFinite(Number(sec)) || Number(sec) < 0) return '0:00';
+        const total = Math.floor(Number(sec));
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+    }
+
+    function captureLhUndo() {
+        const fileKey = currentFile ? (currentFile.name || '') : '';
+        if (lhUndoState && lhUndoState.fileKey === fileKey) return;
+        const eq = eqPanel ? JSON.parse(JSON.stringify(eqPanel.getPayload())) : null;
+        lhUndoState = {
+            fileKey,
+            targetKey: masterTarget ? masterTarget.value : '',
+            customLufs,
+            eq,
+        };
+    }
 
     function effectiveTargetLufs() {
         return customLufs != null ? customLufs : loudnessLufs(RULES, masterTarget.value);
@@ -896,39 +939,88 @@ export async function initSingleTab() {
     }
 
     function renderLoudnessHealth(health) {
+        lastLoudnessHealth = health || null;
         if (!lhCard) return;
         if (!health || !masterEnabled.checked) {
             lhCard.hidden = true;
             return;
         }
+        const fileKey = currentFile ? (currentFile.name || '') : '';
+        if (lhUndoState && lhUndoState.fileKey !== fileKey) {
+            lhUndoState = null;
+        }
+
         const stress = health.stress || 'clean';
         lhCard.dataset.stress = stress;
         lhCard.hidden = false;
         if (lhBadge) {
-            lhBadge.textContent = stress === 'crushed' ? 'Crushed'
-                : stress === 'pushed' ? 'Pushed' : 'Punchy';
+            lhBadge.textContent = stress === 'crushed' ? 'Squashed'
+                : stress === 'pushed' ? 'Loud' : 'Punchy';
         }
+        if (lhHeadline) {
+            lhHeadline.textContent = health.headline || (
+                stress === 'crushed' ? 'Peaks are getting squashed'
+                : stress === 'pushed' ? 'Loud, with moderate limiting'
+                : 'Clean headroom and punch'
+            );
+        }
+        if (lhBarFill) {
+            const pct = typeof health.stress_pct === 'number'
+                ? Math.max(8, Math.min(100, health.stress_pct))
+                : (stress === 'crushed' ? 92 : stress === 'pushed' ? 62 : 28);
+            lhBarFill.style.width = `${pct}%`;
+        }
+
         const bits = [];
         if (typeof health.short_term_max_lufs === 'number') {
             bits.push(`Chorus −${Math.abs(health.short_term_max_lufs).toFixed(1)} LUFS`);
         }
         if (typeof health.total_peak_gr_db === 'number') {
-            bits.push(`${health.total_peak_gr_db.toFixed(1)} dB peak GR`);
+            bits.push(`${health.total_peak_gr_db.toFixed(1)} dB cut`);
         }
         if (typeof health.plr_db === 'number') {
             bits.push(`PLR ${health.plr_db.toFixed(1)} dB`);
         }
         if (lhMetrics) lhMetrics.textContent = bits.join(' · ');
-        const subNote = health.sub_heavy
-            ? ` Heavy sub-bass (25–60 Hz is +${Number(health.sub_excess_db || 0).toFixed(1)} dB over bass body) may eat headroom.`
+
+        const subExtra = (health.sub_heavy && health.cause !== 'sub_choking' && health.cause !== 'both')
+            ? ` Sub-bass (25–60 Hz) is +${Number(health.sub_excess_db || 0).toFixed(1)} dB over bass body.`
             : '';
-        if (lhNote) lhNote.textContent = (health.stress_note || '') + subNote;
+        if (lhNote) lhNote.textContent = (health.stress_note || '') + subExtra;
+
+        // 1-click Auto-fit button: shown when song is pushed/crushed and a cleaner sweet spot exists
+        const curTarget = effectiveTargetLufs();
+        const recLufs = (typeof health.recommended_lufs === 'number' && Number.isFinite(health.recommended_lufs))
+            ? health.recommended_lufs : null;
+        if (lhAutoFitBtn) {
+            const showFit = stress !== 'clean' && recLufs !== null && recLufs <= curTarget - 0.35;
+            lhAutoFitBtn.hidden = !showFit;
+            if (showFit) {
+                lhAutoFitBtn.textContent = `✦ Auto-fit (−${Math.abs(recLufs).toFixed(1)} LUFS)`;
+                lhAutoFitBtn.dataset.lufs = String(recLufs);
+            }
+        }
+
         if (lhTightenSubBtn) {
             const eq = eqPanel ? eqPanel.getPayload() : { enabled: false, bands: [] };
             const hasSubCut = eq.enabled && (eq.bands || []).some(
                 (b) => b && b.enabled !== false && b.type === 'highpass' && Number(b.freq_hz) >= 30 && Number(b.freq_hz) <= 50
             );
             lhTightenSubBtn.hidden = hasSubCut || !(health.sub_heavy || stress === 'crushed');
+        }
+
+        if (lhHearChorusBtn) {
+            const tLoud = typeof health.loudest_at_s === 'number' ? health.loudest_at_s : null;
+            const showHear = Boolean(currentFile && tLoud !== null && Number.isFinite(tLoud));
+            lhHearChorusBtn.hidden = !showHear;
+            if (showHear) {
+                lhHearChorusBtn.textContent = `Hear chorus (${fmtClockMinSec(tLoud)})`;
+                lhHearChorusBtn.dataset.time = String(tLoud);
+            }
+        }
+
+        if (lhUndoBtn) {
+            lhUndoBtn.hidden = !(lhUndoState && lhUndoState.fileKey === fileKey);
         }
     }
 
@@ -949,9 +1041,19 @@ export async function initSingleTab() {
             });
         });
     }
+    if (lhAutoFitBtn) {
+        lhAutoFitBtn.addEventListener('click', () => {
+            const rec = Number(lhAutoFitBtn.dataset.lufs);
+            if (!Number.isFinite(rec)) return;
+            captureLhUndo();
+            setCustomLufsValue(rec, { notify: true });
+            if (lhUndoBtn) lhUndoBtn.hidden = false;
+        });
+    }
     if (lhTightenSubBtn) {
         lhTightenSubBtn.addEventListener('click', () => {
             if (!eqPanel) return;
+            captureLhUndo();
             const cur = eqPanel.getPayload();
             const bands = Array.isArray(cur.bands) ? [...cur.bands] : [];
             const already = bands.some((b) => b && b.type === 'highpass' && Number(b.freq_hz) >= 30 && Number(b.freq_hz) <= 50);
@@ -962,6 +1064,41 @@ export async function initSingleTab() {
             eqPanel.setPayload(next);
             applyLiveEqPreview(next);
             lhTightenSubBtn.hidden = true;
+            if (lhUndoBtn) lhUndoBtn.hidden = false;
+            pushSettings();
+            schedulePreviewRender();
+        });
+    }
+    if (lhHearChorusBtn) {
+        lhHearChorusBtn.addEventListener('click', () => {
+            if (!player || !currentFile) return;
+            const t = Number(lhHearChorusBtn.dataset.time);
+            if (!Number.isFinite(t)) return;
+            const seekT = Math.max(0, t - 0.5);
+            wantTrack = 'processed';
+            if (!previewState.active && previewToggle) {
+                previewToggle.checked = true;
+                applyPreviewToggle(true);
+            } else if (player.activeTrack !== 'processed') {
+                player.setTrack('processed');
+            }
+            jumpToTime(seekT);
+            player.play();
+        });
+    }
+    if (lhUndoBtn) {
+        lhUndoBtn.addEventListener('click', () => {
+            if (!lhUndoState) return;
+            const prev = lhUndoState;
+            lhUndoState = null;
+            if (masterTarget && prev.targetKey) masterTarget.value = prev.targetKey;
+            customLufs = prev.customLufs;
+            syncCustomLufsUI();
+            if (eqPanel && prev.eq) {
+                eqPanel.setPayload(prev.eq);
+                applyLiveEqPreview(prev.eq);
+            }
+            lhUndoBtn.hidden = true;
             pushSettings();
             schedulePreviewRender();
         });
@@ -1036,6 +1173,7 @@ export async function initSingleTab() {
         },
         activate() {
             if (!this.loaded || !this.audio) return;
+            document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'ref' } }));
             if (player) player.pause();
             this.active = true;
             if (refTrackTab) refTrackTab.classList.add('active');
@@ -1064,10 +1202,19 @@ export async function initSingleTab() {
             if (!refDeck.active || !refDeck.audio) return;
             ev.preventDefault();
             ev.stopImmediatePropagation();
-            if (refDeck.audio.paused) refDeck.audio.play().catch(() => {});
+            if (refDeck.audio.paused) {
+                document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'ref' } }));
+                refDeck.audio.play().catch(() => {});
+            }
             else refDeck.audio.pause();
         }, true);
     }
+    document.addEventListener('shimmer:audio-play', (e) => {
+        if (e.detail && e.detail.source === 'ref') return;
+        if (refDeck.active && refDeck.audio && !refDeck.audio.paused) {
+            refDeck.audio.pause();
+        }
+    });
     if (refTrackTab) {
         refTrackTab.addEventListener('click', () => {
             if (refDeck.active) {
@@ -1095,7 +1242,10 @@ export async function initSingleTab() {
         } else if (ev.code === 'Space' && refDeck.active) {
             ev.preventDefault();
             ev.stopImmediatePropagation();
-            if (refDeck.audio.paused) refDeck.audio.play().catch(() => {});
+            if (refDeck.audio.paused) {
+                document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'ref' } }));
+                refDeck.audio.play().catch(() => {});
+            }
             else refDeck.audio.pause();
         }
     }, true);
@@ -1207,6 +1357,7 @@ export async function initSingleTab() {
         getSpectrum: () => (lastAnalysis && lastAnalysis.spectrum) || null,
         getCutoffHz: () => (lastAnalysis && Number(lastAnalysis.cutoff_hz)) || 0,
         getActiveFixes: () => (picker ? picker.payload().fixes : {}),
+        isAiFlagged: () => !!(lastCombAnalysis && lastCombAnalysis.detected),
     });
 
     // Top & tail. Live post-limiter Trim & Fades run at 0 ms in Web Audio
@@ -1226,6 +1377,7 @@ export async function initSingleTab() {
                 player.redraw();
             }
             if (reviewQueue) reviewQueue.scheduleCapture();
+            scheduleDraftSave();
         },
         onSeek: (t) => { if (player) player.seek(t); },
         onPlayFrom: (t) => {
@@ -1311,6 +1463,10 @@ export async function initSingleTab() {
         onTimeUpdate: updateSeek,
         onBufferChange: updateSeekBuffer,
         getTrim: () => (trimPanel ? trimPanel.getTrim() : null),
+        onInspectAiSignal: (sig) => {
+            if (!sig) return;
+            toggleSpecSoloSignal(sig);
+        },
         els: { original: audioOrig, processed: audioProc, removed: audioDiff },
         canvas: $('player-canvas'),
         playBtn: $('player-play'),
@@ -1379,6 +1535,26 @@ export async function initSingleTab() {
         getTonePlan: () => lastTonePlan,
         isToneApplied: () => toneApplied,
         onApplyTonePlan: () => applyTonePlan(),
+        isAiFlagged: () => !!(lastCombAnalysis && lastCombAnalysis.detected),
+        getCombInfo: () => {
+            const c = lastCombAnalysis;
+            const detected = !!(c && c.detected);
+            const sigCount = c
+                ? ((Array.isArray(c.signals) && c.signals.length) || Number(c.teeth_1_8k || 0))
+                : 0;
+            return {
+                detected,
+                enabled: combCleanEnabled(),
+                score: c ? Number(c.score || 0) : 0,
+                count: sigCount,
+                verdict: c ? (c.verdict || 'none') : 'none',
+            };
+        },
+        onToggleComb: () => {
+            if (!combCleanToggle) return;
+            combCleanToggle.checked = !combCleanToggle.checked;
+            combCleanToggle.dispatchEvent(new Event('change'));
+        },
     });
 
     // Transport buttons and scrubber.
@@ -1496,6 +1672,15 @@ export async function initSingleTab() {
     }
     if (keepGenTags) {
         keepGenTags.addEventListener('change', () => pushSettings());
+    }
+    if (sweepChimeToggle) {
+        sweepChimeToggle.checked = !(saved && saved.sweep_chime === false);
+        sweepChimeToggle.addEventListener('change', () => pushSettings());
+    }
+    if (testChimeBtn) {
+        testChimeBtn.addEventListener('click', () => {
+            playShimmerChime({ force: true });
+        });
     }
     // Populate central Seed Archive folder path in Settings & Seed popover
     fetchRecipesInfo().then((info) => {
@@ -1697,8 +1882,13 @@ export async function initSingleTab() {
     function adoptFile(file) {
         if (reviewQueue) reviewQueue.detachActiveTrack();
         currentFile = file;
+        currentFileDigest = null;
+        lastDraftSig = '';
+        clearTimeout(draftSaveTimer);
         autoSweptSid = null;
         recipeRestoredSid = null;
+        safeAirUndo = null;
+        stopSpecSolo();
         hideRecipeBanner();
         exportedSig = null;
         lastRun = null;
@@ -1813,12 +2003,14 @@ export async function initSingleTab() {
         ensurePreviewSession({quiet: true}).then((sid) => {
             if (currentFile !== file) return;      // superseded by a newer drop
             if (sid) {
-                trimPanel?.setSession(sid, previewState.durationS, lastEdges, lastDips, lastSmartTrim);
+                const waitingForRecipeChoice = !!(recipeBanner && !recipeBanner.hidden && !recipeBanner.classList.contains('is-warn'));
+                trimPanel?.setSession(sid, previewState.durationS, lastEdges, lastDips, lastSmartTrim, {
+                    suppressNotice: waitingForRecipeChoice,
+                });
                 // Auto-start full-song live pre-buffering immediately for Regular Mix;
                 // in AI Track mode, autoBtn kicks it off the moment AI Sweep finishes;
                 // if a previous-master Restore/Start Fresh banner is up, wait for the choice.
                 const waitingForAiSweep = !!(studioBoard && studioBoard.getIntent() === 'ai' && autoSweptSid === sid && autoBtn.disabled);
-                const waitingForRecipeChoice = !!(recipeBanner && !recipeBanner.hidden && !recipeBanner.classList.contains('is-warn'));
                 if (waitingForRecipeChoice) {
                     setPreviewStatus('Previous recipe found — Restore Settings or Start Fresh');
                 } else if (!waitingForAiSweep && previewToggle.checked) {
@@ -1841,6 +2033,9 @@ export async function initSingleTab() {
             localPath: track.source_path,
         };
         currentFile = file;
+        currentFileDigest = r.digest || null;
+        lastDraftSig = '';
+        clearTimeout(draftSaveTimer);
         autoSweptSid = r.session_id;
         recipeRestoredSid = r.session_id;
         hideRecipeBanner();
@@ -1938,8 +2133,17 @@ export async function initSingleTab() {
         lastEdges = r.edges || null;
         lastDips = r.level_dips || [];
         lastSmartTrim = r.smart_trim || null;
+        const queueHasTrim = !!(track && track.recipe && track.recipe.trim && (
+            track.recipe.trim.edges_reviewed
+            || Number(track.recipe.trim.in_s) > 0.001
+            || track.recipe.trim.out_s != null
+            || Number(track.recipe.trim.fade_in_s) > 0.001
+            || Number(track.recipe.trim.fade_out_s) > 0.001
+        ));
         trimPanel?.reset(audioUrl);
-        trimPanel?.setSession(r.session_id, r.duration_s, lastEdges, lastDips, lastSmartTrim);
+        trimPanel?.setSession(r.session_id, r.duration_s, lastEdges, lastDips, lastSmartTrim, {
+            suppressNotice: queueHasTrim,
+        });
 
         if (r.repair && r.repair.plan) setRepairPlan(r.repair.plan);
         setCombAnalysis(r.comb || null);
@@ -1960,8 +2164,15 @@ export async function initSingleTab() {
 
         // Apply this queue track's unique pre-analyzed recipe (fixes, Heavy sheen,
         // Balanced -11 LUFS, format, etc.) without letting auto-sweep overwrite it.
+        // Preserve newly detected Fixed Tones carrier whistles unless the recipe
+        // explicitly disabled them (fixes.tones === 0).
         if (track.recipe) {
-            applyRecipe(track.recipe, { includeTrim: true });
+            const hasNotches = !!(r.repair && r.repair.plan && Array.isArray(r.repair.plan.notches) && r.repair.plan.notches.length);
+            const rawFixes = (track.recipe.fixes && typeof track.recipe.fixes === 'object') ? track.recipe.fixes : {};
+            const mergedRecipe = (hasNotches && !('tones' in rawFixes))
+                ? { ...track.recipe, fixes: { ...rawFixes, tones: 1.0 } }
+                : track.recipe;
+            applyRecipe(mergedRecipe, { includeTrim: true });
         }
         if (studioBoard) {
             studioBoard.setSweepStatus('done', 'Loaded from Review Queue · trim & tweak before exporting');
@@ -2041,6 +2252,12 @@ export async function initSingleTab() {
             if (refMatch) {
                 const style = m.style && m.style !== 'reference' ? m.style : 'standard';
                 refMatch.setStyle(style, { notify: false });
+                if (m.tone_target === 'builtin' && (!m.style || m.style === 'standard')) {
+                    refMatch.setMode('builtin');
+                }
+                if (typeof m.match_amount === 'number' && Number.isFinite(m.match_amount)) {
+                    refMatch.setAmount(Math.round(m.match_amount * 100), { notify: false });
+                }
                 if (typeof m.reference_dynamics === 'boolean') {
                     refMatch.setReferenceDynamics(m.reference_dynamics, { notify: false });
                 }
@@ -2048,16 +2265,18 @@ export async function initSingleTab() {
             updateMasteringUI();
         }
 
-        // 3. 12-Band Parametric EQ
+        // 3. 12-Band Parametric EQ (sync both drawer UI and live Web Audio EQ overlay)
         if (recipe.eq && typeof recipe.eq === 'object') {
             const bands = Array.isArray(recipe.eq.bands) ? recipe.eq.bands : [];
-            eqPanel.setPayload({ enabled: !!recipe.eq.enabled && bands.length > 0, bands });
+            const eqNext = { enabled: !!recipe.eq.enabled && bands.length > 0, bands };
+            eqPanel.setPayload(eqNext);
+            applyLiveEqPreview(eqNext);
             toneApplied = false;
             toneAppliedBands = [];
             syncToneCards();
         }
 
-        // 4. Suggested EQ family & export options
+        // 4. Suggested EQ family, export options & per-notch overrides
         if (typeof recipe.tone_family === 'string' && recipe.tone_family) {
             toneState.family = recipe.tone_family;
         }
@@ -2070,10 +2289,35 @@ export async function initSingleTab() {
             combCleanToggle.checked = recipe.comb_clean;
             renderCombBadge();
         }
+        if (Array.isArray(recipe.disabled_notches) && lastRepair && Array.isArray(lastRepair.notches)) {
+            const disabled = recipe.disabled_notches.map(Number).filter(Number.isFinite);
+            if (disabled.length) {
+                lastRepair.notches.forEach((n) => {
+                    if (disabled.some((hz) => Math.abs(n.hz - hz) <= 10)) n.on = false;
+                });
+                renderRepairList();
+            }
+        }
 
-        // 5. Trim & Fades (opt-in when loading a seed from a different song, ON when restoring same song)
+        // 5. Trim & Fades + Track Tags (opt-in when borrowing a seed from another song, ON when restoring same song)
         if (includeTrim && recipe.trim && trimPanel && typeof trimPanel.setTrim === 'function') {
             trimPanel.setTrim(recipe.trim);
+        }
+        if (includeTrim && recipe.tags && typeof recipe.tags === 'object') {
+            const rt = recipe.tags;
+            if (tagTitle && typeof rt.title === 'string' && rt.title.trim()) {
+                tagTitle.value = rt.title.trim();
+                tagTitle.dataset.user = '1';
+                if (tagTitleHint) {
+                    tagTitleHint.textContent = 'Restored saved title.';
+                    tagTitleHint.classList.remove('warn');
+                }
+            }
+            for (const key of ['track', 'artist', 'album_artist', 'album', 'genre', 'year', 'copyright', 'isrc']) {
+                if (tagFields[key] && typeof rt[key] === 'string' && rt[key].trim()) {
+                    tagFields[key].value = rt[key].trim();
+                }
+            }
         }
 
         if (studioBoard) {
@@ -2096,18 +2340,23 @@ export async function initSingleTab() {
         const rec = match.recipe;
         const seed = match.seed || rec.seed || '';
         const isExport = match.kind === 'export_seed';
+        const isDraft = match.kind === 'draft';
         recipeBanner.classList.toggle('is-warn', isExport);
-        if (recipeBannerIco) recipeBannerIco.textContent = isExport ? 'warning' : 'history';
+        if (recipeBannerIco) recipeBannerIco.textContent = isExport ? 'warning' : (isDraft ? 'edit_note' : 'history');
         if (recipeBannerTitle) {
             recipeBannerTitle.innerHTML = isExport
                 ? `Shimmer export detected <span class="rb-seed-tag">#${seed}</span>`
-                : `Previous master found for this track <span class="rb-seed-tag">#${seed}</span>`;
+                : isDraft
+                    ? 'Unsaved draft found for this track'
+                    : `Previous master found for this track <span class="rb-seed-tag">#${seed}</span>`;
         }
         if (recipeBannerSub) {
             const sum = rec.summary ? `Recipe: ${rec.summary}` : '';
             recipeBannerSub.textContent = isExport
                 ? `Re-mastering an already-mastered file can hurt sound quality. Drop the original file to re-tweak${sum ? ` · ${sum}` : ''}.`
-                : (sum || 'Restore the exact cleanup, style, EQ & fades you exported last time.');
+                : isDraft
+                    ? 'Restore the trim, fades, EQ, title, and settings you edited last time before exporting.'
+                    : (sum || 'Restore the exact cleanup, style, EQ, title & fades you exported last time.');
         }
         if (recipeBannerActions) {
             recipeBannerActions.innerHTML = '';
@@ -2137,7 +2386,7 @@ export async function initSingleTab() {
                 const restoreBtn = document.createElement('button');
                 restoreBtn.type = 'button';
                 restoreBtn.className = 'btn btn-primary btn-sm';
-                restoreBtn.textContent = 'Restore Settings';
+                restoreBtn.textContent = isDraft ? 'Restore Draft' : 'Restore Settings';
                 restoreBtn.addEventListener('click', () => {
                     applyRecipe(rec, { includeTrim: true });
                     hideRecipeBanner();
@@ -2149,6 +2398,7 @@ export async function initSingleTab() {
                 dismissBtn.textContent = 'Start Fresh';
                 dismissBtn.addEventListener('click', () => {
                     hideRecipeBanner();
+                    if (trimPanel && trimPanel.revealPendingEdgeNotice) trimPanel.revealPendingEdgeNotice();
                     const sid = previewState.sessionId;
                     if (studioBoard && studioBoard.getIntent() === 'ai' && sid && autoSweptSid !== sid && !autoBtn.disabled) {
                         autoSweptSid = sid;
@@ -2363,6 +2613,35 @@ export async function initSingleTab() {
         }
     });
 
+    function flushDraftSave({ keepalive = false } = {}) {
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = null;
+        if (!currentFileDigest || !currentFile || currentFile.isLocalQueue) return;
+        // Never clobber an existing recipe/draft while the Restore/Start Fresh prompt is still open
+        if (recipeBanner && !recipeBanner.hidden && !recipeBanner.classList.contains('is-warn')) return;
+        const recipe = captureCurrentRecipe();
+        const sig = JSON.stringify(recipe);
+        if (sig === lastDraftSig) return;
+        lastDraftSig = sig;
+        try {
+            fetch(`/api/project/${encodeURIComponent(currentFileDigest)}/draft`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ recipe, name: currentFile.name || '' }),
+                keepalive: !!keepalive,
+            }).catch(() => {});
+        } catch (_) {}
+    }
+
+    function scheduleDraftSave() {
+        if (!currentFileDigest || !currentFile || currentFile.isLocalQueue) return;
+        if (recipeBanner && !recipeBanner.hidden && !recipeBanner.classList.contains('is-warn')) return;
+        clearTimeout(draftSaveTimer);
+        draftSaveTimer = setTimeout(() => flushDraftSave({ keepalive: false }), 1500);
+    }
+
+    window.addEventListener('pagehide', () => flushDraftSave({ keepalive: true }));
+
     function captureCurrentRecipe() {
         const p = picker.payload();
         const fixes = {};
@@ -2381,6 +2660,9 @@ export async function initSingleTab() {
             intensity: m.intensity || 'med',
             tilt: m.tilt || 'neutral',
             style: m.style && m.style !== 'reference' ? m.style : 'standard',
+            tone_target: m.tone_target || 'standard',
+            match_amount: (typeof m.match_amount === 'number' && Number.isFinite(m.match_amount))
+                ? Number(m.match_amount.toFixed(3)) : 0.5,
             reference_dynamics: !!m.reference_dynamics,
         };
         const tr = trimPanel ? trimPanel.getTrim() : null;
@@ -2393,8 +2675,17 @@ export async function initSingleTab() {
             fade_out_shape: tr.fadeOutShape || 'scurve',
             fade_in_tension: Number((tr.fadeInTension || 0).toFixed(4)),
             fade_out_tension: Number((tr.fadeOutTension || 0).toFixed(4)),
+            edges_reviewed: !!tr.edgesReviewed,
         } : null;
         const eq = eqPanel ? eqPanel.getPayload() : { enabled: false, bands: [] };
+        const tp = tagsPayload();
+        const tags = {};
+        for (const key of ['title', 'track', 'artist', 'album_artist', 'album', 'genre', 'year', 'copyright', 'isrc']) {
+            if (typeof tp[key] === 'string' && tp[key].trim()) tags[key] = tp[key].trim();
+        }
+        const disabledNotches = (lastRepair && Array.isArray(lastRepair.notches))
+            ? lastRepair.notches.filter((n) => !n.on).map((n) => Math.round(n.hz))
+            : [];
         const out = {
             fixes,
             fix_modes: (p && p.fix_modes) ? { ...p.fix_modes } : {},
@@ -2407,6 +2698,8 @@ export async function initSingleTab() {
             tone_family: toneState.family || 'neutral',
         };
         if (trim) out.trim = trim;
+        if (Object.keys(tags).length) out.tags = tags;
+        if (disabledNotches.length) out.disabled_notches = disabledNotches;
         return out;
     }
 
@@ -2551,39 +2844,457 @@ export async function initSingleTab() {
     // ── Static repair (fixed lines) ─────────────────────────────────────
     const repairListEl = $('repair-list');
 
-    const combCleanToggle = $('comb-clean-toggle');
-    const combGuardBadge = $('comb-guard-badge');
-    let lastCombAnalysis = null;
+    const combGuardBadge  = $('comb-guard-badge');
+    const aiShieldCard    = $('ai-shield-card');
+    const aisIco          = $('ais-ico');
+    const aisSub          = $('ais-sub');
+    const aisSwitchTxt    = $('ais-switch-txt');
+    const aisSignals      = $('ais-signals');
+    const aisFoot         = $('ais-foot');
+    const aisFootNote     = $('ais-foot-note');
+    const aisSpecBtn      = $('ais-spec-btn');
+    const aisSoloBtn      = $('ais-solo-btn');
+    const specAiToggle    = $('spec-ai-toggle');
+    const specAiToggleLbl = $('spec-ai-toggle-lbl');
+    const specSoloPill    = $('spec-solo-pill');
+    const specSoloLbl     = $('spec-solo-lbl');
+    const specSolo = { audio: null, idx: -1, seq: 0, url: '' };
+
+    function stopSpecSolo() {
+        specSolo.seq += 1;
+        specSolo.idx = -1;
+        if (specSolo.audio) {
+            try { specSolo.audio.pause(); } catch (_) {}
+            specSolo.audio.src = '';
+            specSolo.audio = null;
+        }
+        if (specSolo.url) {
+            try { URL.revokeObjectURL(specSolo.url); } catch (_) {}
+            specSolo.url = '';
+        }
+        if (specSoloPill) specSoloPill.hidden = true;
+        if (player && player.setActiveSoloIdx) player.setActiveSoloIdx(-1);
+    }
+
+    document.addEventListener('shimmer:audio-play', (ev) => {
+        if (ev && ev.detail && ev.detail.owner !== 'spec-solo' && specSolo.idx >= 0) {
+            stopSpecSolo();
+        }
+    });
+    if (specSoloPill) specSoloPill.addEventListener('click', stopSpecSolo);
+
+    async function toggleSpecSoloSignal(sig) {
+        const sigs = (lastCombAnalysis && Array.isArray(lastCombAnalysis.signals)) ? lastCombAnalysis.signals : [];
+        const idx = typeof sig.index === 'number'
+            ? sig.index
+            : sigs.findIndex((s) => Math.abs(Number(s.hz) - Number(sig.hz)) < 2);
+        if (idx < 0) return;
+
+        // Clicking the currently-soloing tag toggles it OFF cleanly
+        if (specSolo.idx === idx) {
+            stopSpecSolo();
+            return;
+        }
+        stopSpecSolo();
+        const mySeq = ++specSolo.seq;
+        specSolo.idx = idx;
+        if (player && player.setActiveSoloIdx) player.setActiveSoloIdx(idx);
+        if (specSoloLbl) specSoloLbl.textContent = `Isolating ${sig.label}…`;
+        if (specSoloPill) specSoloPill.hidden = false;
+
+        try {
+            const sid = await ensurePreviewSession();
+            if (!sid || mySeq !== specSolo.seq) return;
+            const atS = player && typeof player.getTime === 'function' ? Math.max(0, Number(player.getTime()) || 0) : 0;
+            const url = `/api/session/${encodeURIComponent(sid)}/comb-signal/${idx}?start_s=${atS.toFixed(1)}&dur_s=16`;
+            const res = await fetch(url);
+            if (!res.ok) throw new Error(`Could not isolate ${sig.label} (${res.status})`);
+            const blob = await res.blob();
+            if (mySeq !== specSolo.seq) return;
+            const objUrl = URL.createObjectURL(blob);
+            specSolo.url = objUrl;
+            const a = new Audio(objUrl);
+            a.loop = true;
+            specSolo.audio = a;
+            // Pause any other audio player across Shimmer via global single-audio lock
+            document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { owner: 'spec-solo' } }));
+            await a.play();
+            if (mySeq !== specSolo.seq) {
+                try { a.pause(); } catch (_) {}
+                return;
+            }
+            if (specSoloLbl) specSoloLbl.textContent = `Soloing ${sig.label} (+${Number(sig.excess_db || 0).toFixed(0)} dB)`;
+        } catch (err) {
+            if (mySeq !== specSolo.seq) return;
+            stopSpecSolo();
+            reportError(err, { where: 'Spectrogram Signal Solo' });
+        }
+    }
+    function syncPlayerAiSignals() {
+        const c = lastCombAnalysis;
+        const detected = !!(c && c.detected);
+        const sigs = detected && Array.isArray(c.signals) ? c.signals : [];
+        if (player && player.setAiSignals) {
+            player.setAiSignals({
+                detected,
+                shieldOn: combCleanEnabled(),
+                signals: sigs,
+            });
+        }
+        const lbl = $('spec-ai-toggle-lbl');
+        if (lbl) {
+            lbl.textContent = sigs.length ? `AI Signals (${sigs.length})` : 'AI Signals';
+        }
+    }
+    if (aisSpecBtn) {
+        aisSpecBtn.addEventListener('click', () => {
+            if (player && player.setShowAiSignals) player.setShowAiSignals(true);
+            if (specAiToggle) specAiToggle.classList.add('active');
+            if (studioBoard && studioBoard.setStage) studioBoard.setStage('spec', { expand: true });
+        });
+    }
+    if (specAiToggle) {
+        specAiToggle.addEventListener('click', () => {
+            if (!player || !player.setShowAiSignals) return;
+            const next = !player.getShowAiSignals();
+            player.setShowAiSignals(next);
+            specAiToggle.classList.toggle('active', next);
+        });
+    }
     function combCleanEnabled() {
         return !combCleanToggle || !!combCleanToggle.checked;
     }
     function renderCombBadge() {
-        if (!combGuardBadge) return;
         const on = combCleanEnabled();
         const c = lastCombAnalysis;
-        if (!on) {
-            combGuardBadge.textContent = 'Off';
-            combGuardBadge.style.color = 'var(--fg-3)';
+        if (aisSwitchTxt) aisSwitchTxt.textContent = on ? 'ON' : 'OFF';
+        if (!aiShieldCard) {
+            if (combGuardBadge) combGuardBadge.textContent = on ? 'Armed' : 'Off';
             return;
         }
         if (!c) {
-            combGuardBadge.textContent = 'Pre-master · auto-bypass';
-            combGuardBadge.style.color = 'var(--fg-3)';
+            aiShieldCard.dataset.state = on ? 'ready' : 'off';
+            delete aiShieldCard.dataset.sev;
+            if (aisIco) aisIco.textContent = on ? 'shield' : 'gpp_maybe';
+            if (combGuardBadge) {
+                combGuardBadge.textContent = on ? 'Ready' : 'Off';
+                combGuardBadge.title = 'AI Fingerprint Score (0–100). Strong (60–100) or Moderate (35–59) means hidden AI tones were found. Clean (0–34) bypasses bit-exact.';
+            }
+            if (aisSub) {
+                aisSub.textContent = on
+                    ? 'Scans every track for hidden AI fingerprints automatically.'
+                    : 'Shield is turned off — hidden AI fingerprints will not be cleaned.';
+            }
+            if (aisSignals) { aisSignals.hidden = true; aisSignals.innerHTML = ''; }
+            if (aisFoot) aisFoot.hidden = true;
             return;
         }
+        const sigs = Array.isArray(c.signals) ? c.signals : [];
+        const hasLocal = !!(currentFile && currentFile.localPath);
         if (c.detected) {
-            const sp = c.spacing_hz ? `${Math.round(c.spacing_hz)} Hz` : 'Comb';
-            const nt = c.teeth_1_8k || 0;
-            combGuardBadge.textContent = `${sp} · ${nt} teeth (active)`;
-            combGuardBadge.style.color = 'var(--cyan, #38bdf8)';
+            const score = Number(c.score ?? 0).toFixed(1);
+            const sp = c.spacing_hz ? `${Math.round(c.spacing_hz)} Hz grid` : 'AI comb grid';
+            const sev = c.verdict === 'strong' ? 'strong' : 'moderate';
+            const vLbl = c.verdict === 'strong' ? 'Strong fingerprint' : 'Moderate fingerprint';
+            aiShieldCard.dataset.state = on ? 'armed' : 'off';
+            aiShieldCard.dataset.sev = sev;
+            if (aisIco) aisIco.textContent = on ? 'gpp_maybe' : 'shield';
+            if (combGuardBadge) {
+                combGuardBadge.textContent = on ? `${vLbl} · ${score}` : `Off (${score})`;
+                combGuardBadge.title = on
+                    ? `AI Fingerprint Score ${score}/100 (${vLbl}). Hidden repeating high-pitched tones (a neural-vocoder comb) were found in this track. Because Shield is ON, Shimmer will remove them automatically before mastering and verify the score drops to Clean.`
+                    : `AI Fingerprint Score ${score}/100 (${vLbl}). Shield is currently OFF, so these hidden AI tones will stay in your export. Turn Shield ON to remove them cleanly.`;
+            }
+            if (aisSub) {
+                const nSig = sigs.length || Number(c.teeth_1_8k || 0);
+                aisSub.textContent = on
+                    ? `${sp} · ${nSig} hidden high-pitched AI tone${nSig === 1 ? '' : 's'} found — Shield will remove them.`
+                    : `AI fingerprint (${score}/100) found — turn Shield ON to remove before mastering.`;
+            }
+            if (aisSignals) {
+                if (sigs.length) {
+                    const shown = sigs.slice(0, 5);
+                    const more = sigs.length - shown.length;
+                    aisSignals.innerHTML = shown.map(
+                        (s) => `<span class="ais-sig-tag" title="Hidden high-pitched AI tone at ${s.label} (${s.kind_label || 'AI fingerprint'}, +${s.excess_db} dB above mix, ${s.channel}) — removed cleanly before mastering.">${s.label}</span>`
+                    ).join('') + (more > 0 ? `<span class="ais-sig-tag is-more" title="${more} more high-pitched AI tones will also be removed automatically.">+${more} more</span>` : '');
+                    aisSignals.hidden = false;
+                } else {
+                    aisSignals.hidden = true;
+                    aisSignals.innerHTML = '';
+                }
+            }
+            if (aisFoot) {
+                aisFoot.hidden = false;
+                if (aisFootNote) {
+                    aisFootNote.textContent = on
+                        ? 'Strips generator tags · zero harm to clean audio'
+                        : 'Export will leave hidden AI fingerprints intact';
+                }
+                if (aisSoloBtn) aisSoloBtn.hidden = !hasLocal;
+            }
         } else {
-            combGuardBadge.textContent = 'Clean · auto-bypassed';
-            combGuardBadge.style.color = 'var(--fg-3)';
+            aiShieldCard.dataset.state = on ? 'clean' : 'off';
+            delete aiShieldCard.dataset.sev;
+            if (aisIco) aisIco.textContent = 'verified_user';
+            if (combGuardBadge) {
+                combGuardBadge.textContent = on ? 'Clean · 0 found' : 'Off';
+                combGuardBadge.title = 'No hidden AI fingerprints were found in this track. Shield automatically bypasses with 0.00 dB change so clean music stays bit-exact.';
+            }
+            if (aisSub) {
+                aisSub.textContent = on
+                    ? 'No hidden AI fingerprints found — bypassed bit-exact (0.00 dB).'
+                    : 'Track is clean (Shield is off).';
+            }
+            if (aisSignals) { aisSignals.hidden = true; aisSignals.innerHTML = ''; }
+            if (aisFoot) aisFoot.hidden = true;
         }
     }
     function setCombAnalysis(info) {
         lastCombAnalysis = info || null;
         renderCombBadge();
+        syncPlayerAiSignals();
+        syncAiTrebleGuard();
+        if (studioBoard) studioBoard.sync();
+        if (eqPanel && eqPanel.refreshNotices) eqPanel.refreshNotices();
+    }
+
+    // ── Inline AI High-End Guard & 1-Click Safe Air (Zone 2) ──────────
+    function findHighEqBoosts(eqPayload, minGainDb = 2.0) {
+        if (!eqPayload || !eqPayload.enabled || !Array.isArray(eqPayload.bands)) return [];
+        return eqPayload.bands.filter((b) => {
+            if (b.enabled === false) return false;
+            const g = Number(b.gain_db) || 0;
+            const f = Number(b.freq_hz) || 0;
+            if (g < minGainDb) return false;
+            return (b.type === 'bell' && f >= 4000) || (b.type === 'high_shelf' && f >= 3500);
+        });
+    }
+
+    function fmtKhzShort(hz) {
+        return hz >= 1000 ? `${(hz / 1000).toFixed(hz >= 10000 ? 0 : 1)} kHz` : `${Math.round(hz)} Hz`;
+    }
+
+    function applySafeAir() {
+        const prevTilt = masterTilt ? masterTilt.value : 'neutral';
+        const prevSheen = picker ? Number((picker.amounts() || {}).sheen || 0) : 0;
+        const prevEq = eqPanel ? eqPanel.getPayload() : null;
+        const prevEqClone = prevEq ? JSON.parse(JSON.stringify(prevEq)) : null;
+
+        applyingSafeAir = true;
+        try {
+            if (masterTilt && (masterTilt.value === 'bright' || masterTilt.value === 'brightest')) {
+                masterTilt.value = 'neutral';
+                masterTilt.dispatchEvent(new Event('change'));
+            }
+            if (picker && prevSheen < 35) {
+                picker.setAmounts({ sheen: 35 }, 'you');
+            }
+            if (eqPanel && prevEq && prevEq.enabled && Array.isArray(prevEq.bands)) {
+                const highHits = findHighEqBoosts(prevEq, 1.05);
+                if (highHits.length) {
+                    const nextBands = prevEq.bands.map((b) => {
+                        const f = Number(b.freq_hz) || 0;
+                        const g = Number(b.gain_db) || 0;
+                        const isHi = b.enabled !== false && ((b.type === 'bell' && f >= 4000) || (b.type === 'high_shelf' && f >= 3500));
+                        return (isHi && g > 1.0) ? { ...b, gain_db: 1.0 } : b;
+                    });
+                    eqPanel.setPayload({ ...prevEq, bands: nextBands });
+                }
+            }
+            safeAirUndo = { tilt: prevTilt, sheen: prevSheen, eq: prevEqClone };
+        } finally {
+            applyingSafeAir = false;
+        }
+        syncAiTrebleGuard();
+    }
+
+    function undoSafeAir() {
+        if (!safeAirUndo) return;
+        const snap = safeAirUndo;
+        safeAirUndo = null;
+        applyingSafeAir = true;
+        try {
+            if (masterTilt && snap.tilt && masterTilt.value !== snap.tilt) {
+                masterTilt.value = snap.tilt;
+                masterTilt.dispatchEvent(new Event('change'));
+            }
+            if (picker) {
+                picker.setAmounts({ sheen: snap.sheen }, 'you');
+            }
+            if (eqPanel && snap.eq) {
+                eqPanel.setPayload(snap.eq);
+            }
+        } finally {
+            applyingSafeAir = false;
+        }
+        syncAiTrebleGuard();
+    }
+
+    function softenHighEqBoosts() {
+        if (!eqPanel) return;
+        const eq = eqPanel.getPayload();
+        if (!eq || !eq.enabled || !Array.isArray(eq.bands)) return;
+        const nextBands = eq.bands.map((b) => {
+            const f = Number(b.freq_hz) || 0;
+            const g = Number(b.gain_db) || 0;
+            const isHi = b.enabled !== false && ((b.type === 'bell' && f >= 4000) || (b.type === 'high_shelf' && f >= 3500));
+            return (isHi && g > 1.0) ? { ...b, gain_db: 1.0 } : b;
+        });
+        eqPanel.setPayload({ ...eq, bands: nextBands });
+    }
+
+    function syncAiTrebleGuard() {
+        if (!aiTrebleGuard) return;
+        const flagged = !!(lastCombAnalysis && lastCombAnalysis.detected);
+        if (!flagged) {
+            aiTrebleGuard.hidden = true;
+            return;
+        }
+        const mOn = !!(masterEnabled && masterEnabled.checked);
+        const shieldOn = combCleanEnabled();
+        const tilt = masterTilt ? masterTilt.value : 'neutral';
+        const isBrightTilt = mOn && (tilt === 'bright' || tilt === 'brightest');
+        const eqPayload = eqPanel ? eqPanel.getPayload() : null;
+        const hiBoosts = findHighEqBoosts(eqPayload, 2.0);
+        const mPay = masteringPayload();
+        const effLufs = mPay.custom_lufs != null ? Number(mPay.custom_lufs) : loudnessLufs(RULES, mPay.target);
+        const isHotLufs = mOn && Number.isFinite(effLufs) && effLufs > -8.5;
+
+        const renderGuard = (state, ico, title, sub, buttons) => {
+            aiTrebleGuard.dataset.state = state;
+            if (atgIco) atgIco.textContent = ico;
+            if (atgTitle) atgTitle.textContent = title;
+            if (atgSub) atgSub.textContent = sub;
+            if (atgActions) {
+                atgActions.innerHTML = '';
+                for (const spec of buttons) {
+                    const btn = document.createElement('button');
+                    btn.type = 'button';
+                    btn.className = `atg-btn${spec.cls ? ' ' + spec.cls : ''}`;
+                    btn.textContent = spec.label;
+                    if (spec.title) btn.title = spec.title;
+                    btn.addEventListener('click', spec.onClick);
+                    atgActions.appendChild(btn);
+                }
+            }
+            aiTrebleGuard.hidden = false;
+        };
+
+        // Trigger 1: AI Fingerprint Shield turned OFF while mastering an AI-flagged track
+        if (mOn && !shieldOn) {
+            safeAirUndo = null;
+            renderGuard(
+                'warn',
+                'gpp_maybe',
+                'AI Fingerprint Shield is off while mastering',
+                'Mastering gain will lift the hidden high-pitched AI tones in this track by 5+ dB.',
+                [
+                    {
+                        label: 'Turn Shield ON',
+                        cls: 'is-primary',
+                        onClick: () => {
+                            if (combCleanToggle) {
+                                combCleanToggle.checked = true;
+                                combCleanToggle.dispatchEvent(new Event('change'));
+                            }
+                        },
+                    },
+                ],
+            );
+            return;
+        }
+
+        // Trigger 2: Bright or Brighter Tone Tilt on an AI-flagged track
+        if (isBrightTilt) {
+            if (!applyingSafeAir) safeAirUndo = null;
+            const hotNote = isHotLufs
+                ? ` Pushing loudness (${effLufs.toFixed(1)} LUFS) + Bright tilt stacks even more edge up top.`
+                : ' Stereo sides stay guarded above 4 kHz, but high center harmonics still jump forward.';
+            renderGuard(
+                'warn',
+                'warning',
+                `${tilt === 'brightest' ? 'Brighter' : 'Bright'} tilt lifts 4–16 kHz on this AI track`,
+                `Boosting highs on AI tracks can bring back sharp high-pitched tones.${hotNote}`,
+                [
+                    {
+                        label: 'Switch to Neutral',
+                        cls: 'is-primary',
+                        onClick: () => {
+                            if (masterTilt) {
+                                masterTilt.value = 'neutral';
+                                masterTilt.dispatchEvent(new Event('change'));
+                            }
+                        },
+                    },
+                    {
+                        label: 'Safe Air',
+                        cls: 'is-safe',
+                        title: 'Keep Tilt Neutral, turn on Gentle High Sheen (35%), and soften high EQ boosts above 4 kHz',
+                        onClick: applySafeAir,
+                    },
+                ],
+            );
+            return;
+        }
+
+        // Trigger 3: 12-Band EQ boosting >= 4 kHz by >= +2.0 dB on an AI-flagged track
+        if (hiBoosts.length) {
+            if (!applyingSafeAir) safeAirUndo = null;
+            const top = hiBoosts.reduce((a, b) => (Number(b.gain_db) > Number(a.gain_db) ? b : a), hiBoosts[0]);
+            const hotNote = isHotLufs
+                ? ` Combined with ${effLufs.toFixed(1)} LUFS limiting, top-end ringing gets pushed forward.`
+                : '';
+            renderGuard(
+                'warn',
+                'warning',
+                `EQ boosts +${Number(top.gain_db).toFixed(1)} dB at ${fmtKhzShort(Number(top.freq_hz))} on an AI track`,
+                `Big boosts above 4 kHz can expose leftover high-pitched metallic edge.${hotNote}`,
+                [
+                    {
+                        label: 'Soften highs (≤ +1 dB)',
+                        cls: 'is-primary',
+                        onClick: softenHighEqBoosts,
+                    },
+                    {
+                        label: 'Safe Air',
+                        cls: 'is-safe',
+                        title: 'Soften high EQ boosts to ≤ +1 dB and add Gentle High Sheen (35%)',
+                        onClick: applySafeAir,
+                    },
+                ],
+            );
+            return;
+        }
+
+        // Calm confirmation pill right after clicking Safe Air (with 1-click Undo)
+        if (safeAirUndo) {
+            renderGuard(
+                'safe',
+                'verified_user',
+                'Safe Air active · smooth top end protected',
+                'Tilt is Neutral, High Sheen is Gentle (35%), and stereo sides above 4 kHz stay clean.',
+                [
+                    { label: 'Undo', onClick: undoSafeAir },
+                    { label: 'Dismiss', onClick: () => { safeAirUndo = null; syncAiTrebleGuard(); } },
+                ],
+            );
+            return;
+        }
+
+        aiTrebleGuard.hidden = true;
+    }
+    if (aisSoloBtn) {
+        aisSoloBtn.addEventListener('click', () => {
+            if (!currentFile || !currentFile.localPath) return;
+            document.dispatchEvent(new CustomEvent('shimmer:inspect-comb-path', {
+                detail: {
+                    path: currentFile.localPath,
+                    name: currentFile.name,
+                    analysis: lastCombAnalysis,
+                },
+            }));
+        });
     }
     if (combCleanToggle) {
         combCleanToggle.addEventListener('change', () => {
@@ -2614,13 +3325,14 @@ export async function initSingleTab() {
     // What the server should notch: an explicit list once we have one
     // (so unticks are honoured), otherwise null = scan and decide.
     function repairPayload() {
-        if (!lastRepair) return { enabled: true, notches: null };
+        if (!lastRepair) return { enabled: true, notches: null, disabled_notches: [] };
         return {
             enabled: true,
             notches: lastRepair.notches.filter(n => n.on).map(n => ({
                 hz: n.hz, depth_db: n.depth_db, bw_hz: n.bw_hz, kind: n.kind,
                 excess_db: n.excess_db, duty: n.duty,
             })),
+            disabled_notches: lastRepair.notches.filter(n => !n.on).map(n => Math.round(n.hz)),
         };
     }
 
@@ -2707,13 +3419,9 @@ export async function initSingleTab() {
     // and mastering is on. Mastering limits the sound and sets its
     // loudness; cleaning a mastered file and mastering it again hurts it.
 
-    function showAutoDetectError(msg) {
-        autoDetectResults.hidden = false;
-        autoDetectResults.innerHTML = '';
-        const err = document.createElement('div');
-        err.className = 'ad-error';
-        err.textContent = msg;
-        autoDetectResults.appendChild(err);
+    function showAutoDetectError(errOrMsg) {
+        if (!autoDetectResults) return;
+        renderInlineError(autoDetectResults, errOrMsg, { where: 'AI Sweep' });
     }
 
     // Verdict first. The applied match is the hero; the other matches are
@@ -3557,6 +4265,7 @@ export async function initSingleTab() {
         } catch (e) {
             document.querySelectorAll('.tone-card.busy').forEach((c) => c.classList.remove('busy'));
             showAutoDetectError(`Tone plan failed: ${e.message}`);
+            reportError(e, { where: 'Suggested EQ' });
             return null;
         }
     }
@@ -3627,6 +4336,8 @@ export async function initSingleTab() {
                 tagTitleHint.textContent = 'Your title.';
                 tagTitleHint.classList.remove('warn');
             }
+            if (reviewQueue) reviewQueue.scheduleCapture();
+            scheduleDraftSave();
         });
     }
     // With tags off, the title box dims: nothing is written.
@@ -3656,6 +4367,7 @@ export async function initSingleTab() {
             mode: d.keep ? 'fill' : 'overwrite',
             notes: d.notes,
             keep_generator_tags: !!(keepGenTags && keepGenTags.checked),
+            sweep_chime: sweepChimeEnabled(),
         };
     }
     function restoreTagsDefaults(t) {
@@ -3743,12 +4455,15 @@ export async function initSingleTab() {
         });
         const air = found.find((f) => f.card === 'air');
         if (air) {
+            const aiFlagged = !!(lastCombAnalysis && lastCombAnalysis.detected);
             const want = air.level === 'a lot' ? 'brightest' : 'bright';
             let tiltBefore = null;
             items.push({
                 key: 'air', icon: 'brightness_low', title: 'Lack of air',
-                detail: `${air.detail}. Mastering lifts any band by 5 dB at most.`,
-                action: want === 'brightest' ? 'Tilt: Brightest' : 'Tilt: Bright',
+                detail: aiFlagged
+                    ? `${air.detail}. AI track detected — staying Neutral avoids lifting brittle highs.`
+                    : `${air.detail}. Mastering lifts any band by 5 dB at most.`,
+                action: aiFlagged ? 'Keep Neutral (safer)' : (want === 'brightest' ? 'Tilt: Brightest' : 'Tilt: Bright'),
                 recommended: false,
                 isOn: () => masterEnabled.checked && (masterTilt.value === 'bright'
                                                       || masterTilt.value === 'brightest'),
@@ -4179,6 +4894,10 @@ export async function initSingleTab() {
             done = true;
             if (studioBoard) studioBoard.setSweepStatus('done', '');
             clearBgActivity('sweep', { flashKicker: (!previewToggle || !previewToggle.checked) ? 'AI SWEEP COMPLETE' : '' });
+            if (sweepChimeEnabled() && currentFile === fileAtStart
+                && !(player && player.isPlaying()) && !(refDeck && refDeck.active)) {
+                playShimmerChime();
+            }
             if (r.timeline && Array.isArray(r.timeline.intensity) &&
                 r.timeline.intensity.length > 0) {
                 lastTimeline = r.timeline.intensity;
@@ -4203,6 +4922,7 @@ export async function initSingleTab() {
         } catch (e) {
             showAutoDetectError(`Analyze failed: ${e.message}`);
             if (studioBoard) studioBoard.setSweepStatus('error', e.message);
+            reportError(e, { where: 'AI Sweep' });
         } finally {
             autoBtn.textContent = originalLabel;
             autoBtn.disabled = false;
@@ -4289,6 +5009,8 @@ export async function initSingleTab() {
         document.dispatchEvent(new CustomEvent('shimmer:settings-changed'));
         syncDockStatus();
         syncInspectorStates();
+        syncPlayerAiSignals();
+        syncAiTrebleGuard();
         if (eqPanel && eqPanel.refreshNotices) eqPanel.refreshNotices();
         scheduleSizeCheck();
         saveSettings({
@@ -4307,10 +5029,12 @@ export async function initSingleTab() {
             ab_loudness_match: abLoudnessMatch.checked,
             downloads: downloadPrefs(),
             keep_generator_tags: !!(keepGenTags && keepGenTags.checked),
+            sweep_chime: sweepChimeEnabled(),
             tags: tagsDefaults(),
             tone: { family: toneState.family, auto: toneState.auto, amount: toneState.amount },
         });
         if (reviewQueue) reviewQueue.scheduleCapture();
+        scheduleDraftSave();
     }
     preserveVol.addEventListener('change', () => {
         pushSettings();
@@ -4624,6 +5348,9 @@ export async function initSingleTab() {
         try {
             const r = await uploadFile(currentFile);
             previewState.sessionId = r.session_id;
+            currentFileDigest = r.digest || null;
+            lastDraftSig = '';
+            clearTimeout(draftSaveTimer);
             forgetSizes();
             scheduleSizeCheck(0);
             // A reference track lived in the last song's session.
@@ -5268,7 +5995,7 @@ export async function initSingleTab() {
         const fixes = [];
         if (comb) {
             const nt = Number(comb.teeth_1_8k || 0);
-            fixes.push({ label: 'Vocoder artifacts', sub: nt ? `${nt} peaks` : 'comb' });
+            fixes.push({ label: 'AI Fingerprint Shield', sub: nt ? `${nt} tones` : 'active' });
         }
         const activeNotches = (lastRepair && Array.isArray(lastRepair.notches))
             ? lastRepair.notches.filter((n) => n.on !== false).length : 0;
@@ -5307,16 +6034,78 @@ export async function initSingleTab() {
         });
     }
     function closeProcessModal() { processModal.close(); }
-    function failProcessModal(message) { processModal.fail(message); }
+    function failProcessModal(message, err = null) { processModal.fail(message, err); }
     // The Download step at the end of a run, in the processing window.
     // Browser location: a Download button, pressed for you when
     // "download automatically" is on. Folder location: the file is
     // already in the folder, so Show in folder leads and a copy can
     // still be downloaded. `mm` is the job's metrics; `savedInfo` its
     // export.saved block.
+    function buildShieldReceipt(mm) {
+        const cb = mm && mm.fixes && mm.fixes.comb ? mm.fixes.comb : null;
+        const pre = lastCombAnalysis;
+        const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
+        const sigs = (pre && Array.isArray(pre.signals)) ? pre.signals : [];
+        const sigChips = sigs.slice(0, 6).map((s) => `✓ ${s.label}`);
+        if (sigs.length > 6) sigChips.push(`+${sigs.length - 6} more cleared`);
+        const tagsStripped = !(mm && mm.tags && mm.tags.keep_generator_tags);
+
+        if (cb && cb.enabled) {
+            const bScore = Number(cb.score ?? (pre && pre.score) ?? 0);
+            const aScore = typeof cb.after_score === 'number' ? cb.after_score : null;
+            const aLbl = vMap[cb.after_verdict] || 'Clean';
+            const dropPct = (aScore != null && bScore > 0)
+                ? Math.max(0, Math.min(100, Math.round(((bScore - aScore) / bScore) * 100)))
+                : null;
+            const scoreLine = aScore != null
+                ? `AI Fingerprint: ${bScore.toFixed(1)} → ${aLbl} (${aScore.toFixed(1)})`
+                : `AI Fingerprint leveled (was ${bScore.toFixed(1)})`;
+            const nSig = sigs.length || Number(cb.teeth_1_8k ?? cb.teeth ?? 0);
+            const detailParts = [];
+            if (nSig > 0) detailParts.push(`${nSig} hidden high-pitched tone${nSig === 1 ? '' : 's'} removed`);
+            if (tagsStripped) detailParts.push('generator metadata stripped');
+            detailParts.push('clean music untouched');
+            return {
+                state: 'verified',
+                title: 'AI Fingerprint Shield · Verified Clean',
+                badge: dropPct != null ? `✓ −${dropPct}% CLEAN` : '✓ PROTECTED',
+                scoreLine,
+                detail: detailParts.join(' · '),
+                chips: sigChips,
+            };
+        }
+        if (pre && pre.detected && !combCleanEnabled()) {
+            return {
+                state: 'off',
+                title: 'AI Fingerprint Shield was turned off',
+                badge: 'SHIELD OFF',
+                scoreLine: `AI Fingerprint (${Number(pre.score ?? 0).toFixed(1)}) left in output`,
+                detail: 'Turn AI Fingerprint Shield ON in Zone 1 Cleanup to remove these tones.',
+                chips: [],
+            };
+        }
+        if (pre && !pre.detected) {
+            return {
+                state: 'verified',
+                title: 'AI Fingerprint Shield · Clean Source',
+                badge: '✓ VERIFIED',
+                scoreLine: '0 hidden AI fingerprints found',
+                detail: tagsStripped
+                    ? 'Bit-exact bypass (0.00 dB change) · generator metadata stripped'
+                    : 'Bit-exact bypass (0.00 dB change)',
+                chips: [],
+            };
+        }
+        return null;
+    }
+
     function offerDownloadStep(mm, savedInfo, savedOk) {
+        if (sweepChimeEnabled() && !(player && player.isPlaying()) && !(refDeck && refDeck.active)) {
+            playShimmerChime();
+        }
         const combAfter = mm && mm.fixes && mm.fixes.comb ? mm.fixes.comb : null;
         if (processModal.completeAiPanel) processModal.completeAiPanel({ combAfter });
+        const shield = buildShieldReceipt(mm);
         const ex = (mm && mm.export) || {};
         const fmt = formatLabel(ex.format_key || ex.format || outputFormat.value || 'wav');
         const stem = (currentFile && currentFile.name.replace(/\.[^.]+$/, '')) || 'track';
@@ -5347,6 +6136,7 @@ export async function initSingleTab() {
                 sub: savedOk
                     ? `Saved to ${folderLabel(savedInfo.folder)} · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`
                     : `${name} is ready · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`,
+                shield,
                 extra: downloadBlock(j, pick, fmt),
                 primary: savedOk ? { label: 'Show in folder', onClick: () => revealSaved(savedInfo.path) } : null,
                 secondary: savedOk
@@ -5359,6 +6149,7 @@ export async function initSingleTab() {
             processModal.offerDownload({
                 title: `Saved to ${folderLabel(savedInfo.folder)}`,
                 sub: `${savedInfo.name || name}${size} · ${savedInfo.path}`,
+                shield,
                 primary: { label: 'Show in folder', onClick: () => revealSaved(savedInfo.path) },
                 secondary: { label: 'Download a copy', onClick: () => downloadLink.click() },
             });
@@ -5371,6 +6162,7 @@ export async function initSingleTab() {
             processModal.offerDownload({
                 title: 'Downloading…',
                 sub: `Your browser is saving ${name}${size}.${failed} If it did not start, click Download again.`,
+                shield,
                 primary: { label: `Download ${fmt} again`, onClick: () => downloadLink.click() },
                 secondary: null,
             });
@@ -5381,6 +6173,7 @@ export async function initSingleTab() {
             sub: `${name}${size}${failed ? '.' + failed : ''}`,
             // Under the size limit: the size in green, as the mockup shows.
             subNode: (j && !failed) ? fitsSub(name, j) : null,
+            shield,
             primary: { label: `Download ${fmt}`, onClick: () => downloadLink.click() },
             secondary: ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed) } : null,
         });
@@ -5715,10 +6508,17 @@ export async function initSingleTab() {
                 if (mm.fixes && mm.fixes.comb && mm.fixes.comb.enabled) {
                     const cb = mm.fixes.comb;
                     const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
+                    const bScore = Number(cb.score ?? 0);
                     const afterTxt = typeof cb.after_score === 'number'
                         ? ` → ${vMap[cb.after_verdict] || 'Clean'} (${cb.after_score.toFixed(1)})`
                         : '';
-                    cleaning.push(`Vocoder comb leveled: ${cb.score}${afterTxt} (${cb.teeth_1_8k ?? cb.teeth} peaks)`);
+                    const dropPct = (typeof cb.after_score === 'number' && bScore > 0)
+                        ? ` · −${Math.max(0, Math.min(100, Math.round(((bScore - cb.after_score) / bScore) * 100)))}%`
+                        : '';
+                    cleaning.push(`AI Fingerprint Shield: ${bScore.toFixed(1)}${afterTxt}${dropPct} (${cb.teeth_1_8k ?? cb.teeth} peaks)`);
+                    bannerChips.unshift(`Shield: ${bScore.toFixed(1)}${afterTxt}${dropPct}`);
+                } else if (lastCombAnalysis && !lastCombAnalysis.detected && combCleanEnabled()) {
+                    bannerChips.unshift('Shield: Clean source ✓');
                 }
                 if (mm.cutoff_hz > 0) {
                     cleaning.push(`Top end stops at ${(mm.cutoff_hz / 1000).toFixed(1)} kHz`);
@@ -5844,7 +6644,7 @@ export async function initSingleTab() {
                 }));
             } else {
                 setMetrics(`Error: ${e.message}`);
-                failProcessModal(e.message);  // keep modal open with a Close
+                failProcessModal(e.message, e);  // keep modal open with a Close
                 if (wasLivePreview && currentFile) {
                     previewState.pausedForExport = true;
                 }

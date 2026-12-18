@@ -14,12 +14,13 @@ import { initLoudnessCards } from './loudness-cards.js';
 import { initTour } from './tour.js';
 import { fillFormatCeilings, loadRules } from './rules.js';
 import { createDesktopShortcut } from './api.js';
+import { initErrorBoundary, reportError } from './errors.js';
 
 const VIEW_TITLES = {
     single: ['Master', 'clean AI artifacts · master for release'],
     remix:  ['Remix', 'split into stems · rebalance · render the mix or export the parts'],
     batch:  ['Batch', 'whole folders, one pass'],
-    detector: ['AI Detector', '1. scan tracks · 2. listen A/B · 3. clean vocoder artifacts only'],
+    detector: ['AI Detector', '1. scan tracks · 2. listen A/B · 3. clean AI fingerprints only'],
     chain:  ['Signal Chain', 'what actually happens to your audio'],
     settings: ['Settings', 'downloads · where finished files go'],
     help: ['Help', 'guides, controls and fixes'],
@@ -52,6 +53,7 @@ function wireTabs() {
 }
 
 async function boot() {
+    initErrorBoundary();
     wireTabs();
     document.body.dataset.tab = 'single';
     // Wordmark = home: back to the Master view.
@@ -112,12 +114,7 @@ async function boot() {
         // No first-visit pop-up: the start screen shows the three steps,
         // and Help is a page in the rail.
     } catch (e) {
-        console.error('Boot failed:', e);
-        const box = document.getElementById('metrics-box');
-        if (box) {
-            box.textContent = `UI failed to load: ${e.message}`;
-            box.hidden = false;
-        }
+        reportError(e, { where: 'App Startup' });
     }
 }
 

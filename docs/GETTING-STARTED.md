@@ -1,4 +1,4 @@
-# Getting started with Shimmer 2.7.3
+# Getting started with Shimmer 2.8.0
 
 Shimmer is a free app that cleans and masters songs made with AI music
 tools such as Suno and Udio. It runs on your own computer, on Windows,
@@ -8,7 +8,7 @@ never uploaded.
 This guide is for you if you have just downloaded Shimmer. You do not need
 to know how to master a song. The steps are in the order you will do them.
 
-Version 2.7.3 came out on 2026-12-16. Shimmer is made by The Treq.
+Version 2.8.0 came out on 2026-12-18. Shimmer is made by The Treq.
 
 **How to read this guide.** Words in **bold** are the words you will see on
 the screen: buttons, menus, cards and switches. When a sound term comes up
@@ -28,7 +28,7 @@ For every feature in detail, see [FEATURES.md](FEATURES.md).
 8. [The Settings tab and "Remember delivery defaults"](#8-the-settings-tab-and-remember-settings)
 9. [The command line in three examples](#9-the-command-line-in-three-examples)
 10. [If something goes wrong](#10-if-something-goes-wrong)
-11. [What is not in 2.7.3 yet](#11-what-is-not-in-273-yet)
+11. [What is not in 2.8.0 yet](#11-what-is-not-in-280-yet)
 
 ---
 
@@ -921,7 +921,7 @@ installed.
 
 ---
 
-## 11. What is not in 2.7.3 yet
+## 11. What is not in 2.8.0 yet
 
 - **Clicks and crackle stays held back on screen.** The de-click is built
   but has not passed its dense-music tests yet, so the card says **Not built

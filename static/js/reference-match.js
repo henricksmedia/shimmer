@@ -367,12 +367,16 @@ export function initReferenceMatch({ getSessionId, basePayload, onChange,
         onReferenceChange(null);
         sync();
     };
-    api.setAmount = (pct) => {
-        els.amount.value = String(pct);
-        els.amountVal.textContent = `${amount()}%`;
-        els.hint.classList.toggle('over', amount() > 50);
-        refresh(0);
-        onChange();
+    api.setAmount = (pct, { notify = true } = {}) => {
+        if (!els.amount) return;
+        const clamped = Math.max(0, Math.min(100, Math.round(Number(pct) || 50)));
+        els.amount.value = String(clamped);
+        if (els.amountVal) els.amountVal.textContent = `${amount()}%`;
+        if (els.hint) els.hint.classList.toggle('over', amount() > 50);
+        if (notify) {
+            refresh(0);
+            onChange();
+        }
     };
     sync();
     return api;
