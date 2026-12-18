@@ -961,7 +961,7 @@ export async function initSingleTab() {
             lhHeadline.textContent = health.headline || (
                 stress === 'crushed' ? 'Peaks are getting squashed'
                 : stress === 'pushed' ? 'Loud, with moderate limiting'
-                : 'Clean headroom and punch'
+                : 'Open headroom and punch'
             );
         }
         if (lhBarFill) {
@@ -988,7 +988,7 @@ export async function initSingleTab() {
             : '';
         if (lhNote) lhNote.textContent = (health.stress_note || '') + subExtra;
 
-        // 1-click Auto-fit button: shown when song is pushed/crushed and a cleaner sweet spot exists
+        // 1-click loudness ease-back button: shown when song is loud/squashed and a punchier target exists
         const curTarget = effectiveTargetLufs();
         const recLufs = (typeof health.recommended_lufs === 'number' && Number.isFinite(health.recommended_lufs))
             ? health.recommended_lufs : null;
@@ -996,7 +996,7 @@ export async function initSingleTab() {
             const showFit = stress !== 'clean' && recLufs !== null && recLufs <= curTarget - 0.35;
             lhAutoFitBtn.hidden = !showFit;
             if (showFit) {
-                lhAutoFitBtn.textContent = `✦ Auto-fit (−${Math.abs(recLufs).toFixed(1)} LUFS)`;
+                lhAutoFitBtn.textContent = `✦ Ease back to −${Math.abs(recLufs).toFixed(1)} LUFS`;
                 lhAutoFitBtn.dataset.lufs = String(recLufs);
             }
         }
@@ -2877,9 +2877,13 @@ export async function initSingleTab() {
     }
 
     document.addEventListener('shimmer:audio-play', (ev) => {
-        if (ev && ev.detail && ev.detail.owner !== 'spec-solo' && specSolo.idx >= 0) {
+        const src = ev && ev.detail ? (ev.detail.source || ev.detail.owner) : null;
+        if (src !== 'spec-solo' && specSolo.idx >= 0) {
             stopSpecSolo();
         }
+    });
+    document.addEventListener('shimmer:monitor-switch', () => {
+        if (specSolo.idx >= 0) stopSpecSolo();
     });
     if (specSoloPill) specSoloPill.addEventListener('click', stopSpecSolo);
 
@@ -2902,22 +2906,37 @@ export async function initSingleTab() {
         if (specSoloLbl) specSoloLbl.textContent = `Isolating ${sig.label}…`;
         if (specSoloPill) specSoloPill.hidden = false;
 
+        // Create the Audio element synchronously inside the user's click gesture
+        // and pause any other active player right away.
+        const a = new Audio();
+        a.loop = true;
+        specSolo.audio = a;
+        document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'spec-solo', owner: 'spec-solo' } }));
+
         try {
             const sid = await ensurePreviewSession();
             if (!sid || mySeq !== specSolo.seq) return;
             const atS = player && typeof player.getTime === 'function' ? Math.max(0, Number(player.getTime()) || 0) : 0;
             const url = `/api/session/${encodeURIComponent(sid)}/comb-signal/${idx}?start_s=${atS.toFixed(1)}&dur_s=16`;
             const res = await fetch(url);
-            if (!res.ok) throw new Error(`Could not isolate ${sig.label} (${res.status})`);
+            if (!res.ok) {
+                let msg = `Could not isolate ${sig.label} (${res.status})`;
+                if (res.status === 404) {
+                    const txt = await res.text().catch(() => '');
+                    if (!/Unknown session_id|Signal index/i.test(txt)) {
+                        msg = 'Restart Shimmer (close the server window and run start.bat) so the local server loads the new per-signal solo endpoint, then refresh.';
+                    }
+                }
+                const err = new Error(msg);
+                err.status = res.status;
+                err.endpoint = url;
+                throw err;
+            }
             const blob = await res.blob();
             if (mySeq !== specSolo.seq) return;
             const objUrl = URL.createObjectURL(blob);
             specSolo.url = objUrl;
-            const a = new Audio(objUrl);
-            a.loop = true;
-            specSolo.audio = a;
-            // Pause any other audio player across Shimmer via global single-audio lock
-            document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { owner: 'spec-solo' } }));
+            a.src = objUrl;
             await a.play();
             if (mySeq !== specSolo.seq) {
                 try { a.pause(); } catch (_) {}
@@ -5993,10 +6012,9 @@ export async function initSingleTab() {
     function buildAiPanelSpec() {
         const comb = (combCleanEnabled() && lastCombAnalysis && lastCombAnalysis.detected) ? lastCombAnalysis : null;
         const fixes = [];
-        if (comb) {
-            const nt = Number(comb.teeth_1_8k || 0);
-            fixes.push({ label: 'AI Fingerprint Shield', sub: nt ? `${nt} tones` : 'active' });
-        }
+        // When `comb` is present, the hero AI Fingerprint Shield card already
+        // sits directly above #pm-fix-chips — keep the chip row focused on
+        // the additional Stage-2 fixes so nothing repeats.
         const activeNotches = (lastRepair && Array.isArray(lastRepair.notches))
             ? lastRepair.notches.filter((n) => n.on !== false).length : 0;
         if (activeNotches > 0) {
@@ -6046,8 +6064,6 @@ export async function initSingleTab() {
         const pre = lastCombAnalysis;
         const vMap = { none: 'Clean', faint: 'Faint', moderate: 'Moderate', strong: 'Strong' };
         const sigs = (pre && Array.isArray(pre.signals)) ? pre.signals : [];
-        const sigChips = sigs.slice(0, 6).map((s) => `✓ ${s.label}`);
-        if (sigs.length > 6) sigChips.push(`+${sigs.length - 6} more cleared`);
         const tagsStripped = !(mm && mm.tags && mm.tags.keep_generator_tags);
 
         if (cb && cb.enabled) {
@@ -6057,19 +6073,30 @@ export async function initSingleTab() {
             const dropPct = (aScore != null && bScore > 0)
                 ? Math.max(0, Math.min(100, Math.round(((bScore - aScore) / bScore) * 100)))
                 : null;
-            const scoreLine = aScore != null
-                ? `AI Fingerprint: ${bScore.toFixed(1)} → ${aLbl} (${aScore.toFixed(1)})`
-                : `AI Fingerprint leveled (was ${bScore.toFixed(1)})`;
-            const nSig = sigs.length || Number(cb.teeth_1_8k ?? cb.teeth ?? 0);
+            // Keep tone count mathematically consistent between headline and chips.
+            const totalTones = Math.max(
+                Number(cb.teeth_1_8k ?? cb.teeth ?? (pre && pre.teeth_1_8k) ?? 0),
+                sigs.length,
+            );
+            const shownSigs = sigs.slice(0, 6);
+            const sigChips = shownSigs.map((s) => `✓ ${s.label}`);
+            const remaining = Math.max(0, totalTones - shownSigs.length);
+            if (remaining > 0) sigChips.push(`+${remaining} more cleared`);
+
+            const scoreParts = [];
+            scoreParts.push(aScore != null
+                ? `${bScore.toFixed(1)} → ${aLbl} (${aScore.toFixed(1)})`
+                : `Leveled (was ${bScore.toFixed(1)})`);
+            if (totalTones > 0) scoreParts.push(`${totalTones} hidden tone${totalTones === 1 ? '' : 's'} removed`);
+
             const detailParts = [];
-            if (nSig > 0) detailParts.push(`${nSig} hidden high-pitched tone${nSig === 1 ? '' : 's'} removed`);
-            if (tagsStripped) detailParts.push('generator metadata stripped');
-            detailParts.push('clean music untouched');
+            if (tagsStripped) detailParts.push('Generator metadata stripped');
+            detailParts.push('Clean music untouched');
             return {
                 state: 'verified',
                 title: 'AI Fingerprint Shield · Verified Clean',
-                badge: dropPct != null ? `✓ −${dropPct}% CLEAN` : '✓ PROTECTED',
-                scoreLine,
+                badge: dropPct != null ? `✓ ${dropPct}% Cleared` : '✓ Verified Clean',
+                scoreLine: scoreParts.join(' · '),
                 detail: detailParts.join(' · '),
                 chips: sigChips,
             };
@@ -6088,15 +6115,56 @@ export async function initSingleTab() {
             return {
                 state: 'verified',
                 title: 'AI Fingerprint Shield · Clean Source',
-                badge: '✓ VERIFIED',
+                badge: '✓ Verified Clean',
                 scoreLine: '0 hidden AI fingerprints found',
                 detail: tagsStripped
-                    ? 'Bit-exact bypass (0.00 dB change) · generator metadata stripped'
+                    ? 'Bit-exact bypass (0.00 dB change) · Generator metadata stripped'
                     : 'Bit-exact bypass (0.00 dB change)',
                 chips: [],
             };
         }
         return null;
+    }
+
+    function buildMasterStats(mm) {
+        const stats = [];
+        const after = mm && mm.mastering && mm.mastering.after ? mm.mastering.after : null;
+        const lufs = after && Number.isFinite(after.lufs_i) ? after.lufs_i
+            : (mm && mm.loudness && Number.isFinite(mm.loudness.output_lufs_i) ? mm.loudness.output_lufs_i : null);
+        const tp = after && Number.isFinite(after.true_peak_dbtp) ? after.true_peak_dbtp : null;
+        if (lufs != null) stats.push({ label: `${lufs.toFixed(1)} LUFS` });
+        if (tp != null) stats.push({ label: `${tp.toFixed(1)} dBTP` });
+        const rel = mm && mm.release ? mm.release : null;
+        if (rel && rel.status) {
+            const st = String(rel.status).toLowerCase();
+            if (st === 'ready' || st === 'ok' || st === 'pass') {
+                stats.push({ label: '✓ Release Check: Ready', tone: 'ok' });
+            } else {
+                const items = Array.isArray(rel.checks)
+                    ? rel.checks.filter((c) => c && c.status && c.status !== 'ok' && c.status !== 'pass').length
+                    : 0;
+                stats.push({
+                    label: items > 0 ? `! Release Check: ${items} to review` : '! Release Check: Review',
+                    tone: 'warn',
+                });
+            }
+        }
+        return stats;
+    }
+
+    function buildFileSubNode(metaLine, noteLine = '') {
+        const wrap = document.createElement('div');
+        const pill = document.createElement('span');
+        pill.className = 'pm-dl-meta-line';
+        pill.textContent = metaLine;
+        wrap.appendChild(pill);
+        if (noteLine) {
+            const note = document.createElement('span');
+            note.className = 'pm-dl-note';
+            note.textContent = noteLine;
+            wrap.appendChild(note);
+        }
+        return wrap;
     }
 
     function offerDownloadStep(mm, savedInfo, savedOk) {
@@ -6106,12 +6174,14 @@ export async function initSingleTab() {
         const combAfter = mm && mm.fixes && mm.fixes.comb ? mm.fixes.comb : null;
         if (processModal.completeAiPanel) processModal.completeAiPanel({ combAfter });
         const shield = buildShieldReceipt(mm);
+        const stats = buildMasterStats(mm);
+        const doneModalTitle = masterEnabled.checked ? '✓ Master ready' : '✓ Track cleaned';
         const ex = (mm && mm.export) || {};
         const fmt = formatLabel(ex.format_key || ex.format || outputFormat.value || 'wav');
         const stem = (currentFile && currentFile.name.replace(/\.[^.]+$/, '')) || 'track';
         const name = ex.name || `${stem}.${String(ex.format || outputFormat.value || 'wav')}`;
-        const seedTxt = ex.seed ? ` · seed #${ex.seed}` : '';
-        const archiveTxt = ex.seed_archive_path ? ' · Seed JSON archived in _Shimmer_Seeds' : '';
+        const seedTxt = ex.seed ? ` · #${ex.seed}` : '';
+        const archiveTxt = ex.seed_archive_path ? ' · Seed JSON saved' : '';
         const size = (Number.isFinite(ex.size_bytes) ? ` · ${fmtBytes(ex.size_bytes)}` : '') + seedTxt + archiveTxt;
         const prefs = downloadPrefs();
         // The size limit, judged on the file that was written.
@@ -6131,51 +6201,65 @@ export async function initSingleTab() {
             const detail = j.fixes.length ? `${fmtMB(j.bytes)}, ${fmtMB(j.over)} over`
                 : `${fmtMB(j.bytes)} · ${mmss(dur)} long`;
             processModal.offerDownload({
+                modalTitle: 'Review file size',
                 title: verdictTitle(j),
                 warn: true,
                 sub: savedOk
                     ? `Saved to ${folderLabel(savedInfo.folder)} · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`
                     : `${name} is ready · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`,
                 shield,
+                stats,
                 extra: downloadBlock(j, pick, fmt),
                 primary: savedOk ? { label: 'Show in folder', onClick: () => revealSaved(savedInfo.path) } : null,
                 secondary: savedOk
                     ? { label: 'Download a copy', onClick: () => downloadLink.click() }
                     : { label: `Download ${fmt} anyway`, onClick: () => downloadLink.click() },
+                closeLabel: 'Back to Studio',
             });
             return;
         }
         if (savedOk) {
             processModal.offerDownload({
+                modalTitle: doneModalTitle,
                 title: `Saved to ${folderLabel(savedInfo.folder)}`,
-                sub: `${savedInfo.name || name}${size} · ${savedInfo.path}`,
+                subNode: buildFileSubNode(`${savedInfo.name || name}${size}`, savedInfo.path || ''),
                 shield,
+                stats,
                 primary: { label: 'Show in folder', onClick: () => revealSaved(savedInfo.path) },
-                secondary: { label: 'Download a copy', onClick: () => downloadLink.click() },
+                secondary: { label: 'Download a copy', onClick: () => downloadLink.click(), keepOpen: true },
+                closeLabel: 'Done · Back to Studio',
             });
             return;
         }
         const failed = (savedInfo && savedInfo.enabled && savedInfo.error)
-            ? ` Could not save to ${savedInfo.folder}: ${savedInfo.error}.` : '';
+            ? `Could not save to ${savedInfo.folder}: ${savedInfo.error}. ` : '';
         if (prefs.auto) {
             downloadLink.click();
             processModal.offerDownload({
-                title: 'Downloading…',
-                sub: `Your browser is saving ${name}${size}.${failed} If it did not start, click Download again.`,
+                modalTitle: doneModalTitle,
+                title: 'Saved to your Downloads folder',
+                subNode: buildFileSubNode(`${name}${size}`, `${failed}Didn't start? Click Download ${fmt} again.`),
                 shield,
-                primary: { label: `Download ${fmt} again`, onClick: () => downloadLink.click() },
-                secondary: null,
+                stats,
+                primary: { label: 'Done · Back to Studio', onClick: () => {} },
+                secondary: { label: `Download ${fmt} again`, onClick: () => downloadLink.click(), keepOpen: true },
+                hideClose: true,
             });
             return;
         }
         processModal.offerDownload({
+            modalTitle: doneModalTitle,
             title: 'Your file is ready',
-            sub: `${name}${size}${failed ? '.' + failed : ''}`,
+            sub: `${name}${size}${failed ? ' · ' + failed : ''}`,
             // Under the size limit: the size in green, as the mockup shows.
-            subNode: (j && !failed) ? fitsSub(name, j) : null,
+            subNode: (j && !failed)
+                ? fitsSub(name, j)
+                : buildFileSubNode(`${name}${size}`, failed.trim()),
             shield,
+            stats,
             primary: { label: `Download ${fmt}`, onClick: () => downloadLink.click() },
-            secondary: ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed) } : null,
+            secondary: ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed), keepOpen: true } : null,
+            closeLabel: 'Back to Studio',
         });
     }
     // The short name of an output-format key for chips and buttons.
@@ -6269,9 +6353,10 @@ export async function initSingleTab() {
                 preserveVol.dispatchEvent(new Event('change'));
             }
         }
-        // Pause any playing audio (main player, Key 4 Reference, Trim audition)
+        // Pause any playing audio (Spectrogram solo, main player, Key 4 Reference, Trim audition)
         // before full-file processing starts, and turn live preview off so the
         // loop state doesn't fight the new sources.
+        stopSpecSolo();
         if (refDeck && refDeck.active) refDeck.deactivate();
         if (trimPanel && trimPanel.stopAudition) trimPanel.stopAudition();
         if (player) player.pause();

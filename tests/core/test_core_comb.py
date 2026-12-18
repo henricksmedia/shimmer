@@ -431,3 +431,43 @@ def test_ai_shield_enables_mid_only_side_treble_guard():
     sig_rms = float(np.sqrt(np.mean(sl ** 2))) + 1e-12
     match_db = 20.0 * np.log10(sig_rms / diff_rms)
     assert match_db >= 55.0, f"Preview vs export mismatch with Mid-Only Air Guard: {match_db:.1f} dB"
+
+
+def test_comb_repair_mirrors_sibling_channel_and_quiet_grid_teeth():
+    """On a verified AI comb track, a grid tooth caught in Mid must also be cut
+    in Side when Side carries intro/section bleed at that frequency (without
+    double-cutting or affecting clean tracks)."""
+    rng = np.random.default_rng(91)
+    n = int(16.0 * SR)
+    t = np.arange(n, dtype=np.float64) / SR
+    # Quiet 4 s intro (0.18x) followed by loud 12 s chorus (1.0x)
+    env = np.where(t < 4.0, 0.18, 1.0)
+    mid_base = _pink(16.0, seed=92)[:, 0].astype(np.float64) * env
+    side_base = _pink(16.0, seed=93)[:, 0].astype(np.float64) * env * 0.65
+
+    # Standard 200 Hz comb in Mid
+    for k in range(5, 45):
+        f_hz = k * 200.0
+        mid_base += 0.0016 * np.sin(2.0 * np.pi * f_hz * t + rng.uniform(0, 2 * np.pi))
+
+    # Plant 14,200 Hz strong in Mid whole-song, and ONLY in the quiet 4 s intro in Side
+    mid_base += 0.0022 * np.sin(2.0 * np.pi * 14200.0 * t)
+    side_base += np.where(t < 4.0, 0.0012 * np.sin(2.0 * np.pi * 14200.0 * t + 0.5), 0.0)
+
+    stereo = np.column_stack([mid_base + side_base, mid_base - side_base]).astype(np.float32)
+    before = analyze_comb(stereo, SR)
+    assert before.detected
+
+    pl = comb_repair.plan(stereo, SR, analysis=before)
+    cleaned = comb_repair.apply(stereo, SR, pl, amount=1.0)
+
+    # Measure Side channel 14,200 Hz energy inside the quiet 4 s intro
+    n_intro = int(4.0 * SR)
+    side_b = 0.5 * (stereo[:n_intro, 0] - stereo[:n_intro, 1])
+    side_a = 0.5 * (cleaned[:n_intro, 0] - cleaned[:n_intro, 1])
+    freqs = np.fft.rfftfreq(n_intro, 1.0 / SR)
+    band = (freqs >= 14192.0) & (freqs <= 14208.0)
+    eb = float(np.sum(np.abs(np.fft.rfft(side_b))[band] ** 2)) + 1e-20
+    ea = float(np.sum(np.abs(np.fft.rfft(side_a))[band] ** 2)) + 1e-20
+    drop_db = 10.0 * np.log10(ea / eb)
+    assert drop_db <= -5.0, f"Intro Side 14.2 kHz bleed was not mirrored/cut: {drop_db:+.2f} dB"

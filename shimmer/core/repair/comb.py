@@ -64,10 +64,11 @@ def _channel_spectra_with_q85(
     n_fft: int,
     teeth: Sequence[CombTooth],
     max_scan_s: float = 300.0,
+    extra_hz: Sequence[float] = (),
 ) -> Tuple[np.ndarray, np.ndarray, Dict[int, float]]:
     """Compute whole-song mean excess `ex` PLUS per-tooth 85th-percentile peak
-    excess `q85_by_bin` so verified high-pitched whistles are cut deeply enough
-    to stay silent in quiet verses and outros (not just loud choruses)."""
+    excess `q85_by_bin` at verified tooth bins (plus any sibling / primary-grid
+    candidate bins) so quiet intros, verses, and outros stay silent too."""
     n_cap = min(sig.shape[0], int(max_scan_s * sr))
     s = np.ascontiguousarray(sig[:n_cap], dtype=np.float32)
     hop = n_fft // 2
@@ -89,13 +90,13 @@ def _channel_spectra_with_q85(
     med_bins = max(15, int(round(100.0 / bin_hz)) | 1)
     ex_all = S_all - median_filter(S_all, size=med_bins, mode="nearest")
 
-    # Measure per-frame 85th-percentile excess ONLY at verified tooth center bins
+    # Measure per-frame 85th-percentile excess at verified tooth center bins
+    # plus sibling-channel and primary-grid candidate bins.
     half_med = med_bins // 2
     q85_map: Dict[int, float] = {}
-    for t in teeth:
-        if t.hz < 2000.0:
-            continue
-        bi = int(round(t.hz / bin_hz))
+    cand_hz = [t.hz for t in teeth if t.hz >= 2000.0] + [float(h) for h in extra_hz if float(h) >= 2000.0]
+    for hz in cand_hz:
+        bi = int(round(hz / bin_hz))
         if bi <= 0 or bi >= f.size - 1 or bi in q85_map:
             continue
         lo = max(0, bi - half_med)
@@ -103,6 +104,76 @@ def _channel_spectra_with_q85(
         frame_ex = log_m[bi, :] - np.median(log_m[lo:hi, :], axis=0)
         q85_map[bi] = float(np.percentile(frame_ex, 85))
     return f, ex_all, q85_map
+
+
+def _augment_repair_teeth(
+    f: np.ndarray,
+    ex: np.ndarray,
+    q85_map: Dict[int, float],
+    own_teeth: Sequence[CombTooth],
+    sibling_teeth: Sequence[CombTooth],
+    spacing_hz: Optional[float],
+) -> List[CombTooth]:
+    """Repair-only augmentation (runs ONLY after all 4 strict detector gates pass):
+      1. Cross-channel sibling mirror: if a verified comb/whistle frequency was caught
+         in Mid (or Side), also cut it in the sibling channel wherever that channel
+         shows positive excess or quiet-section q85 >= 1.8 dB (strictly cut-only).
+      2. Quiet-section primary-grid catch: if a primary `sp` grid multiple >= 2 kHz
+         has quiet-section q85 >= 4.5 dB (and is >= 4 kHz or off 12-TET so musical
+         notes stay untouched), add a cut-only tooth so sparse intros/bridges stay clean."""
+    from .notch import looks_like_a_note
+
+    out = list(own_teeth)
+    seen = [t.hz for t in out]
+    bin_hz = float(f[1] - f[0])
+    nyq_lim = min(20200.0, float(f[-1]) * 0.96)
+
+    # 1. Mirror verified sibling-channel teeth when present in this channel (cut-only)
+    for t in sibling_teeth:
+        if t.hz < 1800.0 or t.hz > nyq_lim:
+            continue
+        if any(abs(t.hz - s) <= 15.0 for s in seen):
+            continue
+        bi = int(round(t.hz / bin_hz))
+        if bi <= 0 or bi >= f.size - 1:
+            continue
+        peak_ex = float(ex[bi])
+        q85 = float(q85_map.get(bi, 0.0))
+        if max(peak_ex, q85) < 1.8:
+            continue
+        out.append(CombTooth(
+            hz=t.hz, grid_hz=t.grid_hz, excess_db=max(peak_ex, q85),
+            fwhm_hz=min(12.0, max(4.5, t.fwhm_hz)),
+            first_half_db=t.first_half_db, second_half_db=t.second_half_db,
+            is_subgrid=True, tooth_kind="sibling",
+        ))
+        seen.append(t.hz)
+
+    # 2. Catch primary-grid teeth buried in whole-song average by loud choruses
+    if spacing_hz is not None and spacing_hz >= 45.0:
+        sp = float(spacing_hz)
+        k0 = int(np.ceil(2000.0 / sp))
+        k1 = int(np.floor(nyq_lim / sp))
+        for k in range(k0, k1 + 1):
+            m = k * sp
+            if any(abs(m - s) <= 15.0 for s in seen):
+                continue
+            if m < 4000.0 and looks_like_a_note(m):
+                continue
+            bi = int(round(m / bin_hz))
+            if bi <= 0 or bi >= f.size - 1:
+                continue
+            q85 = float(q85_map.get(bi, 0.0))
+            if q85 < 4.5:
+                continue
+            out.append(CombTooth(
+                hz=m, grid_hz=m, excess_db=q85, fwhm_hz=5.0,
+                first_half_db=0.0, second_half_db=0.0,
+                is_subgrid=True, tooth_kind="quiet_grid",
+            ))
+            seen.append(m)
+
+    return out
 
 
 @dataclass(frozen=True, eq=False)
@@ -177,11 +248,12 @@ def _build_channel_fir(
             bi = int(round(t.hz / bin_hz))
             q85 = q85_map.get(bi)
             peak_mean = float(ex[bi]) if 0 <= bi < ex.size else 0.0
-            if q85 is not None and q85 > peak_mean + 0.8 and peak_mean > 0.5:
-                extra_core = min(7.0, q85 - peak_mean)
+            is_aug = t.tooth_kind in ("sibling", "quiet_grid")
+            if q85 is not None and q85 > peak_mean + 0.8 and (peak_mean > 0.5 or is_aug):
+                extra_core = min(9.0 if is_aug else 7.0, q85 - max(0.0, peak_mean))
                 core_r = max(4.5, min(14.0 if (t.tooth_kind == "whistle" and t.fwhm_hz > 10.0) else 8.0, 0.9 * t.fwhm_hz))
                 core_w = np.clip(1.0 - np.abs(fw - t.hz) / core_r, 0.0, 1.0)
-                ew = ew + extra_core * (core_w ** 1.5)
+                ew = np.maximum(ew, 0.0) + extra_core * (core_w ** 1.5) if is_aug else (ew + extra_core * (core_w ** 1.5))
         dist = np.abs(fw - t.hz) / half_bw
         # Flat-top Tukey taper: 1.0 out to 65% of half_bw, smooth cosine fade to 0
         taper = np.where(
@@ -189,8 +261,8 @@ def _build_channel_fir(
             0.5 * (1.0 + np.cos(np.pi * np.clip((dist - 0.65) / 0.35, 0.0, 1.0))),
         )
         # Cut spikes (<= 0 dB); only razor-narrow primary teeth may level immediate
-        # flanking troughs. Sub-grid, clock, whistle, and modulated teeth are strictly cut-only.
-        boost_cap = 0.0 if (t.is_subgrid or is_mod or t.tooth_kind in ("subgrid", "clock", "whistle")) else MAX_BOOST_DB
+        # flanking troughs. Sub-grid, clock, whistle, sibling, quiet_grid, and modulated teeth are strictly cut-only.
+        boost_cap = 0.0 if (t.is_subgrid or is_mod or t.tooth_kind in ("subgrid", "clock", "whistle", "sibling", "quiet_grid")) else MAX_BOOST_DB
         corr = np.clip(-ew, -MAX_CUT_DB, boost_cap) * taper
         # Keep the strongest move where windows slightly overlap (never double-cut)
         cur = target_db[lo_i:hi_i]
@@ -251,16 +323,27 @@ def plan(audio: np.ndarray, sr: int, analysis: Optional[CombAnalysis] = None) ->
         return Plan(enabled=False, analysis=info)
 
     has_side = arr.shape[1] >= 2
+    grid_cand_hz: List[float] = []
+    if info.spacing_hz and info.spacing_hz >= 45.0:
+        sp = float(info.spacing_hz)
+        nyq_lim = min(20200.0, 0.48 * sr)
+        grid_cand_hz = [k * sp for k in range(int(np.ceil(2000.0 / sp)), int(np.floor(nyq_lim / sp)) + 1)]
+
     mid = 0.5 * (arr[:, 0] + arr[:, 1]) if has_side else arr[:, 0]
-    f, ex_m, q85_m = _channel_spectra_with_q85(mid, sr, n_fft, info.mid_teeth)
-    h_mid, cut_m = _build_channel_fir(f, ex_m, info.mid_teeth, sr, n_fft, q85_map=q85_m)
+    extra_m = [t.hz for t in info.side_teeth] + grid_cand_hz if has_side else grid_cand_hz
+    f, ex_m, q85_m = _channel_spectra_with_q85(mid, sr, n_fft, info.mid_teeth, extra_hz=extra_m)
+    mid_repair = _augment_repair_teeth(f, ex_m, q85_m, info.mid_teeth, info.side_teeth if has_side else (), info.spacing_hz)
+    h_mid, cut_m = _build_channel_fir(f, ex_m, mid_repair, sr, n_fft, q85_map=q85_m)
 
     h_side, cut_s = None, 0.0
-    if has_side and info.side_teeth:
+    side_repair: List[CombTooth] = []
+    if has_side and (info.side_teeth or info.mid_teeth):
         side = 0.5 * (arr[:, 0] - arr[:, 1])
         if float(np.mean(side ** 2)) > float(np.mean(mid ** 2)) * 1e-4:
-            _, ex_s, q85_s = _channel_spectra_with_q85(side, sr, n_fft, info.side_teeth)
-            h_side, cut_s = _build_channel_fir(f, ex_s, info.side_teeth, sr, n_fft, q85_map=q85_s)
+            extra_s = [t.hz for t in info.mid_teeth] + grid_cand_hz
+            _, ex_s, q85_s = _channel_spectra_with_q85(side, sr, n_fft, info.side_teeth, extra_hz=extra_s)
+            side_repair = _augment_repair_teeth(f, ex_s, q85_s, info.side_teeth, info.mid_teeth, info.spacing_hz)
+            h_side, cut_s = _build_channel_fir(f, ex_s, side_repair, sr, n_fft, q85_map=q85_s)
 
     if h_mid is None and h_side is None:
         return Plan(enabled=False, analysis=info)
@@ -270,8 +353,8 @@ def plan(audio: np.ndarray, sr: int, analysis: Optional[CombAnalysis] = None) ->
         analysis=info,
         h_mid=h_mid,
         h_side=h_side,
-        teeth_mid=len(info.mid_teeth) if h_mid is not None else 0,
-        teeth_side=len(info.side_teeth) if h_side is not None else 0,
+        teeth_mid=len(mid_repair) if h_mid is not None else 0,
+        teeth_side=len(side_repair) if h_side is not None else 0,
         max_cut_db=max(cut_m, cut_s),
     )
 

@@ -160,7 +160,7 @@ const STEPS = [
         preferred: 'left',
         body: [
             'Pick a loudness target in <strong>LUFS</strong> (how streaming apps measure volume). <strong>Commercial (&minus;9)</strong> matches loud releases, <strong>Balanced (&minus;11)</strong> keeps more punch, and <strong>Streaming (&minus;14)</strong> matches app playback.',
-            'Watch the live <strong>Loudness Advisor</strong> below it. If peaks get squashed, click <strong>Auto-fit</strong> to jump to this song&rsquo;s clean sweet spot, <strong>Cut sub-bass</strong> to clear rumble, or <strong>Hear chorus</strong> to check with your own ears.',
+            'Watch the live <strong>Loudness Advisor</strong> below it. If peaks get squashed, click <strong>Ease back to &minus;X.X LUFS</strong> to lower your Fine target to this song&rsquo;s punchy sweet spot, <strong>Cut sub-bass</strong> to clear rumble, or <strong>Hear chorus</strong> to check with your own ears.',
         ],
         tip: 'Shimmer automatically strips AI generator metadata stamps from comments (configurable in Settings) and archives a full Seed JSON in _Shimmer_Seeds\\. Press Esc anytime to cancel an export.',
     },

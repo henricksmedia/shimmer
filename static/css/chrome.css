@@ -796,6 +796,14 @@ body[data-tab="single"].is-live-busy .live-action-pill.show {
     color: transparent;
     animation: aurora-sweep 7s linear infinite;
 }
+.process-modal-title.is-done {
+    background: linear-gradient(100deg, #34d399 0%, #6ee7b7 45%, #fde68a 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+    color: transparent;
+    animation: none;
+}
 .process-modal-stage { font-size: 19px; font-weight: 650; color: var(--fg-0); min-height: 24px; }
 .process-modal-detail { font-size: 13.5px; color: var(--fg-2); min-height: 18px; margin-top: -10px; }
 
@@ -992,12 +1000,62 @@ body[data-tab="single"].is-live-busy .live-action-pill.show {
     padding: 4px 0 2px;
 }
 .pm-download[hidden] { display: none; }
-.pm-dl-title { font-size: 19px; font-weight: 650; color: var(--success); }
+.pm-master-stats {
+    display: flex; flex-wrap: wrap; justify-content: center; align-items: center;
+    gap: 7px; margin: 0 0 2px;
+}
+.pm-master-stats[hidden] { display: none; }
+.pm-stat-pill {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 4px 10px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 650; font-family: var(--font-mono, monospace);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    color: var(--fg-1);
+}
+.pm-stat-pill.is-ok {
+    background: rgba(16, 185, 129, 0.14);
+    border-color: rgba(52, 211, 153, 0.42);
+    color: #a7f3d0;
+}
+.pm-stat-pill.is-warn {
+    background: rgba(245, 165, 36, 0.14);
+    border-color: rgba(245, 165, 36, 0.45);
+    color: #fde68a;
+}
+.pm-dl-title { font-size: 18px; font-weight: 650; color: var(--success); }
 .pm-dl-title::before { content: "✓ "; }
 .pm-dl-sub {
-    font-size: 13.5px; color: var(--fg-2); line-height: 1.5;
-    max-width: 640px; overflow-wrap: anywhere;
+    font-size: 13px; color: var(--fg-2); line-height: 1.5;
+    max-width: 660px; overflow-wrap: anywhere;
 }
+.pm-dl-meta-line {
+    display: inline-block;
+    font-family: var(--font-mono, monospace);
+    font-size: 11.5px;
+    color: var(--fg-1);
+    background: rgba(255, 255, 255, 0.045);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 8px;
+    padding: 4px 10px;
+    margin-bottom: 4px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+.pm-dl-note {
+    display: block;
+    font-size: 12px;
+    color: var(--fg-3);
+}
+.pm-comb-detail {
+    font-size: 11.5px;
+    color: var(--fg-2);
+    margin-top: 8px;
+    line-height: 1.4;
+}
+.pm-comb-detail[hidden] { display: none; }
+.pm-comb-chips { margin-top: 7px; }
+.pm-comb-chips[hidden] { display: none; }
 
 /* ── Final Master Results Modal: AI Vocoder Shield Receipt ──────────── */
 .pm-shield-receipt {

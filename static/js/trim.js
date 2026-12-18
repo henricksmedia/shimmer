@@ -24,7 +24,9 @@ const MIN_SPAN_S = 0.15;
 const MAX_SPAN_S = 30.0;
 const OV_FLOOR_DB = -48;
 const OV_POINTS = 1000;
-const SNAP_PX = 9;
+const SNAP_PX = 7;
+const GRID_SNAP_PX = 6;
+const RULER_STEPS = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
 const GRAB_PX = 12;
 const DRAG_LOOP_PX = 6;
 const MIN_LOOP_SEL_S = 0.05;
@@ -560,16 +562,33 @@ export function initTrim({
         return pts;
     }
 
-    function snapDetailTime(rawT, xFor, free) {
+    function rulerStepFor(span) {
+        const rawStep = Math.max(1e-6, span) / 8;
+        return RULER_STEPS.find((s) => s >= rawStep) || 10;
+    }
+
+    function snapDetailTime(rawT, xFor, free, win = null) {
         const clamped = Math.max(0, Math.min(state.durationS, rawT));
         if (free) return { t: clamped, label: null };
         let best = null, bestPx = SNAP_PX + 1;
         const rx = xFor(clamped);
         for (const pt of snapPoints()) {
             const d = Math.abs(xFor(pt.t) - rx);
-            if (d < bestPx) { best = pt; bestPx = d; }
+            if (d <= SNAP_PX && d < bestPx) { best = pt; bestPx = d; }
         }
-        return (best && bestPx <= SNAP_PX) ? { t: best.t, label: best.label } : { t: clamped, label: null };
+        // Also snap magnetically to visible vertical ruler timing lines (closest pixel wins)
+        const w = win || windowFor();
+        const span = Math.max(1e-6, w.end - w.start);
+        const tStep = rulerStepFor(span);
+        const tickT = Math.round(Math.round(clamped / tStep) * tStep * 1000) / 1000;
+        if (tickT >= Math.max(0, w.start - 1e-6) && tickT <= Math.min(state.durationS, w.end + 1e-6)) {
+            const dGrid = Math.abs(xFor(tickT) - rx);
+            if (dGrid <= GRID_SNAP_PX && dGrid < bestPx) {
+                best = { t: tickT, label: 'Grid' };
+                bestPx = dGrid;
+            }
+        }
+        return best ? { t: best.t, label: best.label } : { t: clamped, label: null };
     }
 
     function fadeSpan() {
@@ -1018,10 +1037,8 @@ export function initTrim({
         ctx.strokeStyle = line;
         ctx.beginPath(); ctx.moveTo(0, PLOT_TOP + 0.5); ctx.lineTo(w, PLOT_TOP + 0.5); ctx.stroke();
 
-        // Nice time grid ticks
-        const rawStep = span / 8;
-        const niceSteps = [0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10];
-        const tStep = niceSteps.find((s) => s >= rawStep) || 10;
+        // Nice time grid ticks (shared step with magnetic ruler snap)
+        const tStep = rulerStepFor(span);
         const firstTick = Math.ceil(win.start / tStep) * tStep;
         ctx.font = '9px var(--font-mono), monospace';
         for (let t = firstTick; t <= win.end + 1e-6; t += tStep) {
@@ -1522,7 +1539,7 @@ export function initTrim({
                     rawLen = state.edge === 'head' ? (startFade + dtS) : (startFade - dtS);
                 }
                 const rawAt = state.edge === 'head' ? (keptStart() + rawLen) : (keptEnd() - rawLen);
-                const sn = snapDetailTime(rawAt, m0.xFor, free);
+                const sn = snapDetailTime(rawAt, m0.xFor, free, m0.win);
                 let finalLen = state.edge === 'head' ? (sn.t - keptStart()) : (keptEnd() - sn.t);
                 let snapTag = sn.label;
                 if (!snapTag && !free && finalLen > 0) {
@@ -1535,7 +1552,7 @@ export function initTrim({
                     }
                 }
                 state.activeSnap = sn.label ? { t: sn.t, label: sn.label } : null;
-                setFade(state.edge === 'head' ? 'in' : 'out', finalLen, ev.shiftKey ? 0.001 : 0.01);
+                setFade(state.edge === 'head' ? 'in' : 'out', finalLen, (ev.shiftKey || sn.label) ? 0.001 : 0.01);
                 const len = fadeLen(state.edge === 'head' ? 'in' : 'out');
                 const at = state.edge === 'head' ? keptStart() + len : keptEnd() - len;
                 state.dragTip = {
@@ -1548,7 +1565,7 @@ export function initTrim({
                 // Edge IN / OUT — strictly clamped to [0, durationS] with magnetic snap
                 const free = ev.altKey || ev.shiftKey;
                 const rawT = hit === 'edge' ? (startMarker + dtS) : m0.tFor(curX);
-                const sn = snapDetailTime(rawT, m0.xFor, free);
+                const sn = snapDetailTime(rawT, m0.xFor, free, m0.win);
                 state.activeSnap = sn.label ? { t: sn.t, label: sn.label } : null;
                 setMarker(sn.t);
                 const nowT = state.edge === 'head' ? keptStart() : keptEnd();

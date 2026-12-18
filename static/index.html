@@ -967,13 +967,13 @@
                             <div class="lh-card" id="loudness-health" hidden role="status" aria-live="polite">
                                 <div class="lh-top">
                                     <span class="lh-badge" id="lh-badge">Punchy</span>
-                                    <span class="lh-headline" id="lh-headline">Clean headroom and punch</span>
+                                    <span class="lh-headline" id="lh-headline">Open headroom and punch</span>
                                 </div>
                                 <div class="lh-bar" aria-hidden="true"><i id="lh-bar-fill"></i></div>
                                 <div class="lh-note" id="lh-note"></div>
                                 <div class="lh-actions" id="lh-actions">
                                     <button type="button" class="btn btn-sm lh-act-btn lh-autofit-btn" id="lh-autofit-btn" hidden
-                                            title="Set the loudest target this exact song can reach while keeping drums punchy"></button>
+                                            title="Lower your Fine target slider to the loudest level where this song stays punchy"></button>
                                     <button type="button" class="btn btn-secondary btn-sm lh-act-btn lh-sub-btn" id="lh-tighten-sub-btn" hidden
                                             title="Add a clean 35 Hz high-pass filter in 12-Band EQ to clear rumble that chokes the limiter">Cut sub-bass (&lt; 35 Hz)</button>
                                     <button type="button" class="btn btn-ghost btn-sm lh-act-btn lh-chorus-btn" id="lh-hear-chorus-btn" hidden
@@ -2449,9 +2449,10 @@
                     card under <b>Fine target</b>. It checks how hard the limiter is
                     working on your loudest chorus and tells you why in plain words:</p>
                     <ul>
-                        <li><b>Auto-fit (&minus;X.X LUFS):</b> Shimmer tests your actual
+                        <li><b>Ease back to &minus;X.X LUFS:</b> Shimmer tests your actual
                         song against the limiter and finds the loudest level that still
-                        keeps drums and vocals punchy. Click once to jump straight there.</li>
+                        keeps drums and vocals punchy. Click once to slide your Fine target
+                        straight there.</li>
                         <li><b>Cut sub-bass (&lt; 35 Hz):</b> Deep rumble below 35 Hz can
                         eat headroom and make the limiter pump. Click once to add a clean
                         35 Hz low-cut in 12-Band EQ.</li>
@@ -3040,7 +3041,7 @@
                             <span class="ms pm-comb-ico" id="pm-comb-ico">gpp_maybe</span>
                         </span>
                         <div class="pm-comb-brand-col">
-                            <span class="pm-comb-title">AI Fingerprint Shield</span>
+                            <span class="pm-comb-title" id="pm-comb-title">AI Fingerprint Shield</span>
                             <span class="pm-comb-meta" id="pm-comb-meta"></span>
                         </div>
                     </div>
@@ -3049,6 +3050,8 @@
                 <div class="pm-comb-scope">
                     <canvas id="pm-comb-canvas" class="pm-comb-canvas" aria-hidden="true"></canvas>
                 </div>
+                <div class="pm-comb-detail" id="pm-comb-detail" hidden></div>
+                <div class="pmsr-chips pm-comb-chips" id="pm-comb-chips" hidden></div>
             </div>
             <div class="pm-fix-chips" id="pm-fix-chips" hidden></div>
         </div>
@@ -3072,6 +3075,7 @@
              step. Hidden until progress-chain.js offers it; Download, Show in
              folder, Close and Escape all take the window down. -->
         <div class="pm-download" id="process-modal-download" hidden>
+            <div class="pm-master-stats" id="pm-master-stats" hidden></div>
             <div class="pm-dl-title" id="process-modal-dl-title">Your file is ready</div>
             <div class="pm-dl-sub" id="process-modal-dl-sub" aria-live="polite"></div>
             <!-- AI Fingerprint Shield Verified Protection Receipt -->

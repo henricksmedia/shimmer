@@ -149,7 +149,7 @@ def loudness_health(integrated_lufs: float, short_term_max: float,
             cause = "both"
             headline = "Peaks are getting squashed"
             note = (f"Heavy sub-bass and a hot target are making the limiter cut {total_gr:.1f} dB "
-                    f"on the chorus. Try cutting sub-bass or auto-fitting to {rec_str}.")
+                    f"on the chorus. Try cutting sub-bass or easing back to {rec_str}.")
         elif sub_heavy:
             cause = "sub_choking"
             headline = "Sub-bass is choking the limiter"
@@ -160,7 +160,7 @@ def loudness_health(integrated_lufs: float, short_term_max: float,
             headline = "Peaks are getting squashed"
             note = (
                 f"The limiter is cutting {total_gr:.1f} dB on the loudest chorus, which can flatten drums. "
-                + (f"This song's clean sweet spot is {rec_str}." if wants_easier
+                + (f"This song's punchy sweet spot is {rec_str}." if wants_easier
                    else "Try cutting sub-bass below 35 Hz or listening to the chorus.")
             )
     elif total_gr >= 3.8 or (plr > 0.0 and plr < 8.0):
@@ -170,7 +170,7 @@ def loudness_health(integrated_lufs: float, short_term_max: float,
             headline = "Loud — watch the low end"
             note = (
                 f"The limiter is working moderately ({total_gr:.1f} dB cut) and sub-bass is heavy. "
-                + (f"Listen to the chorus, or auto-fit to {rec_str} for extra punch." if wants_easier
+                + (f"Listen to the chorus, or ease back to {rec_str} for extra punch." if wants_easier
                    else "Cut sub-bass below 35 Hz or listen to the chorus.")
             )
         else:
@@ -178,13 +178,13 @@ def loudness_health(integrated_lufs: float, short_term_max: float,
             headline = "Loud, with moderate limiting"
             note = (
                 f"Competitive volume with {total_gr:.1f} dB peak cut — "
-                + (f"listen to the chorus to be sure, or auto-fit to {rec_str} for more punch." if wants_easier
+                + (f"listen to the chorus to be sure, or ease back to {rec_str} for more punch." if wants_easier
                    else "listen to the chorus to make sure drums still feel punchy.")
             )
     else:
         stress = "clean"
         cause = "sub_choking" if sub_heavy else "clean"
-        headline = "Clean headroom and punch"
+        headline = "Open headroom and punch"
         note = (
             f"Peaks stay open ({total_gr:.1f} dB cut). Sub-bass is a little heavy below 60 Hz if you want tighter lows."
             if sub_heavy

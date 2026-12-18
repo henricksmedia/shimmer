@@ -592,13 +592,18 @@ def _build_isolated_signal_sync(entry: Dict[str, Any], idx: int) -> tuple[str, f
         half_bw_hz=float(sig_meta.get("half_bw_hz", 16.0)),
         channel=str(sig_meta.get("channel", "Mid+Side")),
     )
-    # Ear-safe comfortable loudness normalization: target ~-24 dBFS RMS and
-    # cap peak strictly at -10.5 dBFS (0.30) with max +42 dB gain so pure
-    # high-pitched tones are crystal-clear without ever blasting headphones.
+    # Audition normalization: bring single isolated tones to a clear, comfortable
+    # listening level right beside a -9 LUFS master (~-14 dBFS RMS, peak strictly
+    # capped at -4.5 dBFS / 0.60, max +66 dB gain so even quiet 14-16 kHz carriers
+    # are genuinely audible). For Side-only signals, fold L-R in-phase to mono so
+    # speakers/soundbars never antiphase-cancel the soloed tone to silence.
     iso64 = iso.astype(np.float64)
+    if iso64.ndim == 2 and iso64.shape[1] >= 2 and str(sig_meta.get("channel", "")).lower() == "side":
+        side_mono = 0.5 * (iso64[:, 0] - iso64[:, 1])
+        iso64 = np.stack([side_mono, side_mono], axis=1)
     rms = float(np.sqrt(np.mean(iso64 ** 2))) + 1e-12
     pk = float(np.max(np.abs(iso64))) + 1e-12
-    gain_lin = max(1.0, min(0.063 / rms, 0.30 / pk, 10.0 ** (42.0 / 20.0)))
+    gain_lin = max(1.0, min(0.20 / rms, 0.60 / pk, 10.0 ** (66.0 / 20.0)))
     pre_gain_db = round(20.0 * math.log10(gain_lin), 1)
     out_arr = np.clip(iso64 * gain_lin, -0.95, 0.95).astype(np.float32)
 
@@ -636,32 +641,45 @@ async def api_comb_audition_signal(audition_id: str, idx: int) -> FileResponse:
 
 
 def _session_comb_signal_sync(sess: Any, idx: int, start_s: float, dur_s: float) -> tuple[bytes, float]:
-    cache = getattr(sess, "_comb_solo_cache", None)
-    if cache is None:
-        x = sess.source.audio
-        sr = int(sess.source.sr)
-        analysis = core.analyze_comb(x, sr)
-        if not analysis.detected:
-            raise ValueError("No AI fingerprint detected on this session.")
-        plan = core.comb_repair.plan(x, sr, analysis=analysis)
-        cleaned = core.comb_repair.apply(x, sr, plan, amount=1.0)
-        rem = (x.astype(np.float64) - cleaned.astype(np.float64)).astype(np.float32)
-        signals = analysis.audible_signals()
-        cache = {"sr": sr, "rem": rem, "signals": signals}
-        sess._comb_solo_cache = cache
-
-    sr = int(cache["sr"])
-    rem = cache["rem"]
-    signals = cache["signals"]
+    x = sess.source.audio
+    sr = int(sess.source.sr)
+    # Reuse the session's cached comb plan when Live Audition / AI Sweep already built it.
+    plan = sess.source._remember(
+        ("comb_plan", sr),
+        lambda: core.comb_repair.plan(x, sr),
+    )
+    analysis = plan.analysis if plan is not None else None
+    if analysis is None or not analysis.detected:
+        raise ValueError("No AI fingerprint detected on this session.")
+    signals = analysis.audible_signals()
     if idx < 0 or idx >= len(signals):
         raise IndexError("Signal index out of range.")
     sig_meta = signals[idx]
 
-    n_total = rem.shape[0]
+    n_total = x.shape[0]
     win_n = min(n_total, max(sr * 4, int(round(float(dur_s) * sr))))
     i0 = max(0, min(n_total - win_n, int(round(float(start_s) * sr))))
     i1 = min(n_total, i0 + win_n)
-    seg = rem[i0:i1]
+
+    # Fast path: reuse whole_comb if render() already cached it; otherwise clean ONLY
+    # this short window (+1 s lead/tail pad) so first-click solo responds in ~0.15 s!
+    whole_cleaned = None
+    latest = getattr(sess.source, "_latest", None)
+    if isinstance(latest, dict):
+        wc = latest.get("whole_comb")
+        if wc is not None and wc[0] == (int(sr), True):
+            whole_cleaned = wc[1]
+
+    if whole_cleaned is not None and whole_cleaned.shape[0] == n_total:
+        seg = (x[i0:i1].astype(np.float64) - whole_cleaned[i0:i1].astype(np.float64)).astype(np.float32)
+    else:
+        pad = int(round(1.0 * sr))
+        a = max(0, i0 - pad)
+        b = min(n_total, i1 + pad)
+        x_pad = x[a:b]
+        c_pad = core.comb_repair.apply(x_pad, sr, plan, amount=1.0, offset=a)
+        seg = (x_pad[i0 - a:i1 - a].astype(np.float64)
+               - c_pad[i0 - a:i1 - a].astype(np.float64)).astype(np.float32)
 
     iso = core.comb_repair.isolate_removed_signal(
         seg, sr,
@@ -669,10 +687,16 @@ def _session_comb_signal_sync(sess: Any, idx: int, start_s: float, dur_s: float)
         half_bw_hz=float(sig_meta.get("half_bw_hz", 16.0)),
         channel=str(sig_meta.get("channel", "Mid+Side")),
     )
+    # Fold Side-only signals in-phase to mono for audition so speakers never
+    # antiphase-cancel them to silence, and normalize to a clear -14 dBFS RMS
+    # (peak strictly capped at -4.5 dBFS / 0.60, max +66 dB gain).
     iso64 = iso.astype(np.float64)
+    if iso64.ndim == 2 and iso64.shape[1] >= 2 and str(sig_meta.get("channel", "")).lower() == "side":
+        side_mono = 0.5 * (iso64[:, 0] - iso64[:, 1])
+        iso64 = np.stack([side_mono, side_mono], axis=1)
     rms = float(np.sqrt(np.mean(iso64 ** 2))) + 1e-12
     pk = float(np.max(np.abs(iso64))) + 1e-12
-    gain_lin = max(1.0, min(0.063 / rms, 0.30 / pk, 10.0 ** (42.0 / 20.0)))
+    gain_lin = max(1.0, min(0.20 / rms, 0.60 / pk, 10.0 ** (66.0 / 20.0)))
     pre_gain_db = round(20.0 * math.log10(gain_lin), 1)
     out_arr = np.clip(iso64 * gain_lin, -0.95, 0.95).astype(np.float32)
     return core.wav_bytes(out_arr, sr), pre_gain_db

@@ -74,7 +74,8 @@ function createProcessModal() {
         dlSub: $('process-modal-dl-sub'), dlPrimary: $('process-modal-dl-primary'),
         dlSecondary: $('process-modal-dl-secondary'), dlClose: $('process-modal-dl-close'),
         dlExtra: $('process-modal-dl-extra'),   // the size limit's suggestions
-        // Final Master Results Modal: AI Vocoder Shield receipt.
+        masterStats: $('pm-master-stats'),
+        // Final Master Results Modal: AI Fingerprint Shield receipt (fallback when live viz wasn't shown).
         shieldReceipt: $('pm-shield-receipt'),
         pmsrIco: $('pmsr-ico'),
         pmsrTitle: $('pmsr-title'),
@@ -82,13 +83,16 @@ function createProcessModal() {
         pmsrBadge: $('pmsr-badge'),
         pmsrDetail: $('pmsr-detail'),
         pmsrChips: $('pmsr-chips'),
-        // Live AI Fingerprint Shield (comb flatten visualizer + live fix chips).
+        // Live AI Fingerprint Shield (comb flatten visualizer + unified Verified Clean receipt + live fix chips).
         aiWrap: $('process-modal-ai'),
         combViz: $('pm-comb-viz'),
+        combTitle: $('pm-comb-title'),
         combIco: $('pm-comb-ico'),
         combMeta: $('pm-comb-meta'),
         combBadge: $('pm-comb-badge'),
         combCanvas: $('pm-comb-canvas'),
+        combDetail: $('pm-comb-detail'),
+        combChips: $('pm-comb-chips'),
         fixChips: $('pm-fix-chips'),
     };
     const st = {
@@ -244,9 +248,13 @@ function createProcessModal() {
     function hideDownload() {
         if (st.dlCleanup) { st.dlCleanup(); st.dlCleanup = null; }
         if (els.download) els.download.hidden = true;
+        if (els.title) els.title.classList.remove('is-done');
         if (els.dlTitle) els.dlTitle.classList.remove('sl-over');
         if (els.dlExtra) { els.dlExtra.hidden = true; els.dlExtra.textContent = ''; }
+        if (els.masterStats) { els.masterStats.hidden = true; els.masterStats.innerHTML = ''; }
         if (els.shieldReceipt) els.shieldReceipt.hidden = true;
+        if (els.combDetail) { els.combDetail.hidden = true; els.combDetail.textContent = ''; }
+        if (els.combChips) { els.combChips.hidden = true; els.combChips.innerHTML = ''; }
     }
     // Undo what hold() did to the stage line and the bar.
     function clearHold() {
@@ -492,6 +500,9 @@ function createProcessModal() {
 
         if (els.combViz) {
             els.combViz.hidden = !comb;
+            if (els.combTitle) els.combTitle.textContent = 'AI Fingerprint Shield';
+            if (els.combDetail) { els.combDetail.hidden = true; els.combDetail.textContent = ''; }
+            if (els.combChips) { els.combChips.hidden = true; els.combChips.innerHTML = ''; }
             if (comb) {
                 const sp = comb.spacing_hz ? `${Number(comb.spacing_hz).toFixed(0)} Hz grid` : 'AI comb grid';
                 const nt = Number(comb.teeth_1_8k || 0);
@@ -648,11 +659,38 @@ function createProcessModal() {
     // plain `sub` line; `extra` (a node) goes between the line and the
     // buttons: the size limit's suggestions.
     function renderShieldReceipt(shield) {
-        if (!els.shieldReceipt) return;
         if (!shield) {
-            els.shieldReceipt.hidden = true;
+            if (els.shieldReceipt) els.shieldReceipt.hidden = true;
             return;
         }
+        // When the live AI Fingerprint Shield visualizer card (#pm-comb-viz) is
+        // already visible above, upgrade IT in-place into the Verified Clean
+        // receipt so the user sees one unified Shield card instead of two.
+        const mergeIntoViz = !!(
+            shield.state === 'verified'
+            && st.ai.active && st.ai.comb
+            && els.combViz && !els.combViz.hidden
+        );
+        if (mergeIntoViz) {
+            if (els.shieldReceipt) els.shieldReceipt.hidden = true;
+            if (els.combTitle) els.combTitle.textContent = shield.title || 'AI Fingerprint Shield · Verified Clean';
+            if (els.combMeta && shield.scoreLine) els.combMeta.textContent = shield.scoreLine;
+            if (els.combBadge && shield.badge) els.combBadge.textContent = shield.badge;
+            if (els.combDetail) {
+                els.combDetail.textContent = shield.detail || '';
+                els.combDetail.hidden = !shield.detail;
+            }
+            if (els.combChips) {
+                els.combChips.innerHTML = '';
+                const chips = Array.isArray(shield.chips) ? shield.chips : [];
+                els.combChips.hidden = chips.length === 0;
+                for (const txt of chips) {
+                    els.combChips.appendChild(el('span', 'pmsr-chip', txt));
+                }
+            }
+            return;
+        }
+        if (!els.shieldReceipt) return;
         els.shieldReceipt.hidden = false;
         els.shieldReceipt.dataset.state = shield.state || 'verified';
         if (els.pmsrIco) {
@@ -660,7 +698,7 @@ function createProcessModal() {
         }
         if (els.pmsrTitle) els.pmsrTitle.textContent = shield.title || 'AI Fingerprint Shield · Verified Clean';
         if (els.pmsrScore) els.pmsrScore.textContent = shield.scoreLine || '';
-        if (els.pmsrBadge) els.pmsrBadge.textContent = shield.badge || 'PROTECTED';
+        if (els.pmsrBadge) els.pmsrBadge.textContent = shield.badge || '✓ VERIFIED';
         if (els.pmsrDetail) els.pmsrDetail.textContent = shield.detail || '';
         if (els.pmsrChips) {
             els.pmsrChips.innerHTML = '';
@@ -672,7 +710,24 @@ function createProcessModal() {
         }
     }
 
-    function offerDownload({ title, sub, primary, secondary, warn = false, subNode = null, extra = null, shield = null } = {}) {
+    function renderMasterStats(stats) {
+        if (!els.masterStats) return;
+        els.masterStats.innerHTML = '';
+        const list = Array.isArray(stats) ? stats.filter((s) => s && s.label) : [];
+        els.masterStats.hidden = list.length === 0;
+        for (const item of list) {
+            const cls = item.tone === 'ok' ? 'pm-stat-pill is-ok'
+                : item.tone === 'warn' ? 'pm-stat-pill is-warn'
+                : 'pm-stat-pill';
+            els.masterStats.appendChild(el('span', cls, item.label));
+        }
+    }
+
+    function offerDownload({
+        title, modalTitle = null, sub, primary, secondary,
+        closeLabel = 'Done · Back to Studio', hideClose = false,
+        warn = false, subNode = null, extra = null, shield = null, stats = null,
+    } = {}) {
         if (!els.modal || !els.download) return;
         cancelClose();
         abortCountdown();
@@ -682,8 +737,14 @@ function createProcessModal() {
         if (els.error) { els.error.hidden = true; els.error.textContent = ''; }
         if (els.close) els.close.hidden = true;
         els.modal.hidden = false;
-        if (!st.finished && st.nodes.size) finish();
+        // Always settle every stage node to .done so the last stage never stays pulsing.
+        if (st.nodes.size) finish();
         showLines(false);
+        if (els.title && modalTitle) {
+            els.title.textContent = modalTitle;
+            els.title.classList.toggle('is-done', !warn);
+        }
+        renderMasterStats(stats);
         if (els.dlTitle) {
             els.dlTitle.textContent = title || 'Your file is ready';
             els.dlTitle.classList.toggle('sl-over', !!warn);
@@ -711,7 +772,8 @@ function createProcessModal() {
             btn.hidden = false;
             btn.textContent = spec.label || 'Download';
             const h = () => {
-                try { if (spec.onClick) spec.onClick(); } finally { close(); }
+                try { if (spec.onClick) spec.onClick(); }
+                finally { if (!spec.keepOpen) close(); }
             };
             btn.addEventListener('click', h);
             return () => btn.removeEventListener('click', h);
@@ -723,7 +785,11 @@ function createProcessModal() {
             e.preventDefault();
             close();
         };
-        if (els.dlClose) els.dlClose.addEventListener('click', onClose);
+        if (els.dlClose) {
+            els.dlClose.hidden = !!hideClose;
+            els.dlClose.textContent = closeLabel || 'Close';
+            if (!hideClose) els.dlClose.addEventListener('click', onClose);
+        }
         document.addEventListener('keydown', onKey);
         st.dlCleanup = () => {
             offs.forEach((off) => { if (off) off(); });

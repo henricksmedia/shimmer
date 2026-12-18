@@ -1175,6 +1175,7 @@ export function createUnifiedPlayer({
 
     function setTrack(key) {
         if (!TRACK_KEYS.includes(key)) return;
+        document.dispatchEvent(new CustomEvent('shimmer:monitor-switch', { detail: { track: key } }));
         if (!state.available[key]) {
             if (onTrackUnavailable) onTrackUnavailable(key);
             return;
@@ -1639,16 +1640,24 @@ export function createUnifiedPlayer({
 
         const isClearedView = state.active === 'processed' && aiSig.shieldOn;
         const isRemovedView = state.active === 'removed';
-        const shown = aiSig.list.slice(0, 10).map((sig, idx) => ({
+        const pillH = Math.round(16 * dpr);
+        const minGap = pillH + Math.round(3 * dpr);
+        // Cap visible pills to the canvas height so right-edge tags NEVER overlap
+        // and every clickable pill has its own clean hitbox (drag stage taller for more).
+        const maxPills = Math.max(3, Math.min(10, Math.floor((h - 8 * dpr) / minGap)));
+        const allMapped = aiSig.list.slice(0, 12).map((sig, idx) => ({
             sig,
             idx,
             lineY: specData.yOfFreq(Number(sig.hz) || 4000) * h,
         })).filter((it) => it.lineY >= 4 * dpr && it.lineY <= h - 4 * dpr);
+        const shown = allMapped.slice(0, maxPills);
+        if (aiSig.soloIdx >= 0 && !shown.some((it) => it.idx === aiSig.soloIdx)) {
+            const soloItem = allMapped.find((it) => it.idx === aiSig.soloIdx);
+            if (soloItem && shown.length) shown[shown.length - 1] = soloItem;
+        }
 
         // Sort top-to-bottom (highest Hz first) for clean tag stacking
         shown.sort((a, b) => a.lineY - b.lineY);
-        const pillH = Math.round(16 * dpr);
-        const minGap = pillH + Math.round(3 * dpr);
         let prevY = 4 * dpr;
         for (const it of shown) {
             let py = Math.max(prevY, it.lineY - pillH / 2);

@@ -33,10 +33,10 @@ Versions follow [Semantic Versioning](https://semver.org/).
   change on clean music). Guards Auto-Pick from pushing AI tracks to `Bright`, and
   adds an inline Zone 2 + 12-Band EQ warning with 1-click **`Switch to Neutral`**,
   **`Soften highs`**, and **`Safe Air`** (+ **`Undo`**).
-- **Zone 3 Smart Loudness Advisor.** Solves each song's exact loudest clean `0.5 LUFS`
+- **Zone 3 Smart Loudness Advisor.** Solves each song's loudest punchy `0.5 LUFS`
   sweet spot against the real limiter, locates the loudest chorus timestamp, detects
   sub-bass choking (`< 35 Hz`), and provides plain-English guidance with 1-click
-  **`Auto-fit`**, **`Cut sub-bass`**, **`Hear chorus`**, and **`Undo`** controls.
+  **`Ease back to −X.X LUFS`**, **`Cut sub-bass`**, **`Hear chorus`**, and **`Undo`** controls.
 - **Two-Tier Error & Diagnostics System.** Added an early boot guard (catches even
   module-load `SyntaxError`s) plus `errors.js` translating common local-engine,
   session-expired, locked-file, decode, FFmpeg, and runtime errors into plain-English
