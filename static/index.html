@@ -88,6 +88,7 @@
     <div class="rail-kbd-hint">Space play · 1/2/3 track<br>←/→ seek · Ctrl+K anything</div>
     <a class="rail-byline" href="https://treqmusic.com/" target="_blank" rel="noopener"
        title="Music by The Treq">by <span>The Treq</span></a>
+    <div class="rail-version" id="rail-version" aria-label="Shimmer version"></div>
 </aside>
 
 <header class="topbar">
@@ -287,7 +288,12 @@
                             </button>
                             <button type="button" class="stage-tab" data-stage="trim">
                                 <span class="ms" aria-hidden="true">content_cut</span> Trim &amp; Fades
-                                <span class="stage-dot" id="trim-stage-dot" hidden></span>
+                                <span class="stage-trim-glyph" id="trim-stage-glyph" hidden aria-hidden="true">
+                                    <svg viewBox="0 0 16 16" width="12" height="12" fill="none" focusable="false">
+                                        <path d="M2.5 3.2 H5.8 V12.8 H2.5 M13.5 3.2 H10.2 V12.8 H13.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+                                        <path d="M7.1 8 H8.9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                                    </svg>
+                                </span>
                             </button>
                             <button type="button" class="stage-tab" data-stage="spec">
                                 <span class="ms" aria-hidden="true">blur_on</span> Spectrogram
@@ -378,9 +384,9 @@
                                         <div class="trim-toolbar trim-toolbar-tight">
                                             <div class="player-view-toggle trim-edge-toggle" role="tablist" aria-label="Active song edge">
                                                 <button type="button" class="viz-mode-btn active" id="trim-edge-head"
-                                                        title="Edit Head cut &amp; Fade in"><span class="te-dot" aria-hidden="true"></span>Head · Fade In</button>
+                                                        title="Edit Head cut &amp; Fade in"><span class="te-glyph" aria-hidden="true"><svg viewBox="0 0 16 12" width="14" height="11" fill="none" focusable="false"><path d="M2.2 10.5 Q4.8 2.8 13.8 2.2 L13.8 10.5 Z" fill="currentColor" opacity="0.22"/><path d="M2.2 1.8 V10.5 M2.2 10.5 Q4.8 2.8 13.8 2.2" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg></span>Head · Fade In</button>
                                                 <button type="button" class="viz-mode-btn" id="trim-edge-tail"
-                                                        title="Edit Tail cut &amp; Fade out"><span class="te-dot" aria-hidden="true"></span>Tail · Fade Out</button>
+                                                        title="Edit Tail cut &amp; Fade out"><span class="te-glyph" aria-hidden="true"><svg viewBox="0 0 16 12" width="14" height="11" fill="none" focusable="false"><path d="M2.2 2.2 Q11.2 2.8 13.8 10.5 L2.2 10.5 Z" fill="currentColor" opacity="0.22"/><path d="M13.8 1.8 V10.5 M2.2 2.2 Q11.2 2.8 13.8 10.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg></span>Tail · Fade Out</button>
                                             </div>
                                             <span class="trim-tb-sep" aria-hidden="true"></span>
                                             <select id="trim-zoom" class="select trim-zoom" title="Zoom window (or scroll mouse wheel over waveform)">
@@ -699,7 +705,14 @@
 
             <!-- Live AI Sweep & Findings Strip (Always visible right between Hero Stage & 3 Bento Zones) -->
             <div class="sweep-strip" id="sweep-strip" role="status" aria-live="polite">
-                <span class="sw-dot" id="sweep-dot" aria-hidden="true"></span>
+                <span class="sw-glyph" id="sweep-glyph" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" width="18" height="18" fill="none" focusable="false">
+                        <path class="sw-arc sw-arc-a" d="M4.8 14.6 A8.2 8.2 0 0 1 14.6 4.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/>
+                        <path class="sw-arc sw-arc-b" d="M19.2 9.4 A8.2 8.2 0 0 1 9.4 19.2" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" opacity="0.58"/>
+                        <path class="sw-beam" d="M12 12 L18.9 5.1 M16.4 4.7 L19.3 4.7 L19.3 7.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                        <path class="sw-core" d="M12 7.6 L13.25 10.75 L16.4 12 L13.25 13.25 L12 16.4 L10.75 13.25 L7.6 12 L10.75 10.75 Z" fill="currentColor"/>
+                    </svg>
+                </span>
                 <span class="sw-label" id="sweep-label">AI Sweep ready</span>
                 <div class="sw-pills" id="sweep-pills"></div>
                 <div class="sw-actions">
@@ -925,11 +938,49 @@
                             </select>
                         </div>
 
-                        <!-- Bottom 20% Entry: Suggested EQ Strip + 12-Band EQ Drawer Trigger -->
+                        <!-- Bottom 20% Entry: Suggested EQ Strip + Studio 12-Band EQ Launch Card -->
                         <div class="eq-entry-row">
                             <div class="tone-strip" id="tone-strip"></div>
-                            <button type="button" class="bz-btn" style="margin-left:0;justify-content:center;padding:6px 10px;" data-open-drawer="eq">
-                                <span class="ms" aria-hidden="true">equalizer</span> Open 12-Band Parametric EQ ↗
+                            <button type="button" class="eq-launch-card" id="eq-launch-card" data-open-drawer="eq"
+                                    title="Open 12-Band Parametric EQ — shape vocals, bass &amp; highs with 24 goal presets or draggable bands">
+                                <span class="eq-lc-scope" aria-hidden="true">
+                                    <svg class="eq-lc-svg" id="eq-mini-svg" viewBox="0 0 96 38" preserveAspectRatio="none">
+                                        <defs>
+                                            <linearGradient id="eqMiniStroke" x1="0%" y1="0%" x2="100%" y2="0%">
+                                                <stop offset="0%" stop-color="#38bdf8"/>
+                                                <stop offset="55%" stop-color="#818cf8"/>
+                                                <stop offset="100%" stop-color="#c084fc"/>
+                                            </linearGradient>
+                                            <linearGradient id="eqMiniFill" x1="0%" y1="0%" x2="0%" y2="100%">
+                                                <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.34"/>
+                                                <stop offset="100%" stop-color="#818cf8" stop-opacity="0.02"/>
+                                            </linearGradient>
+                                        </defs>
+                                        <line class="eq-lc-grid" x1="0" y1="19" x2="96" y2="19"/>
+                                        <line class="eq-lc-grid-v" x1="24" y1="3" x2="24" y2="35"/>
+                                        <line class="eq-lc-grid-v" x1="48" y1="3" x2="48" y2="35"/>
+                                        <line class="eq-lc-grid-v" x1="72" y1="3" x2="72" y2="35"/>
+                                        <path class="eq-lc-area" id="eq-mini-area" d="M 0 19 C 16 19, 22 25, 34 24 C 46 23, 55 11, 68 12 C 79 13, 86 14, 96 13 L 96 19 Z"/>
+                                        <path class="eq-lc-line" id="eq-mini-line" d="M 0 19 C 16 19, 22 25, 34 24 C 46 23, 55 11, 68 12 C 79 13, 86 14, 96 13"/>
+                                        <g class="eq-lc-nodes" id="eq-mini-nodes">
+                                            <polygon points="34,21.5 36.5,24 34,26.5 31.5,24"/>
+                                            <polygon points="67,9.5 69.5,12 67,14.5 64.5,12"/>
+                                            <polygon points="87,11 89.5,13.5 87,16 84.5,13.5"/>
+                                        </g>
+                                    </svg>
+                                    <span class="eq-lc-scope-tag" id="eq-lc-scope-tag">PREVIEW</span>
+                                </span>
+                                <span class="eq-lc-copy">
+                                    <span class="eq-lc-title-row">
+                                        <span class="eq-lc-title">12-Band Parametric EQ</span>
+                                        <span class="eq-lc-badge" id="eq-lc-badge">24 Presets</span>
+                                    </span>
+                                    <span class="eq-lc-sub" id="eq-lc-sub">Shape vocals, bass &amp; highs · drag bands or pick a goal preset</span>
+                                </span>
+                                <span class="eq-lc-cta" id="eq-lc-cta">
+                                    <span id="eq-lc-cta-lbl">Open EQ</span>
+                                    <span class="eq-lc-arrow" aria-hidden="true">↗</span>
+                                </span>
                             </button>
                         </div>
                     </div>
@@ -1011,6 +1062,21 @@
                             <input id="tag-title" class="input" type="text" autocomplete="off" spellcheck="false"
                                    placeholder="The song's real title">
                             <div class="tag-hint" id="tag-title-hint">Filled from the file. Edit if the real title differs.</div>
+                        </div>
+
+                        <!-- Visible Export Destination (synced live with Settings → Downloads) -->
+                        <div class="inline-field save-dest-field">
+                            <div class="tag-title-head">
+                                <label class="label" for="zone-save-dest">Save to</label>
+                                <button type="button" class="tag-title-link" data-open-tab="settings"
+                                        title="Open Settings → Downloads for size limits and defaults">Settings…</button>
+                            </div>
+                            <select id="zone-save-dest" class="select save-dest-select"
+                                    title="Choose what happens when Clean &amp; Master finishes: ask you with Download / Save to folder, auto-download, or save directly into a folder.">
+                                <option value="ask">Ask when ready (Download or Save to folder…)</option>
+                                <option value="auto">Browser Downloads (auto)</option>
+                                <option value="pick">Choose a folder…</option>
+                            </select>
                         </div>
 
                         <!-- Pinned Primary CTA -->
@@ -2015,6 +2081,7 @@
                 <button type="button" class="help-back" id="help-back" hidden>&larr; Back</button>
                 <button type="button" class="help-tab active" role="tab" data-tab="quickstart" aria-selected="true">Getting started</button>
                 <button type="button" class="help-tab" role="tab" data-tab="presets" aria-selected="false">What do you hear?</button>
+                <button type="button" class="help-tab" role="tab" data-tab="styles" aria-selected="false">Mastering styles</button>
                 <button type="button" class="help-tab" role="tab" data-tab="detector" aria-selected="false">AI Detector</button>
                 <button type="button" class="help-tab" role="tab" data-tab="controls" aria-selected="false">Controls</button>
                 <button type="button" class="help-tab" role="tab" data-tab="trouble" aria-selected="false">Troubleshoot</button>
@@ -2179,6 +2246,103 @@
                     settings next time</b> on, the preset you saved turns on its card
                     in the Master tab. After that, 2.0 keeps your own card picks.
                 </p>
+            </section>
+
+            <section class="help-panel" data-panel="styles" role="tabpanel">
+                <h3>Choosing a Mastering Style</h3>
+                <p class="help-lede">
+                    Zone 2 (<b>How should it sound?</b>) shapes the overall tone, punch, warmth, and stereo width of your track.
+                    Every style builds on the same clean mastering chain — <b>Tone EQ</b>, <b>multiband compression</b>,
+                    <b>glue compression</b>, <b>tape saturation</b>, and <b>Mid/Side stereo balance</b> — tuned for a specific job.
+                </p>
+
+                <h4 class="help-section-head">Pick by what your song needs</h4>
+                <table class="help-table help-scenarios-table">
+                    <thead>
+                        <tr>
+                            <th>What you hear / want</th>
+                            <th>Best style</th>
+                            <th>Why it works (and what to pair with it)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td><b>Vocals sit too far back</b> behind guitars, keys, or synths</td>
+                            <td><b>Vocal Clarity</b></td>
+                            <td>Uses <b>Mid-only EQ</b> to cut boxy mud (<code>&minus;0.8 dB @ 300 Hz</code>) and lift vocal presence (<code>+1.2 dB @ 3 kHz</code>) in the center only, so stereo cymbals stay clean. Uses a gentler <code>1.3:1</code> mid ratio so the voice breathes. Pair with <b>Neutral</b> tilt &amp; <b>Med</b> Tone Match. Need more than <code>+2 dB</code> of vocal lift? Use the <b>Remix</b> tab to raise the <b>Vocals</b> stem first.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Good all-around finish</b> for pop, rock, hip-hop, or indie</td>
+                            <td><b>Standard Polish</b></td>
+                            <td>Balanced modern master: 3-band multiband control, <code>1.8:1</code> glue bus (<code>&gt;150 Hz</code> sidechain so bass doesn&rsquo;t pump), <code>30%</code> oversampled tape warmth, and tight mono bass. Great default starting point for most tracks.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Track feels thin, digital, or sharp</b> in the highs</td>
+                            <td><b>Warm Analog</b></td>
+                            <td>Adds richer <b>harmonic tape saturation</b> (<code>55%</code> drive) and deeper <code>2.0:1</code> glue compression to thicken mids and gently round off brittle top end. Pair with <b>Warm</b> tilt if highs still bite.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Drums feel soft or flat</b> and need more snap</td>
+                            <td><b>Crisp &amp; Punchy</b></td>
+                            <td>Uses a slower <code>45 ms</code> <b>transient attack</b> so kick and snare hits punch through before compression clamps down, tighter mono bass below <code>130 Hz</code>, and cleaner tape drive (<code>18%</code>).</td>
+                        </tr>
+                        <tr>
+                            <td><b>Mix sounds narrow or boxed-in</b> (ambient, film, ballads)</td>
+                            <td><b>Wide Cinematic</b></td>
+                            <td>Lifts stereo <b>Side</b> body energy (<code>+1.8 dB</code>) with a <b>phase-correlation guard</b> so your mix never collapses in mono, plus softer <code>1.5:1</code> compression that lets big swells bloom.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Already love the mix</b> — just want tonal balance &amp; release loudness</td>
+                            <td><b>Transparent</b></td>
+                            <td>Runs <b>Tone EQ</b> and the <b>true-peak limiter</b> only — zero compression, zero tape saturation, and zero stereo widening. Keeps your mix dynamics untouched.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Want to match a pro release</b> you love</td>
+                            <td><b>Match Reference</b></td>
+                            <td>Loads any reference song and shapes your <b>tonal curve</b> toward it (capped at a safe <code>&plusmn;3 dB</code>). Press key <b>4</b> to A/B against your reference live, and click <b>Match Ref LUFS</b> to match its loudness too.</td>
+                        </tr>
+                        <tr>
+                            <td><b>Cleanup only</b> (sending to a DAW or mastering engineer)</td>
+                            <td><b>No Mastering</b></td>
+                            <td>Runs your Zone 1 cleanup, AI Fingerprint Shield, Trim &amp; Fades, and manual EQ only, while keeping original volume intact.</td>
+                        </tr>
+                    </tbody>
+                </table>
+
+                <h4 class="help-section-head">Tone Tilt, Tone Match &amp; 12-Band EQ — how they work together</h4>
+                <ul class="qs-good">
+                    <li><b>Tone Tilt</b> tilts the whole spectrum slightly warmer or brighter, like a studio tilt EQ. On AI tracks with high-end shimmer, stick to <b>Neutral</b> or <b>Warm</b> — pushing <b>Brighter</b> can pull residual fizz back up. (When AI Fingerprint Shield is active, Shimmer automatically keeps any high-end boosts above <code>4 kHz</code> in <b>Mid only</b> so stereo sides stay clean.)</li>
+                    <li><b>Tone Match (Low / Med / High)</b> controls how strongly Shimmer corrects big bass, mid, or treble imbalances toward a balanced studio target curve. <b>Med</b> fits most songs; use <b>Low</b> if your song already has a strong signature tone you don&rsquo;t want moved much.</li>
+                    <li><b>12-Band EQ</b> lets you make targeted surgical moves (like a gentle <code>+1 dB</code> vocal presence bump at <code>2.8 kHz</code> or a <code>35 Hz</code> sub-bass cut to free up loudness headroom).</li>
+                </ul>
+
+                <h4 class="help-section-head">Studio terms in plain English</h4>
+                <div class="help-glossary">
+                    <div class="hg-item">
+                        <b>Mid / Side (M/S)</b>
+                        <span><b>Mid</b> is everything centered in your speakers (lead vocals, kick, bass, snare). <b>Side</b> is everything panned wide (guitars, synths, reverb, cymbals). Editing Mid alone lifts the voice without making cymbals harsh.</span>
+                    </div>
+                    <div class="hg-item">
+                        <b>Multiband Compression</b>
+                        <span>Splits your song into three ranges — lows, mids, and highs — and evens out loud bursts in each band on its own, so a heavy bass hit never ducks the vocals.</span>
+                    </div>
+                    <div class="hg-item">
+                        <b>Glue Bus &amp; 150 Hz Sidechain</b>
+                        <span>A gentle full-mix compressor that helps instruments feel like one cohesive record. Its <code>150 Hz</code> high-pass sidechain ignores deep sub-bass when deciding when to compress, stopping kick drums from pumping the whole song.</span>
+                    </div>
+                    <div class="hg-item">
+                        <b>Tape Saturation</b>
+                        <span>Soft analog-style harmonic warmth (run at 2&times; oversampling so it stays clean). Low settings keep transients sharp; higher settings thicken thin mixes and smooth edgy highs.</span>
+                    </div>
+                    <div class="hg-item">
+                        <b>Transient Attack</b>
+                        <span>How fast a compressor reacts to a drum hit. A slower attack (like <code>45 ms</code> in <b>Crisp &amp; Punchy</b>) lets the initial snap pass through untouched so drums hit harder.</span>
+                    </div>
+                    <div class="hg-item">
+                        <b>LUFS, True Peak (dBTP) &amp; PLR</b>
+                        <span><b>LUFS</b> measures how loud a song feels to human ears (<code>&minus;9</code> Commercial, <code>&minus;11</code> Balanced, <code>&minus;14</code> Streaming). <b>True Peak (dBTP)</b> prevents distortion on phones and streaming encoders. <b>PLR</b> (Peak-to-Loudness Ratio) measures punch — if Zone 3 warns your chorus is getting squashed, easing back 1&ndash;2 LUFS restores punch.</span>
+                    </div>
+                </div>
             </section>
 
             <section class="help-panel" data-panel="controls" role="tabpanel">
@@ -2823,7 +2987,7 @@
                 </div>
                 <span class="player-time" id="player-time" hidden aria-live="off">0:00 / 0:00</span>
             </div>
-            <div class="bz-sub tp-hint">Space play · ←/→ skip 5 s · 1 2 3 switch track (4 Reference when loaded)</div>
+            <div class="bz-sub tp-hint-row"><span class="bridge-version" id="bridge-version" aria-label="Shimmer version"></span><span class="tp-hint">Space play · ←/→ skip 5 s · 1 2 3 switch track (4 Reference when loaded)</span></div>
             </div>
             <!-- Remix tab: the same transport, driving the A/B loop player. -->
             <div class="bz-owner" data-owner="remix">
@@ -2986,7 +3150,7 @@
         <div class="sp-kicker"><span class="sp-warn" aria-hidden="true">!</span>Decision needed</div>
         <div class="process-modal-title sp-title" id="second-pass-title">Master once, at the end</div>
         <p class="sp-lead">Analyze found a second pass worth running: <b id="second-pass-preset">Deep Scrub</b>.</p>
-        <div class="sp-state"><span class="sp-state-dot" aria-hidden="true"></span><span>Mastering is <b>on</b> for this pass</span></div>
+        <div class="sp-state"><span class="sp-state-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" focusable="false"><path d="M2 3.2 H14" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M4.2 13 V8.4 M8 13 V5.8 M11.8 13 V7.1" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg></span><span>Mastering is <b>on</b> for this pass</span></div>
         <p class="sp-why">If you master now, the next pass cleans a file that is already limited and set to its final loudness, then masters it again. That hurts the sound.</p>
         <div class="second-pass-actions">
             <button type="button" class="btn btn-primary sp-primary" id="second-pass-off">

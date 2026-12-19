@@ -264,6 +264,16 @@ export async function createDesktopShortcut() {
     return res.json();
 }
 
+export async function saveJobToFolder(jobId, folder, kind = '') {
+    const res = await fetch('/api/save-job', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({job_id: jobId, folder, ...(kind ? {kind} : {})}),
+    });
+    if (!res.ok) throw await apiError(res, '/api/save-job', `Could not save to folder (${res.status})`);
+    return res.json();
+}
+
 // Peak envelope in dBFS over a time range of the resident session — the
 // Trim view's drawing data. dB, not linear: the head artifacts this view
 // exists to show sit near -50 dBFS and are invisible on a linear waveform.

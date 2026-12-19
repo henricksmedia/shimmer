@@ -499,9 +499,13 @@ dB scale is what makes them visible.
 
 ### 2.9 EQ and Suggested EQ
 
-**Parametric EQ.** Your own EQ bands, in the right column. They run after
-the fixes and the tone curve, and before mastering's gain. An **EQ
-presets…** menu holds starting points.
+**Parametric EQ.** Open the 12-Band Parametric EQ studio from Zone 2's
+**Studio EQ Launch Card** (with a live mini-curve preview, active band count,
+and preset name) or the `12-Band EQ` button in Zone 2's header. Your EQ bands
+run after the fixes and the tone curve, and before mastering's gain. The
+**EQ presets…** menu holds 24 goal-first starting points grouped with
+**Vocals & Clarity** at the top, leading with plain-English results followed by
+exact `[Hz / dB / Q]` mastering specs (plus **Stack** mode and **My Presets**).
 
 | Limit | Value |
 |---|---|
@@ -867,6 +871,24 @@ It shows nine stages, in the order the sound goes through them:
 - Each stage has a button that opens the matching part of the Master tab
   (for example "Open Mastering").
 
+### 5.1b Choosing a Mastering Style (Zone 2)
+
+Zone 2 (**How should it sound?**) pairs Tone EQ, 3-band multiband compression,
+glue compression (`150 Hz` sidechain HPF), 2× oversampled tape saturation, and
+Mid/Side stereo balance into eight ready-to-use mastering styles (also documented
+in-app under **Help → Mastering styles**):
+
+| Scenario | Recommended style | Key studio moves |
+|---|---|---|
+| Lead vocals sit behind guitars or synths | **Vocal Clarity** | Mid-only EQ (`−0.8 dB @ 300 Hz`, `+1.2 dB @ 3 kHz`) so stereo sides stay clean; gentler `1.3:1` mid-band ratio lets vocals breathe. |
+| Balanced modern finish (default) | **Standard Polish** | 3-band multiband + `1.8:1` glue bus, `30%` tape warmth above `120 Hz`, mono bass. |
+| Mix sounds thin, digital, or harsh up top | **Warm Analog** | Deeper `55%` tape saturation and `2.0:1` glue to thicken mids and round off sharp treble. |
+| Kick and snare feel soft or flat | **Crisp & Punchy** | Slower `45 ms` transient attack lets drum hits punch through; tighter `130 Hz` mono bass and `18%` tape drive. |
+| Narrow or boxed-in mix (ballads, ambient, film) | **Wide Cinematic** | `+1.8 dB` correlation-guarded stereo body width and gentler `1.5:1` dynamics for swells. |
+| Already love mix dynamics; just need tonal polish & loudness | **Transparent** | Tone EQ + dual-stage true-peak limiter only (no compression, tape, or widening). |
+| Match a released reference track | **Match Reference** | Moves your tonal curve toward the reference (`±3 dB` cap) with live **Key `4`** A/B and **Match Ref LUFS**. |
+| Cleanup only (sending to another DAW / engineer) | **No Mastering** | Runs Zone 1 fixes, AI Fingerprint Shield, Trim & Fades, and manual EQ while preserving original volume. |
+
 ### 5.2 The progress window
 
 One progress window is used by Clean & Master, stem separation and the
@@ -1074,14 +1096,17 @@ and they come back, with its stems from the cache.
 The Settings tab has one card, **Downloads**: what happens when a run
 finishes.
 
-- **Download automatically when a run finishes:** the file starts
-  downloading as the run ends. The Download step stays as a backup.
-- **Download location:**
-  - **My browser's Downloads folder** (the default): the normal browser
-    download.
-  - **This folder:** Shimmer writes the finished file straight into a
-    folder you pick (type a path or use **Browse…**), under the same name a
-    download gets, tags included.
+- **Save to (Zone 3 & Settings → Downloads):** Pick your export destination
+  directly above **Clean & Master** or in Settings (they stay synced):
+  - **Ask when ready:** lets you review the final Verified Clean / Master Ready
+    modal first, then click **Download** or **Save to folder…** (which copies
+    directly to any folder on disk without overwriting existing files, then
+    offers **Show in folder**).
+  - **Browser Downloads (auto):** starts a standard browser download
+    automatically when rendering finishes.
+  - **Recent folder / Choose a folder…:** writes the finished file straight
+    into a chosen folder on disk (remembering up to 3 recent folders), under
+    the same filename with tags included.
 - **Size limit:** **Warn when a file is over** a size in MB (50 by
   default). Set it to the largest file your upload site takes. See
   [4.1](#41-formats).

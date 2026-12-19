@@ -284,19 +284,19 @@ export async function initStudioBoard({
         topDownloadBtn.addEventListener('click', () => realDownloadLink.click());
     }
 
-    // Mirror Trim state & blip notice onto Telemetry + Stage tab dot.
+    // Mirror Trim state & blip notice onto Telemetry + Stage tab glyph.
     const trimStateEl = $('trim-state');
     const edgeNoticeEl = $('edge-notice');
     const telTrimText = $('tel-trim-text');
-    const trimDot = $('trim-stage-dot');
+    const trimGlyph = $('trim-stage-glyph');
     function syncTrimStatus() {
         const txt = (trimStateEl && trimStateEl.textContent || 'edges clean').trim();
         const hasBlip = edgeNoticeEl && !edgeNoticeEl.hidden;
         if (telTrimText) telTrimText.textContent = hasBlip ? 'Edge blip detected · review' : txt;
-        if (trimDot) {
+        if (trimGlyph) {
             const armed = trimStateEl && trimStateEl.classList.contains('armed');
-            trimDot.hidden = !(hasBlip || armed);
-            trimDot.classList.toggle('ok', !!armed && !hasBlip);
+            trimGlyph.hidden = !(hasBlip || armed);
+            trimGlyph.classList.toggle('ok', !!armed && !hasBlip);
         }
     }
     if (trimStateEl) new MutationObserver(syncTrimStatus).observe(trimStateEl, { childList: true, characterData: true, subtree: true, attributes: true });

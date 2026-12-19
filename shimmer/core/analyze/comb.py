@@ -162,7 +162,18 @@ class CombAnalysis:
         strong = [g for g in groups if g["excess_db"] >= 3.0]
         if not strong:
             strong = [g for g in groups if g["excess_db"] >= 1.5][:3]
-        strong.sort(key=lambda g: -g["excess_db"])
+        # Prioritize human-audible tones (2-14.5 kHz) first, then 14.5-16.5 kHz,
+        # then ultrasonic (>16.5 kHz) so Spectrogram solo tags show tones humans
+        # can actually hear instead of crowding them out with 18-20 kHz carriers.
+        # (comb_repair.plan() still removes ALL detected teeth up to 20.2 kHz.)
+        def _audibility_tier(g: Dict[str, Any]) -> int:
+            hz = float(g["hz"])
+            if hz <= 14500.0:
+                return 0
+            if hz <= 16500.0:
+                return 1
+            return 2
+        strong.sort(key=lambda g: (_audibility_tier(g), -g["excess_db"]))
         strong = strong[:max(1, int(max_signals))]
 
         out: List[Dict[str, Any]] = []

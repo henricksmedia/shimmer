@@ -39,144 +39,178 @@ const CUSTOM_PRESETS_KEY = 'shimmer.customEqPresets.v1';
 // `needsCutoffHz` greys a preset out when the render's bandwidth stops below it
 // (a top-end lift on a 16 kHz render lifts nothing but noise).
 const EQ_PRESETS = [
-    // ── Corrective ──────────────────────────────────────────────────────
-    { key: 'rumble', group: 'Corrective', label: 'Rumble cut',
-      gloss: 'high-pass 28 Hz · sub rumble and DC out', bands: [
-        { type: 'highpass', freq_hz: 28, gain_db: 0, q: 0.707 },
+    // ── Vocals & Clarity (most requested — right at the top!) ───────────
+    { key: 'vocal', group: 'Vocals & Clarity', label: 'Brighter, clearer vocals',
+      plain: 'Brings lead vocals forward with crisp sparkle',
+      specs: '−1.5 dB @ 300 Hz, +1.5 dB @ 3 kHz, +0.8 dB air', bands: [
+        { type: 'bell',       freq_hz: 300,   gain_db: -1.5, q: 1.0 },
+        { type: 'bell',       freq_hz: 3000,  gain_db: 1.5,  q: 0.9 },
+        { type: 'high_shelf', freq_hz: 10000, gain_db: 0.8,  q: 0.707 },
     ]},
-    { key: 'sub_headroom', group: 'Corrective', label: 'Sub headroom (35 Hz)',
-      gloss: 'high-pass 35 Hz · frees limiter headroom for louder masters', bands: [
-        { type: 'highpass', freq_hz: 35, gain_db: 0, q: 0.707 },
+    { key: 'presence', group: 'Vocals & Clarity', label: 'Vocal forward (no extra hiss)',
+      plain: 'Pushes voice & leads up front without lifting treble fizz',
+      specs: '+1.5 dB @ 3 kHz, Q 0.9', bands: [
+        { type: 'bell', freq_hz: 3000, gain_db: 1.5, q: 0.9 },
     ]},
-    { key: 'tighten', group: 'Corrective', label: 'Tighten lows',
-      gloss: 'high-pass, a dip at 65 Hz, a little off 130 Hz · boomy low end', bands: [
+    { key: 'openmids', group: 'Vocals & Clarity', label: 'Fuller vocals & mids',
+      plain: 'Fills in thin, hollow, or scooped vocals and instruments',
+      specs: '+1 dB @ 1.5 kHz, Q 0.8', bands: [
+        { type: 'bell', freq_hz: 1500, gain_db: 1.0, q: 0.8 },
+    ]},
+    { key: 'air', group: 'Vocals & Clarity', label: 'Silky top-end air',
+      plain: 'Adds open studio sparkle on vocals and cymbals',
+      specs: '+1 dB high shelf @ 10 kHz', needsCutoffHz: 12000, bands: [
+        { type: 'high_shelf', freq_hz: 10000, gain_db: 1.0, q: 0.707 },
+    ]},
+    // ── Fix a Problem (Corrective) ──────────────────────────────────────
+    { key: 'demud', group: 'Fix a Problem (Corrective)', label: 'Clear muddy sound (De-mud)',
+      plain: 'Lifts the blanket off a cloudy, thick mix',
+      specs: '−2 dB @ 300 Hz, Q 1.0', bands: [
+        { type: 'bell', freq_hz: 300, gain_db: -2.0, q: 1.0 },
+    ]},
+    { key: 'deharsh', group: 'Fix a Problem (Corrective)', label: 'Ease harsh, piercing mids (De-harsh)',
+      plain: 'Reduces ear fatigue on sharp vocals or guitars',
+      specs: '−1.5 dB @ 3 kHz, Q 1.3', bands: [
+        { type: 'bell', freq_hz: 3000, gain_db: -1.5, q: 1.3 },
+    ]},
+    { key: 'smooth', group: 'Fix a Problem (Corrective)', label: 'Smooth sharp or fizzy highs',
+      plain: 'Softens brittle cymbals and digital top-end sizzle',
+      specs: '−1.5 dB @ 5.5 kHz, −0.5 dB @ 10 kHz', bands: [
+        { type: 'bell',       freq_hz: 5500,  gain_db: -1.5, q: 1.0 },
+        { type: 'high_shelf', freq_hz: 10000, gain_db: -0.5, q: 0.707 },
+    ]},
+    { key: 'box', group: 'Fix a Problem (Corrective)', label: 'Remove boxy, hollow mids (Box cut)',
+      plain: 'Cleans up cardboard-like midrange clutter',
+      specs: '−1.5 dB @ 450 Hz, Q 1.2', bands: [
+        { type: 'bell', freq_hz: 450, gain_db: -1.5, q: 1.2 },
+    ]},
+    { key: 'tighten', group: 'Fix a Problem (Corrective)', label: 'Tighten boomy bass',
+      plain: 'Cleans up loose, boomy low end',
+      specs: 'HPF 28 Hz, −1.5 dB @ 65 Hz, −1 dB @ 130 Hz', bands: [
         { type: 'highpass',  freq_hz: 28,  gain_db: 0,    q: 0.707 },
         { type: 'bell',      freq_hz: 65,  gain_db: -1.5, q: 0.9 },
         { type: 'low_shelf', freq_hz: 130, gain_db: -1.0, q: 0.707 },
     ]},
-    { key: 'demud', group: 'Corrective', label: 'De-mud',
-      gloss: '−2 dB at 300 Hz · clears muddy low-mids', bands: [
-        { type: 'bell', freq_hz: 300, gain_db: -2.0, q: 1.0 },
+    { key: 'sub_headroom', group: 'Fix a Problem (Corrective)', label: 'More loudness headroom (Sub cut)',
+      plain: 'Cuts deep rumble below hearing so the limiter stays punchier',
+      specs: 'HPF 35 Hz', bands: [
+        { type: 'highpass', freq_hz: 35, gain_db: 0, q: 0.707 },
     ]},
-    { key: 'box', group: 'Corrective', label: 'Box cut',
-      gloss: '−1.5 dB at 450 Hz · boxy, cardboard mids', bands: [
-        { type: 'bell', freq_hz: 450, gain_db: -1.5, q: 1.2 },
+    { key: 'rumble', group: 'Fix a Problem (Corrective)', label: 'Clean sub-rumble (Rumble cut)',
+      plain: 'Removes inaudible low rumble and DC offset',
+      specs: 'HPF 28 Hz', bands: [
+        { type: 'highpass', freq_hz: 28, gain_db: 0, q: 0.707 },
     ]},
-    { key: 'deharsh', group: 'Corrective', label: 'De-harsh (3 kHz)',
-      gloss: '−1.5 dB at 3 kHz · eases ear fatigue on piercing vocals or guitars', bands: [
-        { type: 'bell', freq_hz: 3000, gain_db: -1.5, q: 1.3 },
-    ]},
-    { key: 'smooth', group: 'Corrective', label: 'Smooth the top',
-      gloss: '−1.5 dB at 5.5 kHz, a touch off 10 kHz · harsh or fizzy highs', bands: [
-        { type: 'bell',       freq_hz: 5500,  gain_db: -1.5, q: 1.0 },
-        { type: 'high_shelf', freq_hz: 10000, gain_db: -0.5, q: 0.707 },
-    ]},
-    // ── Tonal & Mastering ───────────────────────────────────────────────
-    { key: 'clean_balance', group: 'Tonal & Mastering', label: 'Clean & balance',
-      gloss: 'HPF 30 Hz, +1 dB bass, −1.8 dB mud, −0.8 dB at 5.5 kHz · all-around polish', bands: [
+    // ── Shape Overall Sound (Mastering) ─────────────────────────────────
+    { key: 'clean_balance', group: 'Shape Overall Sound (Mastering)', label: 'All-around polish (Clean & balance)',
+      plain: 'Tighter bass, cleaner mids, and smoother highs',
+      specs: 'HPF 30 Hz, +1 dB @ 100 Hz, −1.8 dB @ 300 Hz, −0.8 dB @ 5.5 kHz', bands: [
         { type: 'highpass', freq_hz: 30,   gain_db: 0,    q: 0.707 },
         { type: 'bell',     freq_hz: 100,  gain_db: 1.0,  q: 0.9 },
         { type: 'bell',     freq_hz: 300,  gain_db: -1.8, q: 1.1 },
         { type: 'bell',     freq_hz: 5500, gain_db: -0.8, q: 1.0 },
     ]},
-    { key: 'pultec_punch', group: 'Tonal & Mastering', label: 'Low-end punch (Pultec)',
-      gloss: 'HPF 30 Hz, +1.5 dB at 65 Hz, −1.5 dB at 180 Hz · tight kick & bass weight', bands: [
+    { key: 'pultec_punch', group: 'Shape Overall Sound (Mastering)', label: 'Punchier kick & bass (Pultec)',
+      plain: 'Adds tight low-end weight without sounding muddy',
+      specs: 'HPF 30 Hz, +1.5 dB @ 65 Hz, −1.5 dB @ 180 Hz', bands: [
         { type: 'highpass', freq_hz: 30,  gain_db: 0,    q: 0.707 },
         { type: 'bell',     freq_hz: 65,  gain_db: 1.5,  q: 0.9 },
         { type: 'bell',     freq_hz: 180, gain_db: -1.5, q: 1.1 },
     ]},
-    { key: 'smile', group: 'Tonal & Mastering', label: 'Smile curve',
-      gloss: 'HPF 30 Hz, +1 dB lows, −1.2 dB at 320 Hz, +1 dB air · modern polish', needsCutoffHz: 12000, bands: [
+    { key: 'smile', group: 'Shape Overall Sound (Mastering)', label: 'Modern full & bright (Smile curve)',
+      plain: 'Deeper bass, cleaner mids, and crisp top end',
+      specs: 'HPF 30 Hz, +1 dB @ 90 Hz, −1.2 dB @ 320 Hz, +1 dB @ 10 kHz', needsCutoffHz: 12000, bands: [
         { type: 'highpass',   freq_hz: 30,    gain_db: 0,    q: 0.707 },
         { type: 'low_shelf',  freq_hz: 90,    gain_db: 1.0,  q: 0.707 },
         { type: 'bell',       freq_hz: 320,   gain_db: -1.2, q: 0.9 },
         { type: 'high_shelf', freq_hz: 10000, gain_db: 1.0,  q: 0.707 },
     ]},
-    { key: 'tilt_dark', group: 'Tonal & Mastering', label: 'Tilt darker',
-      gloss: '+0.75 dB lows, −0.75 dB highs · pivot near 1 kHz', bands: [
-        { type: 'low_shelf',  freq_hz: 250,  gain_db: 0.75,  q: 0.5 },
-        { type: 'high_shelf', freq_hz: 4000, gain_db: -0.75, q: 0.5 },
-    ]},
-    { key: 'tilt_bright', group: 'Tonal & Mastering', label: 'Tilt brighter',
-      gloss: '−0.75 dB lows, +0.75 dB highs · pivot near 1 kHz', bands: [
-        { type: 'low_shelf',  freq_hz: 250,  gain_db: -0.75, q: 0.5 },
-        { type: 'high_shelf', freq_hz: 4000, gain_db: 0.75,  q: 0.5 },
-    ]},
-    { key: 'warmth', group: 'Tonal & Mastering', label: 'Warmth',
-      gloss: '+1 dB under 120 Hz, −1 dB over 8 kHz · rounder', bands: [
+    { key: 'warmth', group: 'Shape Overall Sound (Mastering)', label: 'Warmer, rounder sound (Warmth)',
+      plain: 'Adds rich low body and softens sharp highs',
+      specs: '+1 dB shelf @ 120 Hz, −1 dB shelf @ 8 kHz', bands: [
         { type: 'low_shelf',  freq_hz: 120,  gain_db: 1.0,  q: 0.707 },
         { type: 'high_shelf', freq_hz: 8000, gain_db: -1.0, q: 0.707 },
     ]},
-    { key: 'openmids', group: 'Tonal & Mastering', label: 'Open mids',
-      gloss: '+1 dB at 1.5 kHz, broad · scooped mixes', bands: [
-        { type: 'bell', freq_hz: 1500, gain_db: 1.0, q: 0.8 },
+    { key: 'tilt_bright', group: 'Shape Overall Sound (Mastering)', label: 'Slightly brighter overall (Tilt brighter)',
+      plain: 'Gently lifts highs and trims lows across the whole mix',
+      specs: '−0.75 dB lows, +0.75 dB highs (1 kHz pivot)', bands: [
+        { type: 'low_shelf',  freq_hz: 250,  gain_db: -0.75, q: 0.5 },
+        { type: 'high_shelf', freq_hz: 4000, gain_db: 0.75,  q: 0.5 },
     ]},
-    { key: 'presence', group: 'Tonal & Mastering', label: 'Presence',
-      gloss: '+1.5 dB at 3 kHz, broad · forward, not harsh', bands: [
-        { type: 'bell', freq_hz: 3000, gain_db: 1.5, q: 0.9 },
+    { key: 'tilt_dark', group: 'Shape Overall Sound (Mastering)', label: 'Slightly warmer overall (Tilt darker)',
+      plain: 'Gently lifts lows and softens highs across the whole mix',
+      specs: '+0.75 dB lows, −0.75 dB highs (1 kHz pivot)', bands: [
+        { type: 'low_shelf',  freq_hz: 250,  gain_db: 0.75,  q: 0.5 },
+        { type: 'high_shelf', freq_hz: 4000, gain_db: -0.75, q: 0.5 },
     ]},
-    { key: 'air', group: 'Tonal & Mastering', label: 'Air, gentle',
-      gloss: '+1 dB over 10 kHz · needs a full-range source', needsCutoffHz: 12000, bands: [
-        { type: 'high_shelf', freq_hz: 10000, gain_db: 1.0, q: 0.707 },
-    ]},
-    { key: 'vocal', group: 'Tonal & Mastering', label: 'Vocal clarity',
-      gloss: '−1.5 dB at 300 Hz, +1.5 dB at 3 kHz, +0.5 dB air', bands: [
-        { type: 'bell',       freq_hz: 300,   gain_db: -1.5, q: 1.0 },
-        { type: 'bell',       freq_hz: 3000,  gain_db: 1.5,  q: 0.9 },
-        { type: 'high_shelf', freq_hz: 10000, gain_db: 0.5,  q: 0.707 },
-    ]},
-    // ── Genre ───────────────────────────────────────────────────────────
-    { key: 'genre_pop', group: 'Genre', label: 'Pop',
-      gloss: 'clean lows, −1 dB mud, forward vocal & gentle air', needsCutoffHz: 12000, bands: [
+    // ── By Genre ────────────────────────────────────────────────────────
+    { key: 'genre_pop', group: 'By Genre', label: 'Pop',
+      plain: 'Clean lows, forward vocals, and radio-ready sparkle',
+      specs: 'HPF 30 Hz, +0.8 dB @ 90 Hz, −1 dB @ 300 Hz, +1 dB @ 3.2 kHz, +1 dB air', needsCutoffHz: 12000, bands: [
         { type: 'highpass',   freq_hz: 30,    gain_db: 0,    q: 0.707 },
         { type: 'bell',       freq_hz: 90,    gain_db: 0.8,  q: 0.9 },
         { type: 'bell',       freq_hz: 300,   gain_db: -1.0, q: 1.0 },
         { type: 'bell',       freq_hz: 3200,  gain_db: 1.0,  q: 0.9 },
         { type: 'high_shelf', freq_hz: 10000, gain_db: 1.0,  q: 0.707 },
     ]},
-    { key: 'genre_hiphop', group: 'Genre', label: 'Hip-Hop / 808',
-      gloss: 'deep sub weight at 50 Hz, −1.5 dB mud, crisp voice', bands: [
+    { key: 'genre_hiphop', group: 'By Genre', label: 'Hip-Hop / 808',
+      plain: 'Deep 808 sub weight, clean mud, and crisp vocals',
+      specs: 'HPF 26 Hz, +1.5 dB @ 52 Hz, −1.5 dB @ 250 Hz, +0.8 dB @ 3.5 kHz', bands: [
         { type: 'highpass', freq_hz: 26,   gain_db: 0,    q: 0.707 },
         { type: 'bell',     freq_hz: 52,   gain_db: 1.5,  q: 0.9 },
         { type: 'bell',     freq_hz: 250,  gain_db: -1.5, q: 1.0 },
         { type: 'bell',     freq_hz: 3500, gain_db: 0.8,  q: 1.0 },
     ]},
-    { key: 'genre_edm', group: 'Genre', label: 'EDM / Club',
-      gloss: 'HPF 32 Hz, tight bass shelf, scooped mud & bright top', needsCutoffHz: 12000, bands: [
+    { key: 'genre_edm', group: 'By Genre', label: 'EDM / Club',
+      plain: 'Big tight bass, scooped mud, and bright club top end',
+      specs: 'HPF 32 Hz, +1.5 dB @ 75 Hz, −1.5 dB @ 300 Hz, +1.2 dB @ 10 kHz', needsCutoffHz: 12000, bands: [
         { type: 'highpass',   freq_hz: 32,    gain_db: 0,    q: 0.707 },
         { type: 'low_shelf',  freq_hz: 75,    gain_db: 1.5,  q: 0.707 },
         { type: 'bell',       freq_hz: 300,   gain_db: -1.5, q: 1.0 },
         { type: 'high_shelf', freq_hz: 10000, gain_db: 1.2,  q: 0.707 },
     ]},
-    { key: 'genre_rock', group: 'Genre', label: 'Rock / Guitars',
-      gloss: 'punchy 110 Hz, clean 400 Hz, guitar & vocal bite at 2.8 kHz', bands: [
+    { key: 'genre_rock', group: 'By Genre', label: 'Rock / Guitars',
+      plain: 'Punchy drums, clean low-mids, and crisp guitar & vocal bite',
+      specs: 'HPF 32 Hz, +1 dB @ 110 Hz, −1.2 dB @ 400 Hz, +1.2 dB @ 2.8 kHz', bands: [
         { type: 'highpass', freq_hz: 32,   gain_db: 0,    q: 0.707 },
         { type: 'bell',     freq_hz: 110,  gain_db: 1.0,  q: 0.9 },
         { type: 'bell',     freq_hz: 400,  gain_db: -1.2, q: 1.0 },
         { type: 'bell',     freq_hz: 2800, gain_db: 1.2,  q: 0.9 },
     ]},
-    { key: 'genre_acoustic', group: 'Genre', label: 'Acoustic / Folk',
-      gloss: 'light low cut, open mids & natural top', needsCutoffHz: 12000, bands: [
+    { key: 'genre_acoustic', group: 'By Genre', label: 'Acoustic / Folk',
+      plain: 'Clean lows, warm open mids, and natural shimmer',
+      specs: 'HPF 35 Hz, −1 dB @ 280 Hz, +1 dB @ 1.6 kHz, +0.8 dB @ 10 kHz', needsCutoffHz: 12000, bands: [
         { type: 'highpass',   freq_hz: 35,    gain_db: 0,    q: 0.707 },
         { type: 'bell',       freq_hz: 280,   gain_db: -1.0, q: 1.0 },
         { type: 'bell',       freq_hz: 1600,  gain_db: 1.0,  q: 0.8 },
         { type: 'high_shelf', freq_hz: 10000, gain_db: 0.8,  q: 0.707 },
     ]},
-    { key: 'genre_tape', group: 'Genre', label: 'Tape roll-off',
-      gloss: 'warm 130 Hz body with smooth vintage top roll-off', bands: [
+    { key: 'genre_tape', group: 'By Genre', label: 'Vintage Tape',
+      plain: 'Warm analog body with smooth, rolled-off vintage highs',
+      specs: 'HPF 32 Hz, +1 dB @ 130 Hz, −1.2 dB @ 9 kHz, LPF 15 kHz', bands: [
         { type: 'highpass',   freq_hz: 32,    gain_db: 0,    q: 0.707 },
         { type: 'bell',       freq_hz: 130,   gain_db: 1.0,  q: 0.8 },
         { type: 'high_shelf', freq_hz: 9000,  gain_db: -1.2, q: 0.707 },
         { type: 'lowpass',    freq_hz: 15000, gain_db: 0,    q: 0.707 },
     ]},
-    // ── Creative ────────────────────────────────────────────────────────
-    { key: 'telephone', group: 'Creative', label: 'Lo-fi telephone',
-      gloss: 'band-pass 400 Hz to 3.2 kHz · an effect, not a polish', bands: [
+    // ── Special Effects ─────────────────────────────────────────────────
+    { key: 'telephone', group: 'Special Effects', label: 'Lo-fi telephone',
+      plain: 'Narrow old-radio / phone voice effect (creative effect)',
+      specs: 'Band-pass 400 Hz – 3.2 kHz', bands: [
         { type: 'highpass', freq_hz: 400,  gain_db: 0, q: 0.707 },
         { type: 'lowpass',  freq_hz: 3200, gain_db: 0, q: 0.707 },
     ]},
 ];
-const EQ_PRESET_GROUPS = ['Corrective', 'Tonal & Mastering', 'Genre', 'Creative'];
+const EQ_PRESET_GROUPS = [
+    'Vocals & Clarity',
+    'Fix a Problem (Corrective)',
+    'Shape Overall Sound (Mastering)',
+    'By Genre',
+    'Special Effects',
+];
+function presetOptionText(p) {
+    return `${p.label} — ${p.plain} · [${p.specs}]`;
+}
 
 function loadCustomPresets() {
     try {
@@ -293,6 +327,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         bands: [],
         selected: -1,
         sr: 44100,
+        presetLabel: '',
     };
 
     host.innerHTML = '';
@@ -333,6 +368,11 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     noticeEl.className = 'eq-notice';
     noticeEl.hidden = true;
     body.appendChild(noticeEl);
+
+    const presetBriefEl = document.createElement('div');
+    presetBriefEl.className = 'eq-preset-brief';
+    presetBriefEl.hidden = true;
+    body.appendChild(presetBriefEl);
 
     const canvas = document.createElement('canvas');
     canvas.className = 'eq-canvas';
@@ -725,6 +765,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         if (state.bands.length >= MAX_BANDS) return;
         state.bands.push(makeBand(over));
         state.selected = state.bands.length - 1;
+        state.presetLabel = '';
         if (!state.enabled) {
             state.enabled = true;
             enabledEl.checked = true;
@@ -735,6 +776,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     function removeBand(i) {
         if (i < 0 || i >= state.bands.length) return;
         state.bands.splice(i, 1);
+        state.presetLabel = '';
         if (state.selected >= state.bands.length) {
             state.selected = state.bands.length - 1;
         }
@@ -780,6 +822,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         band.freq_hz = clamp(fOfX(x), FREQ_MIN, FREQ_MAX);
         const t = TYPE_BY_KEY.get(band.type);
         if (t && t.hasGain) band.gain_db = dbOfY(y);
+        state.presetLabel = '';
         draw();
         renderChips();
         renderEditRow();
@@ -805,6 +848,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         e.preventDefault();
         band.q = clamp(
             band.q * Math.pow(1.12, -Math.sign(e.deltaY)), Q_MIN, Q_MAX);
+        state.presetLabel = '';
         if (hit !== state.selected) selectBand(hit);
         refresh();
     }, { passive: false });
@@ -856,8 +900,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             for (const p of EQ_PRESETS.filter(x => x.group === g)) {
                 const o = document.createElement('option');
                 o.value = p.key;
-                o.title = p.gloss;
-                o.textContent = `${p.label} · ${p.gloss}`;
+                o.title = `${p.plain} (${p.specs})`;
+                o.textContent = presetOptionText(p);
                 grp.appendChild(o);
             }
             presetSel.appendChild(grp);
@@ -883,8 +927,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             const blocked = cutoff > 0 && cutoff < preset.needsCutoffHz;
             opt.disabled = blocked;
             opt.textContent = blocked
-                ? `${preset.label} · not for this render (top end stops at ${(cutoff / 1000).toFixed(1)} kHz)`
-                : `${preset.label} · ${preset.gloss}`;
+                ? `${preset.label} — unavailable (track top end stops at ${(cutoff / 1000).toFixed(1)} kHz)`
+                : presetOptionText(preset);
         }
     }
     presetSel.addEventListener('pointerdown', refreshPresetAvailability);
@@ -896,6 +940,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         if (key === '__flat') {
             state.bands = [];
             state.selected = -1;
+            state.presetLabel = '';
+            presetBriefEl.hidden = true;
             refresh();
             return;
         }
@@ -913,17 +959,25 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             return;
         }
         let bandsToLoad = null;
+        let loadedMeta = null;
         if (key.startsWith('custom:')) {
             const idx = parseInt(key.slice(7), 10);
             const custom = loadCustomPresets();
-            if (custom[idx]) bandsToLoad = custom[idx].bands;
+            if (custom[idx]) {
+                bandsToLoad = custom[idx].bands;
+                loadedMeta = { label: custom[idx].name, plain: 'Custom saved EQ curve', specs: `${custom[idx].bands.length} bands` };
+            }
         } else {
             const preset = EQ_PRESETS.find(p => p.key === key);
-            if (preset) bandsToLoad = preset.bands;
+            if (preset) {
+                bandsToLoad = preset.bands;
+                loadedMeta = preset;
+            }
         }
         if (!bandsToLoad) return;
+        const stacked = !!(stackChk && stackChk.checked && state.bands.length);
         const fresh = bandsToLoad.map(b => makeBand({ ...b }));
-        if (stackChk && stackChk.checked && state.bands.length) {
+        if (stacked) {
             const room = Math.max(0, MAX_BANDS - state.bands.length);
             if (room > 0) {
                 state.bands = state.bands.concat(fresh.slice(0, room));
@@ -932,6 +986,20 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         } else {
             state.bands = fresh.slice(0, MAX_BANDS);
             state.selected = 0;
+        }
+        if (loadedMeta) {
+            state.presetLabel = stacked ? `Stacked: ${loadedMeta.label}` : loadedMeta.label;
+            presetBriefEl.innerHTML = '';
+            const main = document.createElement('span');
+            main.className = 'eq-pb-main';
+            const b = document.createElement('b');
+            b.textContent = state.presetLabel;
+            main.append(b, document.createTextNode(` — ${loadedMeta.plain}`));
+            const tech = document.createElement('span');
+            tech.className = 'eq-pb-tech';
+            tech.textContent = loadedMeta.specs;
+            presetBriefEl.append(main, tech);
+            presetBriefEl.hidden = false;
         }
         state.enabled = true;
         enabledEl.checked = true;
@@ -960,11 +1028,13 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         });
     }
 
-    addBtn.addEventListener('click', () => addBand());
+    addBtn.addEventListener('click', () => { state.presetLabel = ''; addBand(); });
     if (clearAllBtn) {
         clearAllBtn.addEventListener('click', () => {
             state.bands = [];
             state.selected = -1;
+            state.presetLabel = '';
+            presetBriefEl.hidden = true;
             refresh();
         });
     }
@@ -973,6 +1043,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             const band = state.bands[state.selected];
             if (!band) return;
             band.gain_db = 0;
+            state.presetLabel = '';
             refresh();
         });
     }
@@ -983,6 +1054,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         band.type = editType.value;
         const t = TYPE_BY_KEY.get(band.type);
         if (t && !t.hasGain) band.gain_db = 0;
+        state.presetLabel = '';
         refresh();
     });
     const numericEdit = (el, key, lo, hi) => {
@@ -991,6 +1063,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             if (!band) return;
             const v = parseFloat(el.value);
             if (Number.isFinite(v)) band[key] = clamp(v, lo, hi);
+            state.presetLabel = '';
             refresh();
         });
     };
@@ -1036,6 +1109,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
                 ...(b.source === 'tone' ? { source: 'tone' } : {}),
             }));
         state.selected = state.bands.length ? 0 : -1;
+        state.presetLabel = '';
         if (presetSel && state.bands.length === 0) presetSel.value = '';
         refresh({ notify: false });
     }
@@ -1044,9 +1118,93 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         draw();
     }
 
+    // Compact summary + live mathematical SVG mini-curve for the Zone 2
+    // Studio EQ Launch Card.
+    function getSummary() {
+        const enabledBands = state.bands.filter(b => b.enabled !== false);
+        const parts = enabledBands.slice(0, 3).map(b => {
+            const f = fmtFreq(b.freq_hz);
+            if (b.type === 'highpass') return `HPF ${f}`;
+            if (b.type === 'lowpass') return `LPF ${f}`;
+            if (b.type === 'notch') return `Notch ${f}`;
+            return `${fmtGain(b.gain_db)} @ ${f}`;
+        });
+        const extra = enabledBands.length > 3 ? ` +${enabledBands.length - 3} more` : '';
+        return {
+            enabled: state.enabled,
+            totalCount: state.bands.length,
+            activeCount: enabledBands.length,
+            presetCount: EQ_PRESETS.length,
+            presetLabel: state.presetLabel,
+            brief: parts.join(' · ') + extra,
+        };
+    }
+
+    const IDLE_CURVE_LINE = 'M 0 19 C 16 19, 22 25, 34 24 C 46 23, 55 11, 68 12 C 79 13, 86 14, 96 13';
+    const IDLE_CURVE_AREA = `${IDLE_CURVE_LINE} L 96 19 L 0 19 Z`;
+    const IDLE_NODES = [[34, 24], [67, 12], [87, 13.5]];
+
+    function renderMiniCurve(svgEl) {
+        if (!svgEl) return;
+        const areaEl = svgEl.querySelector('#eq-mini-area');
+        const lineEl = svgEl.querySelector('#eq-mini-line');
+        const nodesEl = svgEl.querySelector('#eq-mini-nodes');
+        if (!areaEl || !lineEl || !nodesEl) return;
+        const NS = 'http://www.w3.org/2000/svg';
+        const makeDiamond = (cx, cy, strokeColor) => {
+            const r = 2.4;
+            const poly = document.createElementNS(NS, 'polygon');
+            poly.setAttribute('points', `${cx.toFixed(1)},${(cy - r).toFixed(1)} ${(cx + r).toFixed(1)},${cy.toFixed(1)} ${cx.toFixed(1)},${(cy + r).toFixed(1)} ${(cx - r).toFixed(1)},${cy.toFixed(1)}`);
+            if (strokeColor) poly.setAttribute('stroke', strokeColor);
+            return poly;
+        };
+
+        if (!state.bands.length) {
+            lineEl.setAttribute('d', IDLE_CURVE_LINE);
+            areaEl.setAttribute('d', IDLE_CURVE_AREA);
+            nodesEl.innerHTML = '';
+            IDLE_NODES.forEach(([x, y]) => nodesEl.appendChild(makeDiamond(x, y)));
+            return;
+        }
+
+        const W = 96, H = 38, midY = H / 2, padY = 4;
+        const logSpan = Math.log(FREQ_MAX / FREQ_MIN);
+        const xOfF = (f) => clamp((Math.log(clamp(f, FREQ_MIN, FREQ_MAX) / FREQ_MIN) / logSpan) * W, 1, W - 1);
+        const active = state.bands.filter(b => bandIsAudible(b, state.sr));
+        const N = 48;
+        const samples = [];
+        let maxAbs = 0;
+        for (let i = 0; i <= N; i++) {
+            const x = (i / N) * W;
+            const f = FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, i / N);
+            let db = 0;
+            for (const b of active) db += bandResponseDb(b, f, state.sr);
+            db = clamp(db, -DB_RANGE, DB_RANGE);
+            if (Math.abs(db) > maxAbs) maxAbs = Math.abs(db);
+            samples.push({ x, db });
+        }
+        // Auto-zoom vertical scale so delicate mastering presets (±1.5 dB) look vivid.
+        const scaleDb = Math.max(4.0, Math.min(DB_RANGE, maxAbs * 1.35));
+        const yOfDb = (db) => clamp(midY - (db / scaleDb) * (midY - padY), padY, H - padY);
+
+        const pts = samples.map((s, idx) => `${idx === 0 ? 'M' : 'L'} ${s.x.toFixed(1)} ${yOfDb(s.db).toFixed(1)}`).join(' ');
+        lineEl.setAttribute('d', pts);
+        areaEl.setAttribute('d', `${pts} L ${W} ${midY} L 0 ${midY} Z`);
+
+        nodesEl.innerHTML = '';
+        state.bands.forEach((b, bi) => {
+            if (b.enabled === false) return;
+            const cx = xOfF(b.freq_hz);
+            let dbAt = 0;
+            for (const ab of active) dbAt += bandResponseDb(ab, b.freq_hz, state.sr);
+            const cy = yOfDb(clamp(dbAt, -DB_RANGE, DB_RANGE));
+            nodesEl.appendChild(makeDiamond(cx, cy, BAND_COLORS[bi % BAND_COLORS.length]));
+        });
+    }
+
     // Initial paint (canvas may still be 0-wide; ResizeObserver catches up).
     requestAnimationFrame(resize);
     refresh({ notify: false });
 
-    return { getPayload, setPayload, refreshSpectrum, refreshNotices: renderNotices };
+    return { getPayload, setPayload, refreshSpectrum, refreshNotices: renderNotices, getSummary, renderMiniCurve };
 }

@@ -471,3 +471,84 @@ def test_comb_repair_mirrors_sibling_channel_and_quiet_grid_teeth():
     ea = float(np.sum(np.abs(np.fft.rfft(side_a))[band] ** 2)) + 1e-20
     drop_db = 10.0 * np.log10(ea / eb)
     assert drop_db <= -5.0, f"Intro Side 14.2 kHz bleed was not mirrored/cut: {drop_db:+.2f} dB"
+
+
+def test_comb_repair_cut_only_and_notch_floor_never_weaker_than_shield_off():
+    """AI Fingerprint Shield FIR must be strictly cut-only (no flanking boosts)
+    and yielding a shared Fixed-tones notch to Shield must never leave a
+    shallower cut than Shield OFF in either Mid or Side."""
+    rng = np.random.default_rng(104)
+    n = int(16.0 * SR)
+    t = np.arange(n, dtype=np.float64) / SR
+    base = _pink(16.0, seed=105).astype(np.float64)
+    # 200 Hz comb in Mid
+    for k in range(5, 45):
+        f_hz = k * 200.0
+        base[:, 0] += 0.0014 * np.sin(2.0 * np.pi * f_hz * t + rng.uniform(0, 2 * np.pi))
+        base[:, 1] += 0.0014 * np.sin(2.0 * np.pi * f_hz * t + rng.uniform(0, 2 * np.pi))
+    # Strong 14,200 Hz whistle in Mid + moderate stereo imbalance (Side)
+    base[:, 0] += 0.0032 * np.sin(2.0 * np.pi * 14200.0 * t)
+    base[:, 1] += 0.0018 * np.sin(2.0 * np.pi * 14200.0 * t + 0.3)
+    combed = base.astype(np.float32)
+
+    src = Source.from_array(combed, SR)
+    s_off = Settings(auto=True, comb_clean=False, mastering=False, preserve_volume=False)
+    s_on = Settings(auto=True, comb_clean=True, mastering=False, preserve_volume=False)
+    y_off = render(src, s_off).audio
+    y_on = render(src, s_on).audio
+
+    # 1. FIR kernels must be strictly cut-only (<= +0.4 dB anywhere across spectrum)
+    pl = comb_repair.plan(combed, SR)
+    assert pl.enabled and pl.h_mid is not None and pl.h_side is not None
+    for h in (pl.h_mid, pl.h_side):
+        H_db = 20.0 * np.log10(np.maximum(np.abs(np.fft.rfft(h, n=65536)), 1e-6))
+        assert float(np.max(H_db)) <= 0.45, f"Unexpected FIR boost: {float(np.max(H_db)):+.2f} dB"
+
+    # 2. Shield ON must not be louder than Shield OFF at 14,200 Hz in Mid OR Side
+    freqs = np.fft.rfftfreq(n, 1.0 / SR)
+    core = (freqs >= 14196.0) & (freqs <= 14204.0)
+    for ch_name, fn in (
+        ("Mid", lambda a: 0.5 * (a[:, 0] + a[:, 1])),
+        ("Side", lambda a: 0.5 * (a[:, 0] - a[:, 1])),
+    ):
+        e_off = float(np.sum(np.abs(np.fft.rfft(fn(y_off)))[core] ** 2)) + 1e-20
+        e_on = float(np.sum(np.abs(np.fft.rfft(fn(y_on)))[core] ** 2)) + 1e-20
+        delta_db = 10.0 * np.log10(e_on / e_off)
+        assert delta_db <= 1.0, (
+            f"Shield ON left {ch_name} 14.2 kHz louder than Shield OFF: {delta_db:+.2f} dB"
+        )
+
+
+def test_audible_signals_prioritizes_human_audible_over_ultrasonic():
+    """Spectrogram / UI AI Signals must surface human-audible tones (<= 14.5 kHz)
+    before ultrasonic carriers (> 16.5 kHz) even when ultrasonics have higher raw excess."""
+    from shimmer.core.analyze.comb import CombAnalysis, CombTooth
+
+    def _tooth(hz: float, ex: float) -> CombTooth:
+        return CombTooth(
+            hz=hz, grid_hz=hz, excess_db=ex, fwhm_hz=4.0,
+            first_half_db=ex, second_half_db=ex, is_subgrid=False, tooth_kind="primary",
+        )
+
+    ca = CombAnalysis(
+        detected=True, verdict="strong", spacing_hz=200.0, subgrid_hz=None, score=80.0,
+        mid_net_db=3.0, side_net_db=2.0, mid_grid_mean_db=3.5, mid_off_mean_db=0.5,
+        mid_max_db=14.0, teeth_1_8k=12, teeth_3_8k=10, teeth_1_8k_total=35,
+        hit_frac_1_8k=0.35, hit_frac_8_20k=0.40, hull_ac_1x=0.3, hull_ac_2x=0.25, hull_ac_3x=0.2,
+        mid_teeth=(
+            _tooth(19800.0, 14.0),
+            _tooth(19200.0, 13.0),
+            _tooth(18000.0, 12.0),
+            _tooth(16000.0, 11.0),
+            _tooth(14200.0, 9.0),
+            _tooth(8000.0, 6.5),
+            _tooth(4600.0, 5.0),
+        ),
+        side_teeth=(),
+    )
+    sigs = ca.audible_signals(max_signals=7)
+    hzs = [s["hz"] for s in sigs]
+    # All <= 14.5 kHz tones appear first (sorted by excess), then 16.0 kHz, then > 16.5 kHz
+    assert hzs[:3] == [14200.0, 8000.0, 4600.0], f"Expected audible tones first, got {hzs}"
+    assert hzs[3] == 16000.0
+    assert hzs[4:] == [19800.0, 19200.0, 18000.0]

@@ -228,14 +228,35 @@ def _tones_amount(s: Settings) -> float:
     return max(0.0, float(amount))
 
 
-def _comb_plan(source: Source, sr: int, s: Settings) -> Optional[comb_repair.Plan]:
+def _comb_plan(
+    source: Source,
+    sr: int,
+    s: Settings,
+    notch_plan: Sequence[notch.Notch] = (),
+) -> Optional[comb_repair.Plan]:
     """The whole-song surgical spectral comb plan, or None when disabled or
     auto-bypassed (no verified periodic vocoder comb found)."""
     if not s.comb_clean:
         return None
-    p = source._remember(
+    base = source._remember(
         ("comb_plan", sr),
         lambda: comb_repair.plan(source.at_rate(sr), sr),
+    )
+    if not base.enabled or base.analysis is None:
+        return None
+    floors = tuple(
+        (round(float(n.hz), 2), round(float(n.depth_db), 2), round(float(n.bw_hz), 2))
+        for n in (notch_plan or ())
+    )
+    if not floors:
+        return base
+    comb_hz = [t.hz for t in base.analysis.mid_teeth] + [t.hz for t in base.analysis.side_teeth]
+    overlapping = tuple(f for f in floors if any(abs(f[0] - chz) <= 18.0 for chz in comb_hz))
+    if not overlapping:
+        return base
+    p = source._remember(
+        ("comb_plan", sr, overlapping),
+        lambda: comb_repair.plan(source.at_rate(sr), sr, analysis=base.analysis, notch_floors=overlapping),
     )
     return p if p.enabled else None
 
@@ -526,7 +547,7 @@ def _whole_fixed(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
     Tilt, Mastering Style, and Loudness tweaks never re-run the entire song's
     fixes, and Shimmer/Sheen tweaks never re-run the whole-song comb FIR."""
     x = source.at_rate(sr)
-    cplan = _comb_plan(source, sr, s)
+    cplan = _comb_plan(source, sr, s, notch_plan=plan)
     t_list = list(tools) if tools is not None else _tools(source, sr, s)
     if not plan and not cplan and not t_list:
         return x
@@ -552,7 +573,7 @@ def _whole_fixed(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
 def _whole_premaster(source: Source, sr: int, s: Settings, plan: List[notch.Notch],
                      reference: Optional[Source] = None) -> np.ndarray:
     fixed = _whole_fixed(source, sr, s, plan)
-    cplan = _comb_plan(source, sr, s)
+    cplan = _comb_plan(source, sr, s, notch_plan=plan)
     return _premaster(_toned(fixed, sr, _tone_curve(source, sr, s, reference),
                              _cutoff(source, sr), s.fixes,
                              ai_shield_active=bool(cplan and cplan.enabled)), sr, s)
@@ -865,7 +886,7 @@ def tone_plan(source: Source, settings: Optional[Settings] = None, *,
     sr = catalog.output_format(s.format).rate_for(source.sr)
     x = source.at_rate(sr)
     plan = _tones_plan(source, sr, s, notches)
-    cplan = _comb_plan(source, sr, s)
+    cplan = _comb_plan(source, sr, s, notch_plan=plan)
     tools = _tools(source, sr, s)
     curve = None
     if s.mastering:
@@ -996,7 +1017,7 @@ def render(source: Source, settings: Optional[Settings] = None,
         _stage(progress, "fixes", "Scanning for AI artifacts",
                "checking vocoder comb & fixed tones")
     plan = _tones_plan(source, sr, s, notches)
-    cplan = _comb_plan(source, sr, s)
+    cplan = _comb_plan(source, sr, s, notch_plan=plan)
     if cplan and cplan.analysis is not None:
         _frac(progress, 0.28)
         sp = cplan.analysis.spacing_hz

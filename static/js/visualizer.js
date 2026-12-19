@@ -2106,8 +2106,10 @@ export function createUnifiedPlayer({
         const frac = Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width));
         const dur = totalDuration();
         if (dur <= 0) return;
-        seekFullTime(frac * dur);
+        const targetS = frac * dur;
+        seekFullTime(targetS);
         drawFrame();
+        document.dispatchEvent(new CustomEvent('shimmer:timeline-seek', { detail: { timeS: targetS } }));
     });
 
     if (playBtn) playBtn.addEventListener('click', toggle);
@@ -2234,6 +2236,21 @@ export function createUnifiedPlayer({
         },
         setActiveSoloIdx(idx) {
             aiSig.soloIdx = (typeof idx === 'number' && idx >= 0) ? idx : -1;
+            drawFrame();
+        },
+        setExternalPlayhead(t) {
+            const dur = totalDuration();
+            const clamped = dur > 0 ? Math.max(0, Math.min(dur, Number(t) || 0)) : Math.max(0, Number(t) || 0);
+            if (state.stream) {
+                stream.pos = clamped;
+            } else if (state.preview && state.loop) {
+                prev.phase = Math.max(0, Math.min(prev.loopLen || (state.loop.end - state.loop.start), clamped - state.loop.start));
+            } else {
+                const el = activeEl();
+                if (el && Number.isFinite(el.duration) && el.duration > 0) {
+                    el.currentTime = Math.min(el.duration, clamped);
+                }
+            }
             drawFrame();
         },
         setShowAiSignals(on) {

@@ -901,6 +901,59 @@ async def result(job_id: str, kind: str = "processed"):
                         filename=download_name(job, kind, ext))
 
 
+def _unique_dest(folder: str, filename: str) -> str:
+    """Return a non-clobbering path inside `folder` (appends ' (2)', ' (3)' if taken)."""
+    dest = os.path.join(folder, filename)
+    if not os.path.exists(dest):
+        return dest
+    stem, ext = os.path.splitext(filename)
+    for n in range(2, 1000):
+        cand = os.path.join(folder, f"{stem} ({n}){ext}")
+        if not os.path.exists(cand):
+            return cand
+    return dest
+
+
+@router.post("/api/save-job")
+async def save_job_to_folder(payload: Dict[str, Any]) -> JSONResponse:
+    """Save an already-finished Master job directly into a chosen folder on disk
+    without re-mastering or going through the browser's Downloads folder."""
+    data = payload or {}
+    job_id = str(data.get("job_id") or "").strip()
+    raw_folder = str(data.get("folder") or "").strip()
+    if not job_id:
+        raise HTTPException(400, "Missing job_id")
+    if not raw_folder:
+        raise HTTPException(400, "Choose a folder to save into")
+    folder = validated_save_folder(raw_folder)
+    job = jobs_mod.JOB_STORE.get(job_id)
+    if job is None:
+        raise HTTPException(404, "Finished export expired; run Clean & Master again")
+    if job.status != "done":
+        raise HTTPException(409, "Export is not finished yet")
+    req_kind = str(data.get("kind") or "").strip().lower()
+    if req_kind in ("processed", "trimmed", "diff"):
+        kind = req_kind
+    else:
+        kind = "trimmed" if (job.trimmed_path and os.path.isfile(job.trimmed_path)) else "processed"
+    src_path = {"processed": job.processed_path, "diff": job.diff_path,
+                "trimmed": job.trimmed_path}.get(kind)
+    if not src_path or not os.path.isfile(src_path):
+        raise HTTPException(404, f"No {kind} file available for this export")
+    dest = _unique_dest(folder, download_name(job, kind))
+    try:
+        shutil.copyfile(src_path, dest)
+    except OSError as e:
+        raise HTTPException(500, f"Could not save to {folder}: {e.strerror or e}")
+    job.saved_path = dest
+    return JSONResponse({
+        "ok": True,
+        "path": dest,
+        "folder": folder,
+        "name": os.path.basename(dest),
+    })
+
+
 @router.post("/api/preview")
 async def preview(payload: Dict[str, Any]) -> Response:
     """A looped window for live A/B, rendered by the same path as the export.

@@ -746,6 +746,29 @@ export async function initRemixTab() {
         }
     }
 
+    function stemGlyphSvg(key) {
+        const k = String(key || '').toLowerCase();
+        if (k === '__mix') {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M1.5 5.5 Q4.5 2.5 8 5.5 T14.5 5.5 M1.5 10.5 Q4.5 7.5 8 10.5 T14.5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+        }
+        if (k.includes('vocal')) {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M8 2.2 V13.8 M4.8 5.2 V10.8 M11.2 5.2 V10.8 M2 7.1 V8.9 M14 7.1 V8.9" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/></svg>';
+        }
+        if (k.includes('drum')) {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M1.8 10.2 H4.6 L6.8 2.6 L9.3 13.2 L11.4 8.2 H14.2" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        }
+        if (k.includes('bass')) {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M1.6 8 C3.4 2.2 6.2 2.2 8 8 C9.8 13.8 12.6 13.8 14.4 8" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>';
+        }
+        if (k.includes('guitar') || k.includes('piano') || k.includes('key')) {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M2.2 4.5 H13.8 M2.2 8 H13.8 M2.2 11.5 H13.8" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" opacity="0.65"/><path d="M5.5 2.5 V13.5 M10.5 4.5 V11.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+        }
+        if (k.includes('resid')) {
+            return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M8 2 L13.5 8 L8 14 L2.5 8 Z" stroke="currentColor" stroke-width="1.4" stroke-dasharray="2.4 2"/><path d="M5.5 8 H10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+        }
+        return '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" focusable="false"><path d="M8 1.8 L9.9 6.1 L14.2 8 L9.9 9.9 L8 14.2 L6.1 9.9 L1.8 8 L6.1 6.1 Z" stroke="currentColor" stroke-width="1.35" fill="currentColor" fill-opacity="0.22"/></svg>';
+    }
+
     function makeRow(spec) {
         const key = spec.key;
         const color = key === '__mix' ? '#aab3bf' : laneColor(key);
@@ -756,7 +779,10 @@ export async function initRemixTab() {
 
         const head = el('div', 'rm-head');
         const title = el('div', 'rm-title');
-        title.append(el('span', 'rm-dot'), el('span', 'rm-name', spec.label));
+        const glyph = el('span', 'rm-glyph');
+        glyph.setAttribute('aria-hidden', 'true');
+        glyph.innerHTML = stemGlyphSvg(key);
+        title.append(glyph, el('span', 'rm-name', spec.label));
         if (spec.sub) {
             const sub = el('span', 'rm-sub', spec.sub);
             sub.title = spec.sub;

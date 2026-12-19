@@ -45,6 +45,26 @@ Versions follow [Semantic Versioning](https://semver.org/).
 - **Signature Shimmer Sonic Logo (`Settings → Sound`).** Synthesized a Web Audio
   sonic logo when AI Sweep or Clean & Master finishes (with a **`▶ Preview sound`**
   button, auto-skips while audio is playing, and can be turned off in Settings).
+- **Studio 12-Band EQ Launch Card & Goal-First Dual-Audience Presets.**
+  Replaced Zone 2's muted bottom button with a glowing cyan-to-violet **Studio
+  12-Band EQ Launch Card** featuring a **live mathematical mini-curve scope**
+  (exact RBJ biquad curve, diamond band facets, and `PREVIEW / LIVE / BYPASS`
+  states) plus a unified header button. Reorganized all 24 built-in presets
+  into 5 goal-first groups putting **Vocals & Clarity** at the top, each
+  leading with plain-English outcome followed by exact `[Hz / dB / Q]`
+  mastering specs and a live preset summary bar.
+- **Zone 3 Export Destination Picker & Finish-Line `Save to folder…`.** Added
+  a **`Save to`** selector right above **Clean & Master** (`Ask when ready`,
+  `Browser Downloads (auto)`, remembered recent folders, `Choose a folder…`)
+  synced bidirectionally with **Settings → Downloads**, plus `POST /api/save-job`
+  so the final export modal offers 1-click **`Save to folder…`** (never
+  overwrites existing files) → **`Show in folder`**.
+- **In-App Mastering Styles Guide, Live Version/Build Stamp & Bespoke Glyphs.**
+  Added **Help → Mastering styles** (8-row scenario table, Tone/EQ pairing,
+  plain-English studio glossary), surfaced live version + build number
+  (`v2.8.0 · build N`) in the lower-left sidebar, Transport bar, and `start.bat`
+  launch window (`GET /api/version`), and replaced all generic circular status
+  dots across the UI with bespoke Shimmer SVG glyphs.
 - **Full Master Draft & Trim Persistence.** Auto-saves pre-export Master drafts
   (restored cleanly when re-dropping a track, cleared on export without touching
   Remix), persists `trim.edges_reviewed` so accepted/edited cuts stop re-prompting
@@ -53,6 +73,19 @@ Versions follow [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **AI Fingerprint Shield Cut-Only FIR & Ringing-Free Comb Repair.** Enforced
+  strictly cut-only comb FIR (`MAX_BOOST_DB = 0.0`), passed overlapping
+  **Fixed tones** notch floors (`MAX_CUT_DB = 24.0`, narrow adaptive Gaussian
+  core) into comb repair so deduplicated frequencies are never cut less deeply
+  with Shield on than off, restricted deep `q85` / cross-channel mirroring to
+  verified high-frequency whistles (`>= 10 kHz`), and tightened primary tooth
+  windows (`10 Hz` half-BW) to eliminate `200 Hz` periodic comb ringing in
+  `Processed` while keeping AI fingerprint removal `> 97%`. Prioritized
+  human-audible frequencies (`<= 14.5 kHz`) first in Spectrogram tags.
+- **Continuous Spectrogram Solo & Transport Sync.** Kept the playhead, clock,
+  `Space` / Play-Pause button, and click-to-seek live while soloing any
+  Spectrogram AI Signal tag, with seamless tag-to-tag switching and automatic
+  song resume when exiting solo.
 - **Global Single-Audio Lock.** Wired all 5 audio players (Master transport, Trim
   audition, Reference deck, AI Detector A/B, and Remix) to pause each other so two
   players never play simultaneously.

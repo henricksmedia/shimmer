@@ -52,9 +52,38 @@ function wireTabs() {
     });
 }
 
+async function loadBuildStamp() {
+    const railEl = document.getElementById('rail-version');
+    const bridgeEl = document.getElementById('bridge-version');
+    if (!railEl && !bridgeEl) return;
+    try {
+        const res = await fetch('/api/version', { cache: 'no-store' });
+        if (!res.ok) return;
+        const info = await res.json();
+        const label = info.label || (info.version ? `v${info.version}` : '');
+        const shortLbl = info.short || label;
+        const tipParts = [`Shimmer v${info.version || '?'}`];
+        if (info.build != null) tipParts.push(`build #${info.build}`);
+        if (info.commit) tipParts.push(`${info.commit}${info.dirty ? '+local' : ''}`);
+        if (info.started_at) tipParts.push(`server started ${info.started_at}`);
+        const tip = tipParts.join(' · ');
+        if (railEl) {
+            railEl.textContent = label;
+            railEl.title = tip;
+        }
+        if (bridgeEl) {
+            bridgeEl.textContent = shortLbl;
+            bridgeEl.title = tip;
+        }
+    } catch (_) {
+        // Non-fatal: version stamp is informational only.
+    }
+}
+
 async function boot() {
     initErrorBoundary();
     wireTabs();
+    loadBuildStamp();
     document.body.dataset.tab = 'single';
     // Wordmark = home: back to the Master view.
     document.getElementById('wordmark-home')?.addEventListener('click', () =>

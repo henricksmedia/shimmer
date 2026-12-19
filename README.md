@@ -81,10 +81,11 @@ real-time visual verification, and DAW-grade editing:
   3 safe batch clean-only save modes (`_AI_Cleaned`, atomic update-in-place
   with `_originals\` archive, or `_cleaned`) and a **Before → After Cleanup
   Report**.
-- **Spectrogram AI Signals Overlay & Click-to-Solo.** Upgraded `2048`-pt
-  Spectrogram with a log-frequency ruler, track-aware horizontal laser lines,
-  collision-avoided frequency tags (coral on Original, emerald `✓` on
-  Processed, cyan on Removed), and **click-any-tag per-frequency soloing**
+- **Spectrogram AI Signals Overlay & Continuous Click-to-Solo.** Upgraded
+  `2048`-pt Spectrogram with a log-frequency ruler, track-aware horizontal
+  laser lines, human-audible-first frequency tags (coral on Original, emerald
+  `✓` on Processed, cyan on Removed), and **continuous click-to-solo** synced
+  with the Transport playhead, clock, `Space` play/pause, and click-to-seek
   directly on the Master canvas (and inside AI Detector A/B), paired with an
   upgraded peak-safe `+24 dB` **3 Removed** audition monitor.
 - **Smarter Cleanup & AI High-End Protection.** Split shimmer removal into
@@ -102,12 +103,14 @@ real-time visual verification, and DAW-grade editing:
   **Custom LUFS (`−16` to `−6`)**, Genre Loudness Ranges, and Zone 3's
   **Smart Loudness Advisor** (`Ease back to −X.X LUFS`, `Cut sub-bass`,
   `Hear chorus`, `Undo`).
-- **3×–5× Faster Full-Song Live Audition & 0 ms Edits.** Streams your **full
-  processed song** automatically with whole-song stage caching, a 1.5-second
-  edit grace window, non-blocking ambient screen shimmer + top-center status
-  HUD, and 0 ms live **Trim & Fades**, **Tone Tilt**, and **12-Band Parametric
-  EQ** (promoted into Zone 2's header with curated mastering & genre presets,
-  **Stack** mode, and **My Presets**).
+- **3×–5× Faster Full-Song Live Audition & Studio 12-Band EQ Launch Card.**
+  Streams your **full processed song** automatically with whole-song stage
+  caching, a 1.5-second edit grace window, non-blocking ambient screen shimmer
+  + top-center status HUD, and 0 ms live **Trim & Fades**, **Tone Tilt**, and
+  **12-Band Parametric EQ** — launched from a glowing **Studio EQ Launch Card**
+  with a **live mini frequency-curve scope** right in Zone 2, featuring 24
+  goal-first dual-audience presets (**Vocals & Clarity** at the top, plain
+  English + exact `[Hz / dB / Q]` specs), **Stack** mode, and **My Presets**.
 - **DAW-Grade Trim & Fades, Lossless Tag Editor & Persistent Workflow.**
   Color-coded Head/Tail Trim Studio with click-to-play, drag-to-loop, 25-step
   Undo (`Ctrl+Z`), level-dip snap pins, and opt-in Auto-Start/Auto-End; a
@@ -115,10 +118,15 @@ real-time visual verification, and DAW-grade editing:
   Banner fix); automatic **AI generator tag stripping**; **Recipe Seeds
   (`#a3f9c21b`) + Seed JSON archives**; auto-saved **Master Drafts**; and
   **Review Queue (`.json`)** with automatic Save-Back.
-- **Everyday Polish & Reliability.** **Global Single-Audio Lock** across all 5
-  players, **Two-Tier plain-English + Technical Diagnostics** error cards
-  (with 1-click copy for support/AI), and a toggleable **Signature Shimmer
-  Sonic Logo** (`Settings → Sound`).
+- **Export Destination Control, Everyday Polish & Reliability.** Pick where
+  finished masters go right above **Clean & Master** (**Save to**: `Ask when
+  ready`, `Browser Downloads (auto)`, recent folders, or **Choose a folder…**,
+  plus finish-line **Save to folder…** → **Show in folder**), backed by a
+  **Global Single-Audio Lock** across all 5 players, **Two-Tier plain-English
+  + Technical Diagnostics** error cards, an in-app **Help → Mastering styles**
+  guide, live **version + build number** in the sidebar and launcher console,
+  bespoke Shimmer vector glyphs, and a toggleable **Signature Shimmer Sonic
+  Logo** (`Settings → Sound`).
 
 Full release history and sound measurements: [CHANGELOG.md](CHANGELOG.md) and
 [docs/SOUND-CHANGES.md](docs/SOUND-CHANGES.md).
@@ -339,19 +347,18 @@ and [docs/DETECTORS.md](docs/DETECTORS.md)).
 
 ### Zone 2 · How should it sound? — 8 Mastering Styles, EQ & AI High-End Protection
 
-- **8 Mastering Styles:**
-  - **Standard Polish** — Balanced modern release: gentle tone EQ, multiband &
-    glue compression (150 Hz sidechain HPF, 3 dB max GR cap to prevent bass
-    pumping), oversampled tape saturation above 120 Hz, and mono bass.
-  - **Warm Analog** — Richer tape drive, deeper glue, and rounder highs.
-  - **Crisp & Punchy** — Snappier drum transients and clean air lift.
-  - **Vocal Clarity** — Mid-only presence lift (`+1.2 dB @ 3 kHz`); sides stay clean.
-  - **Wide Cinematic** — Correlation-guarded stereo width (`+1.8 dB`) & gentler swells.
-  - **Transparent** — Tone target + limiter only; zero compression or tape.
-  - **Match Reference** — Moves your song's tone toward any released track
-    (`±3 dB` safe cap), with optional glue/tape, **Match Ref LUFS**, and live
-    **Key `4` Reference A/B**.
-  - **No Mastering** — Cleanup, Trim & EQ only; preserves original volume.
+- **8 Mastering Styles (Pick by Scenario):**
+
+  | What your track needs | Pick this style | What it does under the hood |
+  |---|---|---|
+  | **Lift buried vocals** without making cymbals harsh | **Vocal Clarity** | **Mid-only EQ** cuts boxy low-mids (`−0.8 dB @ 300 Hz`) and lifts center vocal presence (`+1.2 dB @ 3 kHz`) while keeping stereo sides clean; gentler `1.3:1` mid compression lets the voice breathe. (Need `> +2 dB` separation? Lift the **Vocals** stem in **Remix** first.) |
+  | **Balanced all-around master** for most tracks | **Standard Polish** | Gentle Tone EQ, 3-band **multiband** + `1.8:1` **glue bus** (`150 Hz` sidechain HPF so kick/bass don't pump), `30%` oversampled **tape saturation** (`> 120 Hz`), and tight mono bass. |
+  | **Soften thin or brittle digital highs** | **Warm Analog** | Richer `55%` **harmonic tape drive** and deeper `2.0:1` glue compression to thicken mids and round off sharp treble. |
+  | **Add drum snap & punch** | **Crisp & Punchy** | Slower `45 ms` **transient attack** lets kick and snare punch through before compression clamps down, plus tighter mono bass (`< 130 Hz`) and cleaner `18%` tape drive. |
+  | **Open up a narrow or boxed-in mix** | **Wide Cinematic** | **Mid/Side stereo widening** (`+1.8 dB` body width) with a **phase-correlation guard** so mono playback stays solid, plus gentle `1.5:1` dynamics for swells. |
+  | **Keep your exact mix dynamics** | **Transparent** | **Tone EQ** + **true-peak limiter** only — zero compression, tape color, or stereo widening. |
+  | **Match a pro commercial track** | **Match Reference** | Shapes your **tonal curve** toward any loaded reference track (`±3 dB` safe cap), with optional glue/tape, **Match Ref LUFS**, and live **Key `4` Reference A/B**. |
+  | **Cleanup only** (exporting for a DAW or engineer) | **No Mastering** | Runs Zone 1 cleanup, AI Fingerprint Shield, Trim & Fades, and manual EQ only; preserves original volume. |
 - **AI High-End Protection & Safe Air:** Whenever AI Fingerprint Shield cleans
   an AI-flagged track, Shimmer automatically keeps positive Tone EQ / Tilt
   boosts above `4 kHz` in **Mid only** (`Stereo Side <= 0 dB`), guards
@@ -359,12 +366,16 @@ and [docs/DETECTORS.md](docs/DETECTORS.md)).
   `Bright` tilt risks lifting high-band artifacts — with 1-click **Safe Air**
   (and **Undo**).
 - **12-Band Parametric EQ & Suggested EQ:** Open the centered EQ studio modal
-  straight from Zone 2's header (`12-Band EQ`). Drag points at 0 ms live
-  latency, scroll to adjust Q, double-click to add/remove bands, stack curated
-  mastering & genre presets (**Sub headroom 35 Hz**, **De-harsh 3 kHz**,
-  **Low-end punch**, **Pop**, **Hip-Hop / 808**, **EDM / Club**, **Rock**,
-  **Acoustic**, **Tape roll-off**, etc.), save **My Presets**, or apply
-  **Suggested EQ** moves planned per genre family.
+  from Zone 2's prominent **Studio EQ Launch Card** (with a **live mini
+  frequency-curve scope** showing your real curve, active band count, and
+  preset name at a glance) or the matching `12-Band EQ` header button. Drag
+  points at 0 ms live latency, scroll to adjust Q, double-click to add/remove
+  bands, pick from 24 goal-first dual-audience presets (**Vocals & Clarity**
+  first — *Brighter, clearer vocals*, *Vocal forward*, *Fuller vocals & mids*,
+  *Silky top-end air* — plus Corrective, Mastering, and Genre presets showing
+  both plain-English outcome and exact `[Hz / dB / Q]` specs), stack presets,
+  save **My Presets**, or apply **Suggested EQ** moves planned per genre
+  family.
 
 ### Zone 3 · Loudness & Export — Dual-Stage Limiter & Smart Loudness Advisor
 
@@ -382,6 +393,12 @@ and [docs/DETECTORS.md](docs/DETECTORS.md)).
   your Fine target to the loudest `0.5 LUFS` step where drums stay punchy),
   **Cut sub-bass (`35 Hz`)** when bloated sub-bass chokes the limiter, **Hear
   chorus**, and **Undo**.
+- **Save-To Destination Control:** Choose **`Ask when ready`** (preview the
+  final export receipt first, then save where you want), **`Browser Downloads
+  (auto)`**, a remembered recent folder, or **`Choose a folder…`** directly
+  above **Clean & Master** (synced with **Settings → Downloads**). At the
+  finish line, click **`Save to folder…`** to copy directly to any folder on
+  disk without overwriting existing files, then **`Show in folder`**.
 
 #### Export formats
 

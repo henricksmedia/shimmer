@@ -173,7 +173,20 @@ body {
 .rail-byline span { font-weight: 650; color: var(--fg-2); transition: color 120ms ease; }
 .rail-byline:hover { color: var(--fg-2); text-decoration: none; }
 .rail-byline:hover span { color: var(--amber); }
-@media (max-width: 1100px) { .rail-byline { display: none; } }
+.rail-version {
+    padding: 2px 10px 4px;
+    font-family: var(--font-mono, monospace);
+    font-size: 10px;
+    letter-spacing: 0.02em;
+    color: var(--fg-3);
+    opacity: 0.82;
+    user-select: text;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.rail-version:hover { opacity: 1; color: var(--fg-2); }
+@media (max-width: 1100px) { .rail-byline, .rail-version { display: none; } }
 
 /* ── Main area ──────────────────────────────────────────────────────── */
 

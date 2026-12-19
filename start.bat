@@ -211,8 +211,13 @@ if %errorlevel% neq 0 (
 )
 
 REM ── Step 5: start, then open the browser once it actually responds ────
-echo  Starting Shimmer...
+set "SHIMMER_STAMP="
+for /f "usebackq delims=" %%V in (`"%PY%" -m shimmer._version 2^>nul`) do set "SHIMMER_STAMP=%%V"
+if defined SHIMMER_STAMP title Shimmer %SHIMMER_STAMP% - by The Treq
+if defined SHIMMER_STAMP echo  Starting Shimmer %SHIMMER_STAMP%...
+if not defined SHIMMER_STAMP echo  Starting Shimmer...
 echo  %URL%
+echo  Folder: %CD%
 echo.
 echo  Leave this window open while you work. Close it to stop Shimmer.
 echo.

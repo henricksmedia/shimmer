@@ -235,3 +235,35 @@ def test_detect_runs_the_slow_detectors_once(client):
         assert f["card"] in ("sibilance", "harshness") and f["level"] in ("some", "a lot")
     assert client.post("/api/detect", json={"session_id": "gone"}).status_code == 404
 
+
+def test_save_job_to_folder_writes_and_avoids_overwrite(client, tmp_path):
+    import os
+
+    sid = _upload(client, _song())
+    params = json.dumps({"auto": False, "mastering": {"enabled": False}, "comb_clean": False})
+    r = client.post("/api/process", data={
+        "session_id": sid, "params": params, "output_format": "wav",
+    })
+    assert r.status_code == 200, r.text
+    jid = r.json()["job_id"]
+    _wait(client, jid)
+
+    out_dir = tmp_path / "masters"
+    res1 = client.post("/api/save-job", json={"job_id": jid, "folder": str(out_dir)})
+    assert res1.status_code == 200, res1.text
+    b1 = res1.json()
+    assert b1["ok"] is True
+    assert os.path.isfile(b1["path"])
+
+    # Saving a second time into the same folder never clobbers the first file
+    res2 = client.post("/api/save-job", json={"job_id": jid, "folder": str(out_dir)})
+    assert res2.status_code == 200, res2.text
+    b2 = res2.json()
+    assert b2["path"] != b1["path"]
+    assert os.path.isfile(b2["path"])
+
+    # Bad job_id / missing folder return clean 4xx
+    assert client.post("/api/save-job", json={"job_id": "nope", "folder": str(out_dir)}).status_code == 404
+    assert client.post("/api/save-job", json={"job_id": jid, "folder": ""}).status_code == 400
+
+

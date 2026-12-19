@@ -256,12 +256,31 @@ _REVEAL_LAUNCHER = _reveal_in_file_manager
 
 
 # ───────────────────────────────────────────────────────────────────────────
+# Build / version stamp (computed once at server startup so the UI always
+# shows the exact version, git build number, and boot time currently running)
+# ───────────────────────────────────────────────────────────────────────────
+
+from ._version import collect_build_info as _collect_build_info  # noqa: E402
+
+_BUILD_INFO: Dict[str, Any] = _collect_build_info()
+
+
+# ───────────────────────────────────────────────────────────────────────────
 # Pages & static
 # ───────────────────────────────────────────────────────────────────────────
 
 @app.get("/", response_class=HTMLResponse)
 async def index() -> HTMLResponse:
-    return HTMLResponse((STATIC_DIR / "index.html").read_text(encoding="utf-8"))
+    return HTMLResponse(
+        (STATIC_DIR / "index.html").read_text(encoding="utf-8"),
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.get("/api/version")
+async def api_version() -> JSONResponse:
+    """Live server version, git build number, and boot timestamp."""
+    return JSONResponse(_BUILD_INFO, headers={"Cache-Control": "no-store"})
 
 
 # ───────────────────────────────────────────────────────────────────────────

@@ -6,7 +6,7 @@ import {
     submitProcess, cancelJob, fetchRecipe, fetchRecipes, fetchRecipesInfo, recipeDownloadUrl,
     openSSE, fetchMetrics, resultUrl,
     fetchTonePlan, fetchToneFamilies, uploadFile, loadLocalFile, dropSession, renderPreview,
-    browseFolder, revealPath, updateJobTags,
+    browseFolder, revealPath, updateJobTags, saveJobToFolder,
 } from './api.js';
 import { initReviewQueue } from './queue.js';
 import { initTagEditor } from './tag-editor.js';
@@ -162,6 +162,8 @@ export async function initSingleTab() {
     const saveFolder    = $('save-folder');
     const saveFolderRow = $('save-folder-row');
     const browseSaveBtn = $('browse-save-btn');
+    const zoneSaveDest  = $('zone-save-dest');
+    let recentSaveFolders = [];
     const processBtn   = $('process-btn');
     const progressEl   = $('progress');
     const strengthEl   = $('preset-strength');
@@ -337,6 +339,9 @@ export async function initSingleTab() {
     let lastCombAnalysis = null;
     let safeAirUndo = null;
     let applyingSafeAir = false;
+    const specSoloPill    = $('spec-solo-pill');
+    const specSoloLbl     = $('spec-solo-lbl');
+    const specSolo = { audio: null, idx: -1, seq: 0, url: '', startS: 0, rafId: 0, resumeSongOnStop: false, sig: null };
     const aiTrebleGuard = $('ai-treble-guard');
     const atgIco = $('atg-ico');
     const atgTitle = $('atg-title');
@@ -565,10 +570,10 @@ export async function initSingleTab() {
         const chain = mkEl('div', 'af-chain');
         const phase = spec ? (ADV_GROUPS.find((g) => g.key === spec.group) || {}).phase : null;
         CHAIN_PHASES.forEach(([key, label, color]) => {
-            const dot = mkEl('span', `af-dot${phase === key ? ' on' : ''}`);
-            dot.style.setProperty('--phase', color);
-            dot.title = label;
-            chain.appendChild(dot);
+            const node = mkEl('span', `af-node${phase === key ? ' on' : ''}`);
+            node.style.setProperty('--phase', color);
+            node.title = label;
+            chain.appendChild(node);
         });
         if (!spec) {
             const changed = controls.getChanged();
@@ -1196,9 +1201,21 @@ export async function initSingleTab() {
     };
     const mainPlayBtn = $('player-play');
     if (mainPlayBtn) {
-        // Intercept Play/Pause in capture phase when Key-4 Reference is active
-        // so clicking Play/Pause controls the Reference deck without double audio.
+        // Intercept Play/Pause in capture phase when Spectrogram Solo or Key-4 Reference
+        // is active so the main transport Play/Pause button visibly controls it.
         mainPlayBtn.addEventListener('click', (ev) => {
+            if (specSolo && specSolo.idx >= 0 && specSolo.audio) {
+                ev.preventDefault();
+                ev.stopImmediatePropagation();
+                if (specSolo.audio.paused) {
+                    document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'spec-solo', owner: 'spec-solo' } }));
+                    specSolo.audio.play().then(() => { mainPlayBtn.textContent = '⏸'; }).catch(() => {});
+                } else {
+                    specSolo.audio.pause();
+                    mainPlayBtn.textContent = '▶';
+                }
+                return;
+            }
             if (!refDeck.active || !refDeck.audio) return;
             ev.preventDefault();
             ev.stopImmediatePropagation();
@@ -1239,6 +1256,16 @@ export async function initSingleTab() {
         } else if ((ev.key === '1' || ev.key === '2' || ev.key === '3') && refDeck.active) {
             refDeck.deactivate();
             if (player) player.play();
+        } else if (ev.code === 'Space' && specSolo.idx >= 0 && specSolo.audio) {
+            ev.preventDefault();
+            ev.stopImmediatePropagation();
+            if (specSolo.audio.paused) {
+                document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'spec-solo', owner: 'spec-solo' } }));
+                specSolo.audio.play().then(() => { if (mainPlayBtn) mainPlayBtn.textContent = '⏸'; }).catch(() => {});
+            } else {
+                specSolo.audio.pause();
+                if (mainPlayBtn) mainPlayBtn.textContent = '▶';
+            }
         } else if (ev.code === 'Space' && refDeck.active) {
             ev.preventDefault();
             ev.stopImmediatePropagation();
@@ -1348,7 +1375,10 @@ export async function initSingleTab() {
     }
 
     const eqPanel = initEqPanel($('eq-card'), {
-        onLiveInput: (eq) => { applyLiveEqPreview(eq); },
+        onLiveInput: (eq) => {
+            applyLiveEqPreview(eq);
+            if (typeof syncEqLaunchCard === 'function') syncEqLaunchCard();
+        },
         onChange: () => {
             applyLiveEqPreview(eqPanel.getPayload());
             pushSettings();
@@ -1728,6 +1758,13 @@ export async function initSingleTab() {
             if (sizeLimitMb && n >= 1) sizeLimitMb.value = String(n);
         }
         if (saveFolder && typeof d.folder === 'string') saveFolder.value = d.folder;
+        if (Array.isArray(d.recent_folders)) {
+            recentSaveFolders = d.recent_folders
+                .map((p) => String(p || '').trim())
+                .filter(Boolean)
+                .slice(0, 3);
+        }
+        if (saveFolder && saveFolder.value.trim()) rememberSaveFolder(saveFolder.value.trim());
         const useFolder = d.location === 'folder' && !!(saveFolder && saveFolder.value.trim());
         if (dlLocFolder) dlLocFolder.checked = useFolder;
         if (dlLocBrowser) dlLocBrowser.checked = !useFolder;
@@ -2856,13 +2893,40 @@ export async function initSingleTab() {
     const aisSoloBtn      = $('ais-solo-btn');
     const specAiToggle    = $('spec-ai-toggle');
     const specAiToggleLbl = $('spec-ai-toggle-lbl');
-    const specSoloPill    = $('spec-solo-pill');
-    const specSoloLbl     = $('spec-solo-lbl');
-    const specSolo = { audio: null, idx: -1, seq: 0, url: '' };
+    // (specSolo, specSoloPill, specSoloLbl hoisted above for Transport Play/Spacebar integration)
 
-    function stopSpecSolo() {
+    function stopSpecSoloRaf() {
+        if (specSolo.rafId) {
+            cancelAnimationFrame(specSolo.rafId);
+            specSolo.rafId = 0;
+        }
+    }
+
+    function startSpecSoloRaf() {
+        stopSpecSoloRaf();
+        const step = () => {
+            if (specSolo.idx < 0 || !specSolo.audio) {
+                specSolo.rafId = 0;
+                return;
+            }
+            if (!specSolo.audio.paused && player && player.setExternalPlayhead) {
+                player.setExternalPlayhead(specSolo.startS + (Number(specSolo.audio.currentTime) || 0));
+            }
+            specSolo.rafId = requestAnimationFrame(step);
+        };
+        specSolo.rafId = requestAnimationFrame(step);
+    }
+
+    function stopSpecSolo({ resumeSong = false } = {}) {
+        const shouldResume = resumeSong && specSolo.resumeSongOnStop;
+        const curT = (specSolo.audio && specSolo.idx >= 0)
+            ? specSolo.startS + (Number(specSolo.audio.currentTime) || 0)
+            : null;
+        stopSpecSoloRaf();
         specSolo.seq += 1;
         specSolo.idx = -1;
+        specSolo.sig = null;
+        specSolo.resumeSongOnStop = false;
         if (specSolo.audio) {
             try { specSolo.audio.pause(); } catch (_) {}
             specSolo.audio.src = '';
@@ -2874,49 +2938,74 @@ export async function initSingleTab() {
         }
         if (specSoloPill) specSoloPill.hidden = true;
         if (player && player.setActiveSoloIdx) player.setActiveSoloIdx(-1);
+        if (shouldResume && player) {
+            if (curT !== null && player.seek) player.seek(curT);
+            player.play();
+        } else if (mainPlayBtn && player) {
+            mainPlayBtn.textContent = player.isPlaying() ? '⏸' : '▶';
+        }
     }
 
     document.addEventListener('shimmer:audio-play', (ev) => {
         const src = ev && ev.detail ? (ev.detail.source || ev.detail.owner) : null;
         if (src !== 'spec-solo' && specSolo.idx >= 0) {
-            stopSpecSolo();
+            stopSpecSolo({ resumeSong: false });
         }
     });
     document.addEventListener('shimmer:monitor-switch', () => {
-        if (specSolo.idx >= 0) stopSpecSolo();
+        if (specSolo.idx >= 0) {
+            const shouldResume = specSolo.resumeSongOnStop;
+            const curT = specSolo.audio ? specSolo.startS + (Number(specSolo.audio.currentTime) || 0) : null;
+            stopSpecSolo({ resumeSong: false });
+            if (shouldResume && player) {
+                queueMicrotask(() => {
+                    if (curT !== null && player.seek) player.seek(curT);
+                    player.play();
+                });
+            }
+        }
     });
-    if (specSoloPill) specSoloPill.addEventListener('click', stopSpecSolo);
+    document.addEventListener('shimmer:timeline-seek', (ev) => {
+        if (specSolo.idx >= 0 && specSolo.sig && ev && ev.detail && Number.isFinite(ev.detail.timeS)) {
+            toggleSpecSoloSignal(specSolo.sig, { forceRestartAtS: ev.detail.timeS });
+        }
+    });
+    if (specSoloPill) specSoloPill.addEventListener('click', () => stopSpecSolo({ resumeSong: true }));
 
-    async function toggleSpecSoloSignal(sig) {
+    async function toggleSpecSoloSignal(sig, { forceRestartAtS = null } = {}) {
         const sigs = (lastCombAnalysis && Array.isArray(lastCombAnalysis.signals)) ? lastCombAnalysis.signals : [];
         const idx = typeof sig.index === 'number'
             ? sig.index
             : sigs.findIndex((s) => Math.abs(Number(s.hz) - Number(sig.hz)) < 2);
         if (idx < 0) return;
 
-        // Clicking the currently-soloing tag toggles it OFF cleanly
-        if (specSolo.idx === idx) {
-            stopSpecSolo();
+        // Clicking the currently-soloing tag toggles it OFF and resumes the song seamlessly
+        if (forceRestartAtS === null && specSolo.idx === idx) {
+            stopSpecSolo({ resumeSong: true });
             return;
         }
-        stopSpecSolo();
+
+        // Preserve whether the user had playback running before entering solo
+        const wasPlaying = (specSolo.idx >= 0)
+            ? specSolo.resumeSongOnStop
+            : !!(player && player.isPlaying());
+        const atS = forceRestartAtS !== null
+            ? Math.max(0, Number(forceRestartAtS) || 0)
+            : (specSolo.idx >= 0 && specSolo.audio
+                ? specSolo.startS + (Number(specSolo.audio.currentTime) || 0)
+                : (player && typeof player.getTime === 'function' ? Math.max(0, Number(player.getTime()) || 0) : 0));
+
         const mySeq = ++specSolo.seq;
         specSolo.idx = idx;
+        specSolo.sig = sig;
+        specSolo.resumeSongOnStop = wasPlaying;
         if (player && player.setActiveSoloIdx) player.setActiveSoloIdx(idx);
         if (specSoloLbl) specSoloLbl.textContent = `Isolating ${sig.label}…`;
         if (specSoloPill) specSoloPill.hidden = false;
 
-        // Create the Audio element synchronously inside the user's click gesture
-        // and pause any other active player right away.
-        const a = new Audio();
-        a.loop = true;
-        specSolo.audio = a;
-        document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'spec-solo', owner: 'spec-solo' } }));
-
         try {
             const sid = await ensurePreviewSession();
             if (!sid || mySeq !== specSolo.seq) return;
-            const atS = player && typeof player.getTime === 'function' ? Math.max(0, Number(player.getTime()) || 0) : 0;
             const url = `/api/session/${encodeURIComponent(sid)}/comb-signal/${idx}?start_s=${atS.toFixed(1)}&dur_s=16`;
             const res = await fetch(url);
             if (!res.ok) {
@@ -2934,18 +3023,38 @@ export async function initSingleTab() {
             }
             const blob = await res.blob();
             if (mySeq !== specSolo.seq) return;
+
+            // Swap cleanly once audio is ready — zero dead gap between tags or from the song
+            const prevAudio = specSolo.audio;
+            const prevUrl = specSolo.url;
+            const a = new Audio();
+            a.loop = true;
             const objUrl = URL.createObjectURL(blob);
-            specSolo.url = objUrl;
             a.src = objUrl;
+            specSolo.audio = a;
+            specSolo.url = objUrl;
+            specSolo.startS = atS;
+
+            document.dispatchEvent(new CustomEvent('shimmer:audio-play', { detail: { source: 'spec-solo', owner: 'spec-solo' } }));
+            if (prevAudio) {
+                try { prevAudio.pause(); } catch (_) {}
+                prevAudio.src = '';
+            }
+            if (prevUrl) {
+                try { URL.revokeObjectURL(prevUrl); } catch (_) {}
+            }
+
             await a.play();
             if (mySeq !== specSolo.seq) {
                 try { a.pause(); } catch (_) {}
                 return;
             }
+            if (mainPlayBtn) mainPlayBtn.textContent = '⏸';
             if (specSoloLbl) specSoloLbl.textContent = `Soloing ${sig.label} (+${Number(sig.excess_db || 0).toFixed(0)} dB)`;
+            startSpecSoloRaf();
         } catch (err) {
             if (mySeq !== specSolo.seq) return;
-            stopSpecSolo();
+            stopSpecSolo({ resumeSong: false });
             reportError(err, { where: 'Spectrogram Signal Solo' });
         }
     }
@@ -3751,7 +3860,12 @@ export async function initSingleTab() {
             const checks = mkEl('div', 'ad-next-checks');
             const row = (label, ok, text) => {
                 const r = mkEl('div', `ad-check ${ok ? 'ok' : ''}`);
-                r.append(mkEl('span', 'ad-check-dot'), mkEl('span', 'ad-check-label', label),
+                const glyph = mkEl('span', 'ad-check-glyph');
+                glyph.setAttribute('aria-hidden', 'true');
+                glyph.innerHTML = ok
+                    ? '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" focusable="false"><path d="M7 1.2 L12.8 7 L7 12.8 L1.2 7 Z" stroke="currentColor" stroke-width="1.35"/><path d="M4.6 7.2 L6.3 8.9 L9.5 5.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+                    : '<svg viewBox="0 0 14 14" width="12" height="12" fill="none" focusable="false"><path d="M7 1.2 L12.8 7 L7 12.8 L1.2 7 Z" stroke="currentColor" stroke-width="1.35"/><path d="M7 4.4 V7.6 M7 9.6 V9.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+                r.append(glyph, mkEl('span', 'ad-check-label', label),
                          mkEl('span', 'ad-check-state', ok ? `✓ ${text}` : text));
                 checks.appendChild(r);
             };
@@ -4197,6 +4311,57 @@ export async function initSingleTab() {
         row.appendChild(seeIt);
     }
 
+    function syncEqLaunchCard() {
+        const card = $('eq-launch-card');
+        if (!card || !eqPanel || typeof eqPanel.getSummary !== 'function') return;
+        const s = eqPanel.getSummary();
+        const isActive = !!(s.enabled && s.activeCount > 0);
+        const isBypassed = !!(!s.enabled && s.totalCount > 0);
+        card.classList.toggle('is-active', isActive);
+        card.classList.toggle('is-bypassed', isBypassed);
+
+        eqPanel.renderMiniCurve($('eq-mini-svg'));
+
+        const scopeTag = $('eq-lc-scope-tag');
+        if (scopeTag) {
+            scopeTag.textContent = isActive ? 'LIVE' : (isBypassed ? 'BYPASS' : 'PREVIEW');
+        }
+        const badge = $('eq-lc-badge');
+        if (badge) {
+            if (isActive) {
+                badge.textContent = `${s.activeCount} Band${s.activeCount === 1 ? '' : 's'} · ON`;
+            } else if (isBypassed) {
+                badge.textContent = `${s.totalCount} Band${s.totalCount === 1 ? '' : 's'} · Bypassed`;
+            } else {
+                badge.textContent = `${s.presetCount} Presets`;
+            }
+        }
+        const sub = $('eq-lc-sub');
+        if (sub) {
+            if (isActive) {
+                if (s.presetLabel) {
+                    sub.textContent = `${s.presetLabel} — click to fine-tune curve`;
+                } else if (toneApplied) {
+                    sub.textContent = `Suggested EQ active${s.brief ? ` · ${s.brief}` : ''} — click to fine-tune`;
+                } else {
+                    sub.textContent = s.brief
+                        ? `Custom curve · ${s.brief}`
+                        : 'Custom curve active — click to fine-tune';
+                }
+            } else if (isBypassed) {
+                sub.textContent = s.brief
+                    ? `Saved (${s.brief}) — click to turn on or edit`
+                    : 'Curve saved (bypassed) — click to turn on or edit';
+            } else {
+                sub.textContent = 'Shape vocals, bass & highs · drag bands or pick a goal preset';
+            }
+        }
+        const ctaLbl = $('eq-lc-cta-lbl');
+        if (ctaLbl) {
+            ctaLbl.textContent = (isActive || isBypassed) ? 'Edit EQ' : 'Open EQ';
+        }
+    }
+
     // Each right-pane section says its state in the summary line, so the
     // pane reads at a glance even when the sections are closed.
     function syncInspectorStates() {
@@ -4211,6 +4376,7 @@ export async function initSingleTab() {
         const zEqLbl = $('zone-eq-lbl');
         if (zEqBtn) zEqBtn.classList.toggle('is-active', eqActive);
         if (zEqLbl) zEqLbl.textContent = eqActive ? `EQ · ${eqCount}` : '12-Band EQ';
+        syncEqLaunchCard();
         if (stateEls.master) {
             if (!masterEnabled.checked) {
                 stateEls.master.textContent = 'off';
@@ -5083,11 +5249,17 @@ export async function initSingleTab() {
     // What the Download step at the end of a run does: start the browser
     // download by itself, or have the server write the file into a
     // folder. Saved with the tags (a preference, not run state).
+    function rememberSaveFolder(path) {
+        const clean = String(path || '').trim();
+        if (!clean) return;
+        recentSaveFolders = [clean, ...recentSaveFolders.filter((p) => p.toLowerCase() !== clean.toLowerCase())].slice(0, 3);
+    }
     function downloadPrefs() {
         return {
             auto: !!(dlAuto && dlAuto.checked),
             location: (dlLocFolder && dlLocFolder.checked) ? 'folder' : 'browser',
             folder: saveFolder ? saveFolder.value.trim() : '',
+            recent_folders: recentSaveFolders.slice(0, 3),
             size_limit: sizeLimit(),
         };
     }
@@ -5105,9 +5277,51 @@ export async function initSingleTab() {
         const parts = p.split(/[\\/]/);
         return parts[parts.length - 1] || p;
     }
+    function syncZoneSaveSelect() {
+        if (!zoneSaveDest) return;
+        const d = downloadPrefs();
+        const curFolder = (d.location === 'folder' && d.folder) ? d.folder : '';
+        if (curFolder) rememberSaveFolder(curFolder);
+
+        zoneSaveDest.innerHTML = '';
+        const addOpt = (val, text, title = '') => {
+            const o = document.createElement('option');
+            o.value = val;
+            o.textContent = text;
+            if (title) o.title = title;
+            zoneSaveDest.appendChild(o);
+        };
+        addOpt('ask', 'Ask when ready (Download or Save to folder…)');
+        addOpt('auto', 'Browser Downloads (auto)');
+        if (recentSaveFolders.length) {
+            const grp = document.createElement('optgroup');
+            grp.label = 'Save directly to folder';
+            recentSaveFolders.forEach((fp) => {
+                const o = document.createElement('option');
+                o.value = `folder:${fp}`;
+                o.textContent = `Folder: ${folderLabel(fp)}`;
+                o.title = fp;
+                grp.appendChild(o);
+            });
+            zoneSaveDest.appendChild(grp);
+        }
+        addOpt('pick', 'Choose a folder…');
+
+        if (curFolder) {
+            zoneSaveDest.value = `folder:${curFolder}`;
+            zoneSaveDest.title = `Saves directly into ${curFolder}`;
+        } else if (d.auto) {
+            zoneSaveDest.value = 'auto';
+            zoneSaveDest.title = 'Automatically downloads to your browser’s Downloads folder when mastering finishes.';
+        } else {
+            zoneSaveDest.value = 'ask';
+            zoneSaveDest.title = 'Waits on the Master Ready window so you can click Download or Save to folder…';
+        }
+    }
     function syncDownloadControls() {
         const useFolder = !!(dlLocFolder && dlLocFolder.checked);
         if (saveFolderRow) saveFolderRow.hidden = !useFolder;
+        syncZoneSaveSelect();
         if (!dlState) return;
         const d = downloadPrefs();
         if (d.location === 'folder' && d.folder) {
@@ -5118,33 +5332,63 @@ export async function initSingleTab() {
         } else {
             dlState.textContent = d.auto
                 ? 'Finished files download by themselves to your browser’s Downloads folder.'
-                : 'The processing window ends on a Download step; click it to save the file with your browser.';
+                : 'The processing window ends on a Download step with Download and Save to folder… choices.';
         }
         if (d.size_limit.enabled) {
             dlState.textContent += ` Files over ${d.size_limit.mb} MB get a warning there first.`;
         }
     }
     async function pickSaveFolder() {
-        if (!browseSaveBtn || !saveFolder) return false;
-        browseSaveBtn.disabled = true;
+        if (!saveFolder) return false;
+        if (browseSaveBtn) browseSaveBtn.disabled = true;
         try {
             const path = await browseFolder({
-                initialDir: saveFolder.value.trim() || undefined,
+                initialDir: saveFolder.value.trim() || recentSaveFolders[0] || undefined,
                 title: 'Save finished files to',
             });
-            if (path) saveFolder.value = path;
+            if (path) {
+                saveFolder.value = path;
+                rememberSaveFolder(path);
+            }
             return !!path;
         } catch (_) {
             return false;
         } finally {
-            browseSaveBtn.disabled = false;
+            if (browseSaveBtn) browseSaveBtn.disabled = false;
         }
     }
     function afterDownloadPrefsChange() {
+        if (saveFolder && saveFolder.value.trim()) rememberSaveFolder(saveFolder.value.trim());
         syncDownloadControls();
         pushSettings();
         renderPassPlan();
     }
+    if (zoneSaveDest) zoneSaveDest.addEventListener('change', async () => {
+        const v = zoneSaveDest.value;
+        if (v === 'ask') {
+            if (dlLocBrowser) dlLocBrowser.checked = true;
+            if (dlAuto) dlAuto.checked = false;
+            afterDownloadPrefsChange();
+        } else if (v === 'auto') {
+            if (dlLocBrowser) dlLocBrowser.checked = true;
+            if (dlAuto) dlAuto.checked = true;
+            afterDownloadPrefsChange();
+        } else if (v === 'pick') {
+            const ok = await pickSaveFolder();
+            if (ok && dlLocFolder) {
+                dlLocFolder.checked = true;
+                afterDownloadPrefsChange();
+            } else {
+                syncZoneSaveSelect();
+            }
+        } else if (v.startsWith('folder:')) {
+            const fp = v.slice('folder:'.length);
+            if (saveFolder) saveFolder.value = fp;
+            if (dlLocFolder) dlLocFolder.checked = true;
+            rememberSaveFolder(fp);
+            afterDownloadPrefsChange();
+        }
+    });
     if (dlLocFolder) dlLocFolder.addEventListener('change', async () => {
         syncDownloadControls();
         // Choosing "This folder" with no folder yet asks for one right
@@ -6233,16 +6477,52 @@ export async function initSingleTab() {
         }
         const failed = (savedInfo && savedInfo.enabled && savedInfo.error)
             ? `Could not save to ${savedInfo.folder}: ${savedInfo.error}. ` : '';
+        const jobId = lastRun && lastRun.jobId ? lastRun.jobId : '';
+        const saveToPickedFolder = async () => {
+            if (!jobId) {
+                downloadLink.click();
+                return;
+            }
+            try {
+                const picked = await browseFolder({
+                    initialDir: (saveFolder && saveFolder.value.trim()) || recentSaveFolders[0] || undefined,
+                    title: 'Save finished master to…',
+                });
+                if (!picked) return;
+                const savedRes = await saveJobToFolder(jobId, picked);
+                rememberSaveFolder(savedRes.folder || picked);
+                syncZoneSaveSelect();
+                pushSettings();
+                if (lastRun) {
+                    lastRun.savedPath = savedRes.path;
+                    lastRun.savedFolder = savedRes.folder || picked;
+                }
+                processModal.offerDownload({
+                    modalTitle: doneModalTitle,
+                    title: `Saved to ${folderLabel(savedRes.folder || picked)}`,
+                    subNode: buildFileSubNode(`${savedRes.name || name}${size}`, savedRes.path || ''),
+                    shield,
+                    stats,
+                    primary: { label: 'Show in folder', onClick: () => revealSaved(savedRes.path) },
+                    secondary: { label: 'Download a copy', onClick: () => downloadLink.click(), keepOpen: true },
+                    closeLabel: 'Done · Back to Studio',
+                });
+            } catch (err) {
+                reportError(err, { where: 'Save to Folder' });
+            }
+        };
         if (prefs.auto) {
             downloadLink.click();
             processModal.offerDownload({
                 modalTitle: doneModalTitle,
                 title: 'Saved to your Downloads folder',
-                subNode: buildFileSubNode(`${name}${size}`, `${failed}Didn't start? Click Download ${fmt} again.`),
+                subNode: buildFileSubNode(`${name}${size}`, `${failed}Didn't start? Click Download or Save to folder…`),
                 shield,
                 stats,
                 primary: { label: 'Done · Back to Studio', onClick: () => {} },
-                secondary: { label: `Download ${fmt} again`, onClick: () => downloadLink.click(), keepOpen: true },
+                secondary: jobId
+                    ? { label: 'Save to folder…', onClick: saveToPickedFolder, keepOpen: true }
+                    : { label: `Download ${fmt} again`, onClick: () => downloadLink.click(), keepOpen: true },
                 hideClose: true,
             });
             return;
@@ -6258,7 +6538,9 @@ export async function initSingleTab() {
             shield,
             stats,
             primary: { label: `Download ${fmt}`, onClick: () => downloadLink.click() },
-            secondary: ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed), keepOpen: true } : null,
+            secondary: jobId
+                ? { label: 'Save to folder…', onClick: saveToPickedFolder, keepOpen: true }
+                : (ex.seed ? { label: 'Save seed JSON', onClick: () => triggerSeedDownload(ex.seed), keepOpen: true } : null),
             closeLabel: 'Back to Studio',
         });
     }
