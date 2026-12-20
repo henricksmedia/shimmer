@@ -75,6 +75,17 @@ function createProcessModal() {
         dlSecondary: $('process-modal-dl-secondary'), dlClose: $('process-modal-dl-close'),
         dlExtra: $('process-modal-dl-extra'),   // the size limit's suggestions
         masterStats: $('pm-master-stats'),
+        // Bespoke Shimmer Release Master Card
+        releaseCard: $('pm-release-card'),
+        pmrcTitle: $('pmrc-title'),
+        pmrcArtist: $('pmrc-artist'),
+        pmrcMeta: $('pmrc-meta'),
+        pmrcSeal: $('pmrc-seal'),
+        pmrcSeed: $('pmrc-seed'),
+        pmrcSpecs: $('pmrc-specs'),
+        pmrcTagsRow: $('pmrc-tags-row'),
+        pmrcDiscMono: $('pmrc-disc-mono'),
+        pmrcDiscSpindle: $('pmrc-disc-spindle'),
         // Final Master Results Modal: AI Fingerprint Shield receipt (fallback when live viz wasn't shown).
         shieldReceipt: $('pm-shield-receipt'),
         pmsrIco: $('pmsr-ico'),
@@ -252,6 +263,10 @@ function createProcessModal() {
         if (els.dlTitle) els.dlTitle.classList.remove('sl-over');
         if (els.dlExtra) { els.dlExtra.hidden = true; els.dlExtra.textContent = ''; }
         if (els.masterStats) { els.masterStats.hidden = true; els.masterStats.innerHTML = ''; }
+        if (els.releaseCard) { els.releaseCard.hidden = true; }
+        if (els.pmrcSpecs) { els.pmrcSpecs.innerHTML = ''; }
+        if (els.pmrcTagsRow) { els.pmrcTagsRow.hidden = true; els.pmrcTagsRow.innerHTML = ''; }
+        if (els.pmrcSeed) { els.pmrcSeed.hidden = true; els.pmrcSeed.classList.remove('is-copied'); }
         if (els.shieldReceipt) els.shieldReceipt.hidden = true;
         if (els.combDetail) { els.combDetail.hidden = true; els.combDetail.textContent = ''; }
         if (els.combChips) { els.combChips.hidden = true; els.combChips.innerHTML = ''; }
@@ -723,10 +738,173 @@ function createProcessModal() {
         }
     }
 
+    function deriveMonogram(artist, title) {
+        const src = String(artist || title || '').trim();
+        if (!src) return '';
+        const words = src.replace(/[^A-Za-z0-9\s]/g, ' ').trim().split(/\s+/).filter(Boolean);
+        if (words.length >= 2) {
+            return (words[0][0] + words[1][0]).toUpperCase();
+        }
+        if (words.length === 1) {
+            return words[0].slice(0, 2).toUpperCase();
+        }
+        return '';
+    }
+
+    function renderReleaseCard(release, stats) {
+        const cleanups = [];
+        if (!release || !els.releaseCard) {
+            if (els.releaseCard) els.releaseCard.hidden = true;
+            renderMasterStats(stats);
+            return cleanups;
+        }
+        if (els.masterStats) { els.masterStats.hidden = true; els.masterStats.innerHTML = ''; }
+        els.releaseCard.hidden = false;
+        els.releaseCard.dataset.mode = release.mode || 'master';
+
+        // Lacquer disc gold label monogram
+        const mono = deriveMonogram(release.artist, release.title);
+        if (els.pmrcDiscMono) els.pmrcDiscMono.textContent = mono || '';
+        if (els.pmrcDiscSpindle) els.pmrcDiscSpindle.style.display = mono ? 'none' : '';
+
+        if (els.pmrcTitle) els.pmrcTitle.textContent = release.title || 'Mastered Track';
+
+        if (els.pmrcArtist) {
+            els.pmrcArtist.innerHTML = '';
+            if (release.artist) {
+                els.pmrcArtist.hidden = false;
+                els.pmrcArtist.append(
+                    el('span', 'pmrc-artist-by', 'by'),
+                    document.createTextNode(release.artist),
+                );
+            } else {
+                els.pmrcArtist.hidden = true;
+            }
+        }
+
+        if (els.pmrcMeta) {
+            els.pmrcMeta.innerHTML = '';
+            const bits = [];
+            if (release.album) bits.push({ text: release.album, cls: 'pmrc-meta-album' });
+            if (release.track) bits.push({ text: /^track\b/i.test(release.track) ? release.track : `Track ${release.track}` });
+            if (release.year) bits.push({ text: release.year });
+            if (release.genre) bits.push({ text: release.genre });
+            if (bits.length) {
+                els.pmrcMeta.hidden = false;
+                bits.forEach((b, idx) => {
+                    if (idx > 0) els.pmrcMeta.appendChild(el('span', 'pmrc-meta-sep', '·'));
+                    els.pmrcMeta.appendChild(el('span', b.cls || '', b.text));
+                });
+            } else if (!release.artist && typeof release.onEditTags === 'function') {
+                els.pmrcMeta.hidden = false;
+                const nudge = el('button', 'pmrc-meta-nudge', 'Add artist & album in Tags →');
+                nudge.type = 'button';
+                const onNudge = () => { close(); release.onEditTags(); };
+                nudge.addEventListener('click', onNudge);
+                cleanups.push(() => nudge.removeEventListener('click', onNudge));
+                els.pmrcMeta.appendChild(nudge);
+            } else {
+                els.pmrcMeta.hidden = true;
+            }
+        }
+
+        if (els.pmrcSeal) {
+            els.pmrcSeal.textContent = release.seal || '✦ MASTERED';
+        }
+
+        if (els.pmrcSeed) {
+            if (release.seed) {
+                const seedCode = `#${release.seed}`;
+                els.pmrcSeed.hidden = false;
+                els.pmrcSeed.classList.remove('is-copied');
+                els.pmrcSeed.textContent = seedCode;
+                let resetTimer = null;
+                const onCopy = () => {
+                    const copyOk = () => {
+                        els.pmrcSeed.textContent = '✓ Copied';
+                        els.pmrcSeed.classList.add('is-copied');
+                        if (resetTimer) clearTimeout(resetTimer);
+                        resetTimer = setTimeout(() => {
+                            els.pmrcSeed.textContent = seedCode;
+                            els.pmrcSeed.classList.remove('is-copied');
+                            resetTimer = null;
+                        }, 1500);
+                    };
+                    if (navigator.clipboard && navigator.clipboard.writeText) {
+                        navigator.clipboard.writeText(seedCode).then(copyOk, copyOk);
+                    } else {
+                        copyOk();
+                    }
+                };
+                els.pmrcSeed.addEventListener('click', onCopy);
+                cleanups.push(() => {
+                    els.pmrcSeed.removeEventListener('click', onCopy);
+                    if (resetTimer) clearTimeout(resetTimer);
+                });
+            } else {
+                els.pmrcSeed.hidden = true;
+            }
+        }
+
+        if (els.pmrcSpecs) {
+            els.pmrcSpecs.innerHTML = '';
+            const allSpecs = [];
+            if (Array.isArray(stats)) {
+                for (const item of stats) {
+                    if (item && item.label) allSpecs.push(item);
+                }
+            }
+            if (Array.isArray(release.specs)) {
+                for (const item of release.specs) {
+                    if (typeof item === 'string' && item) allSpecs.push({ label: item });
+                    else if (item && item.label) allSpecs.push(item);
+                }
+            }
+            for (const item of allSpecs) {
+                const cls = item.tone === 'ok' ? 'pm-stat-pill is-ok'
+                    : item.tone === 'warn' ? 'pm-stat-pill is-warn'
+                    : 'pm-stat-pill';
+                els.pmrcSpecs.appendChild(el('span', cls, item.label));
+            }
+        }
+
+        if (els.pmrcTagsRow) {
+            els.pmrcTagsRow.innerHTML = '';
+            const tagCount = Number(release.tagCount || 0);
+            if (release.tagsEnabled && tagCount > 0) {
+                els.pmrcTagsRow.appendChild(
+                    el('span', 'pmrc-tag-chip is-ok', `✓ ${tagCount} tag${tagCount === 1 ? '' : 's'} embedded`),
+                );
+            } else if (release.tagsEnabled) {
+                els.pmrcTagsRow.appendChild(el('span', 'pmrc-tag-chip is-muted', 'Filename only · no tags set'));
+            } else {
+                els.pmrcTagsRow.appendChild(el('span', 'pmrc-tag-chip is-muted', 'Untagged export'));
+            }
+            if (release.isrc) {
+                els.pmrcTagsRow.appendChild(el('span', 'pmrc-tag-chip', `ISRC ${release.isrc}`));
+            }
+            if (release.copyright) {
+                const cp = /^(\u00a9|\(c\))/i.test(release.copyright) ? release.copyright : `© ${release.copyright}`;
+                els.pmrcTagsRow.appendChild(el('span', 'pmrc-tag-chip', cp));
+            }
+            if (typeof release.onEditTags === 'function') {
+                const editBtn = el('button', 'pmrc-edit-tags', tagCount > 0 ? 'Edit tags' : 'Add tags');
+                editBtn.type = 'button';
+                const onEdit = () => { close(); release.onEditTags(); };
+                editBtn.addEventListener('click', onEdit);
+                cleanups.push(() => editBtn.removeEventListener('click', onEdit));
+                els.pmrcTagsRow.appendChild(editBtn);
+            }
+            els.pmrcTagsRow.hidden = false;
+        }
+        return cleanups;
+    }
+
     function offerDownload({
         title, modalTitle = null, sub, primary, secondary,
         closeLabel = 'Done · Back to Studio', hideClose = false,
         warn = false, subNode = null, extra = null, shield = null, stats = null,
+        release = null,
     } = {}) {
         if (!els.modal || !els.download) return;
         cancelClose();
@@ -744,7 +922,7 @@ function createProcessModal() {
             els.title.textContent = modalTitle;
             els.title.classList.toggle('is-done', !warn);
         }
-        renderMasterStats(stats);
+        const releaseCleanups = renderReleaseCard(release, stats);
         if (els.dlTitle) {
             els.dlTitle.textContent = title || 'Your file is ready';
             els.dlTitle.classList.toggle('sl-over', !!warn);
@@ -793,6 +971,7 @@ function createProcessModal() {
         document.addEventListener('keydown', onKey);
         st.dlCleanup = () => {
             offs.forEach((off) => { if (off) off(); });
+            releaseCleanups.forEach((off) => { if (off) off(); });
             if (els.dlClose) els.dlClose.removeEventListener('click', onClose);
             document.removeEventListener('keydown', onKey);
         };

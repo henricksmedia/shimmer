@@ -8,7 +8,7 @@
 
 *A free, offline mastering studio built for tracks made with Suno, Udio, and other AI music tools.*
 
-[![Release v2.8.0](https://img.shields.io/badge/Release-v2.8.0-38bdf8.svg)](https://github.com/henricksmedia/shimmer/releases/tag/v2.8.0)
+[![Release v2.8.1](https://img.shields.io/badge/Release-v2.8.1-38bdf8.svg)](https://github.com/henricksmedia/shimmer/releases/tag/v2.8.1)
 [![CI](https://github.com/henricksmedia/shimmer/actions/workflows/ci.yml/badge.svg)](https://github.com/henricksmedia/shimmer/actions/workflows/ci.yml)
 [![License: Shimmer License](https://img.shields.io/badge/License-Shimmer%20License-f5a524.svg)](LICENSE)
 [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab.svg)](https://www.python.org/)
@@ -110,7 +110,8 @@ real-time visual verification, and DAW-grade editing:
   **12-Band Parametric EQ** — launched from a glowing **Studio EQ Launch Card**
   with a **live mini frequency-curve scope** right in Zone 2, featuring 24
   goal-first dual-audience presets (**Vocals & Clarity** at the top, plain
-  English + exact `[Hz / dB / Q]` specs), **Stack** mode, and **My Presets**.
+  English + exact `[Hz / dB / Q]` specs), **30-step Undo & Redo** (`Ctrl+Z` /
+  `Ctrl+Y`), **Stack** mode, and **My Presets**.
 - **DAW-Grade Trim & Fades, Lossless Tag Editor & Persistent Workflow.**
   Color-coded Head/Tail Trim Studio with click-to-play, drag-to-loop, 25-step
   Undo (`Ctrl+Z`), level-dip snap pins, and opt-in Auto-Start/Auto-End; a
@@ -118,15 +119,18 @@ real-time visual verification, and DAW-grade editing:
   Banner fix); automatic **AI generator tag stripping**; **Recipe Seeds
   (`#a3f9c21b`) + Seed JSON archives**; auto-saved **Master Drafts**; and
   **Review Queue (`.json`)** with automatic Save-Back.
-- **Export Destination Control, Everyday Polish & Reliability.** Pick where
-  finished masters go right above **Clean & Master** (**Save to**: `Ask when
-  ready`, `Browser Downloads (auto)`, recent folders, or **Choose a folder…**,
-  plus finish-line **Save to folder…** → **Show in folder**), backed by a
-  **Global Single-Audio Lock** across all 5 players, **Two-Tier plain-English
-  + Technical Diagnostics** error cards, an in-app **Help → Mastering styles**
-  guide, live **version + build number** in the sidebar and launcher console,
-  bespoke Shimmer vector glyphs, and a toggleable **Signature Shimmer Sonic
-  Logo** (`Settings → Sound`).
+- **Release Master Card, Export Destination Control & Studio Polish.** Finish
+  every master with a bespoke **Release Master Card** showcasing your track
+  title, artist, album, track #, year, genre, embedded tag proof, clickable
+  `#seed` copy, and Studio Lacquer Disc emblem. Pick where finished masters go
+  right above **Clean & Master** (**Save to**: `Ask when ready`, `Browser
+  Downloads (auto)`, recent folders, or **Choose a folder…**, plus finish-line
+  **Save to folder…** → **Show in folder**), backed by a **Global Single-Audio
+  Lock** across all 5 players, **Two-Tier plain-English + Technical
+  Diagnostics** error cards, an in-app **Help → Mastering styles** guide, live
+  **version + build number** in the sidebar and launcher console, bespoke
+  Shimmer vector glyphs, and a toggleable **Signature Shimmer Sonic Logo**
+  (`Settings → Sound`).
 
 Full release history and sound measurements: [CHANGELOG.md](CHANGELOG.md) and
 [docs/SOUND-CHANGES.md](docs/SOUND-CHANGES.md).
@@ -246,7 +250,7 @@ reports from other platforms are genuinely useful.
 
 ### Updating from an earlier version
 
-Get 2.8.0 the same way you installed Shimmer (a new release zip, or `git pull`
+Get 2.8.1 the same way you installed Shimmer (a new release zip, or `git pull`
 in your clone), then launch it as before.
 
 - **A git clone keeps itself up to date.** `start.bat` and `start.sh` check

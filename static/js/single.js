@@ -2917,8 +2917,11 @@ export async function initSingleTab() {
         specSolo.rafId = requestAnimationFrame(step);
     }
 
-    function stopSpecSolo({ resumeSong = false } = {}) {
-        const shouldResume = resumeSong && specSolo.resumeSongOnStop;
+    function stopSpecSolo({ resumeSong = false, resumeIfPlaying = false } = {}) {
+        const soloPlayingNow = !!(specSolo.audio && !specSolo.audio.paused);
+        const soloLoading = !!(specSolo.idx >= 0 && !specSolo.audio);
+        const shouldResume = (resumeSong && specSolo.resumeSongOnStop)
+            || (resumeIfPlaying && (soloPlayingNow || (soloLoading && specSolo.resumeSongOnStop)));
         const curT = (specSolo.audio && specSolo.idx >= 0)
             ? specSolo.startS + (Number(specSolo.audio.currentTime) || 0)
             : null;
@@ -2938,13 +2941,20 @@ export async function initSingleTab() {
         }
         if (specSoloPill) specSoloPill.hidden = true;
         if (player && player.setActiveSoloIdx) player.setActiveSoloIdx(-1);
+        if (curT !== null && player && player.seek) player.seek(curT);
         if (shouldResume && player) {
-            if (curT !== null && player.seek) player.seek(curT);
             player.play();
         } else if (mainPlayBtn && player) {
             mainPlayBtn.textContent = player.isPlaying() ? '⏸' : '▶';
         }
     }
+
+    document.addEventListener('shimmer:stage-change', (ev) => {
+        const hasSpec = !!(ev && ev.detail && ev.detail.hasSpectrogram);
+        if (!hasSpec && specSolo.idx >= 0) {
+            stopSpecSolo({ resumeIfPlaying: true });
+        }
+    });
 
     document.addEventListener('shimmer:audio-play', (ev) => {
         const src = ev && ev.detail ? (ev.detail.source || ev.detail.owner) : null;
@@ -3087,6 +3097,9 @@ export async function initSingleTab() {
             const next = !player.getShowAiSignals();
             player.setShowAiSignals(next);
             specAiToggle.classList.toggle('active', next);
+            if (!next && specSolo.idx >= 0) {
+                stopSpecSolo({ resumeIfPlaying: true });
+            }
         });
     }
     function combCleanEnabled() {
@@ -6411,6 +6424,68 @@ export async function initSingleTab() {
         return wrap;
     }
 
+    function cleanTrackDisplayName(stem) {
+        return String(stem || 'track')
+            .replace(/(?:_(?:processed|trimmed|cleaned))(?:_[a-f0-9]{6,12})?$/i, '')
+            .replace(/[_]+/g, ' ')
+            .replace(/\s{2,}/g, ' ')
+            .trim() || 'Mastered Track';
+    }
+
+    function buildReleaseShowcase(mm, { warn = false, fmt = 'WAV', stem = 'track' } = {}) {
+        const ex = (mm && mm.export) || {};
+        const writtenInfo = ex.tags && typeof ex.tags === 'object' ? ex.tags : null;
+        const writtenTags = (writtenInfo && writtenInfo.tags && typeof writtenInfo.tags === 'object')
+            ? writtenInfo.tags : null;
+        const uiTags = tagsPayload();
+        const pickTag = (key) => {
+            const a = writtenTags && typeof writtenTags[key] === 'string' ? writtenTags[key].trim() : '';
+            if (a) return a;
+            if (!uiTags.enabled) return '';
+            return typeof uiTags[key] === 'string' ? uiTags[key].trim() : '';
+        };
+        const titleTag = pickTag('title');
+        const artistTag = pickTag('artist') || pickTag('album_artist');
+        const albumTag = pickTag('album');
+        const trackTag = pickTag('track');
+        const yearTag = pickTag('year');
+        const genreTag = pickTag('genre');
+        const isrcTag = pickTag('isrc');
+        const copyrightTag = pickTag('copyright');
+
+        const countKeys = ['title', 'artist', 'album_artist', 'album', 'track', 'year', 'genre', 'isrc', 'copyright'];
+        const tagCount = countKeys.reduce((acc, k) => acc + (pickTag(k) ? 1 : 0), 0);
+        const tagsEnabledFlag = writtenInfo ? !!writtenInfo.written : !!uiTags.enabled;
+
+        const dur = Number.isFinite(mm && mm.duration_s) ? mm.duration_s : sizeState.durationS;
+        const specs = [];
+        if (fmt) specs.push({ label: fmt });
+        if (Number.isFinite(dur) && dur > 0) specs.push({ label: mmss(dur) });
+        if (Number.isFinite(ex.size_bytes)) specs.push({ label: fmtBytes(ex.size_bytes) });
+        if (ex.seed_archive_path) specs.push({ label: 'Seed JSON saved' });
+
+        const mastered = !!(masterEnabled && masterEnabled.checked);
+        return {
+            mode: warn ? 'warn' : (mastered ? 'master' : 'clean'),
+            seal: warn ? '⚠ REVIEW SIZE' : (mastered ? '✦ MASTERED' : '✦ CLEANED'),
+            title: titleTag || cleanTrackDisplayName(stem),
+            artist: artistTag,
+            album: albumTag,
+            track: trackTag,
+            year: yearTag,
+            genre: genreTag,
+            isrc: isrcTag,
+            copyright: copyrightTag,
+            seed: ex.seed || '',
+            specs,
+            tagsEnabled: tagsEnabledFlag,
+            tagCount,
+            onEditTags: studioBoard && typeof studioBoard.openDrawer === 'function'
+                ? () => studioBoard.openDrawer('tags')
+                : null,
+        };
+    }
+
     function offerDownloadStep(mm, savedInfo, savedOk) {
         if (sweepChimeEnabled() && !(player && player.isPlaying()) && !(refDeck && refDeck.active)) {
             playShimmerChime();
@@ -6424,9 +6499,7 @@ export async function initSingleTab() {
         const fmt = formatLabel(ex.format_key || ex.format || outputFormat.value || 'wav');
         const stem = (currentFile && currentFile.name.replace(/\.[^.]+$/, '')) || 'track';
         const name = ex.name || `${stem}.${String(ex.format || outputFormat.value || 'wav')}`;
-        const seedTxt = ex.seed ? ` · #${ex.seed}` : '';
-        const archiveTxt = ex.seed_archive_path ? ' · Seed JSON saved' : '';
-        const size = (Number.isFinite(ex.size_bytes) ? ` · ${fmtBytes(ex.size_bytes)}` : '') + seedTxt + archiveTxt;
+        const release = buildReleaseShowcase(mm, { warn: false, fmt, stem });
         const prefs = downloadPrefs();
         // The size limit, judged on the file that was written.
         const fmtKey = ex.format_key || outputFormat.value || 'wav';
@@ -6451,6 +6524,7 @@ export async function initSingleTab() {
                 sub: savedOk
                     ? `Saved to ${folderLabel(savedInfo.folder)} · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`
                     : `${name} is ready · ${SIZE_NAMES[fmtKey] || fmt} · ${detail}`,
+                release: buildReleaseShowcase(mm, { warn: true, fmt, stem }),
                 shield,
                 stats,
                 extra: downloadBlock(j, pick, fmt),
@@ -6466,7 +6540,8 @@ export async function initSingleTab() {
             processModal.offerDownload({
                 modalTitle: doneModalTitle,
                 title: `Saved to ${folderLabel(savedInfo.folder)}`,
-                subNode: buildFileSubNode(`${savedInfo.name || name}${size}`, savedInfo.path || ''),
+                subNode: buildFileSubNode(savedInfo.name || name, savedInfo.path || ''),
+                release,
                 shield,
                 stats,
                 primary: { label: 'Show in folder', onClick: () => revealSaved(savedInfo.path) },
@@ -6500,7 +6575,8 @@ export async function initSingleTab() {
                 processModal.offerDownload({
                     modalTitle: doneModalTitle,
                     title: `Saved to ${folderLabel(savedRes.folder || picked)}`,
-                    subNode: buildFileSubNode(`${savedRes.name || name}${size}`, savedRes.path || ''),
+                    subNode: buildFileSubNode(savedRes.name || name, savedRes.path || ''),
+                    release,
                     shield,
                     stats,
                     primary: { label: 'Show in folder', onClick: () => revealSaved(savedRes.path) },
@@ -6516,7 +6592,8 @@ export async function initSingleTab() {
             processModal.offerDownload({
                 modalTitle: doneModalTitle,
                 title: 'Saved to your Downloads folder',
-                subNode: buildFileSubNode(`${name}${size}`, `${failed}Didn't start? Click Download or Save to folder…`),
+                subNode: buildFileSubNode(name, `${failed}Didn't start? Click Save to folder… or Download`),
+                release,
                 shield,
                 stats,
                 primary: { label: 'Done · Back to Studio', onClick: () => {} },
@@ -6530,11 +6607,12 @@ export async function initSingleTab() {
         processModal.offerDownload({
             modalTitle: doneModalTitle,
             title: 'Your file is ready',
-            sub: `${name}${size}${failed ? ' · ' + failed : ''}`,
+            sub: `${name}${failed ? ' · ' + failed : ''}`,
             // Under the size limit: the size in green, as the mockup shows.
             subNode: (j && !failed)
                 ? fitsSub(name, j)
-                : buildFileSubNode(`${name}${size}`, failed.trim()),
+                : buildFileSubNode(name, failed.trim()),
+            release,
             shield,
             stats,
             primary: { label: `Download ${fmt}`, onClick: () => downloadLink.click() },

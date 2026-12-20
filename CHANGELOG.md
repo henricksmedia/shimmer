@@ -3,6 +3,35 @@
 All notable changes to Shimmer are recorded here.
 Versions follow [Semantic Versioning](https://semver.org/).
 
+## [2.8.1] — 2026-12-20
+
+### Added
+
+- **Bespoke Release Master Card on the Final Export Modal.** Showcases your
+  finished track with an original **Shimmer Studio Lacquer Master Disc** SVG
+  emblem (concentric lathe grooves, shimmer prism spark, and artist/track
+  monogram), bold display **Track Title**, warm studio gold **`by Artist`**,
+  inline **Album · Track # · Year · Genre** metadata read directly from the
+  tags written to disk, a **`✦ MASTERED / CLEANED`** seal, click-to-copy
+  **`#seed`** pill, unified telemetry & tag proof strip (`✓ N tags embedded`,
+  `ISRC`, `©`), and a 1-click **`Edit tags`** / **`Add tags`** shortcut.
+- **30-Step Undo & Redo in 12-Band Parametric EQ.** Added **`↶ Undo`** /
+  **`↷`** buttons and **`Ctrl+Z`** / **`Ctrl+Y`** (`Ctrl+Shift+Z`) keyboard
+  shortcuts inside the EQ studio modal with smart gesture grouping (1 step per
+  node drag or Q scroll burst, full undo even for accidental **Clear**, cleanly
+  reset on new tracks).
+
+### Fixed
+
+- **Spectrogram Auto-Exit Solo on View Change.** Leaving the Spectrogram
+  (switching to **Waveform**, **AI Sweep**, **Trim & Fades**, **What Changed**,
+  collapsing the Hero Stage, or turning the **AI Signals** toggle off) now
+  automatically exits per-frequency solo and bounces seamlessly back into your
+  active Monitor track at the exact same timestamp. (Switching between
+  **Spectrogram** and **Both** stays in solo.)
+- **EQ Preset Banner Reset on New Track.** Cleared the EQ preset summary strip
+  cleanly inside `setPayload()` whenever a brand-new track resets EQ to flat.
+
 ## [2.8.0] — 2026-12-18
 
 ### Added

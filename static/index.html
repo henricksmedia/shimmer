@@ -3239,6 +3239,72 @@
              step. Hidden until progress-chain.js offers it; Download, Show in
              folder, Close and Escape all take the window down. -->
         <div class="pm-download" id="process-modal-download" hidden>
+            <!-- Bespoke Shimmer Release Master Card (showcases track, artist, album & embedded tags) -->
+            <div class="pm-release-card" id="pm-release-card" hidden>
+                <div class="pmrc-hero">
+                    <div class="pmrc-disc" aria-hidden="true">
+                        <svg class="pmrc-disc-svg" viewBox="0 0 68 68" width="64" height="64">
+                            <defs>
+                                <linearGradient id="pmDiscRim" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#38bdf8"/>
+                                    <stop offset="50%" stop-color="#f5a524"/>
+                                    <stop offset="100%" stop-color="#c084fc"/>
+                                </linearGradient>
+                                <radialGradient id="pmDiscBody" cx="35%" cy="30%" r="72%">
+                                    <stop offset="0%" stop-color="#1e293b"/>
+                                    <stop offset="55%" stop-color="#0b1120"/>
+                                    <stop offset="100%" stop-color="#050811"/>
+                                </radialGradient>
+                                <linearGradient id="pmDiscSheen" x1="0%" y1="0%" x2="100%" y2="100%">
+                                    <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.28"/>
+                                    <stop offset="42%" stop-color="#ffffff" stop-opacity="0"/>
+                                    <stop offset="58%" stop-color="#ffffff" stop-opacity="0"/>
+                                    <stop offset="100%" stop-color="#fbbf24" stop-opacity="0.30"/>
+                                </linearGradient>
+                                <radialGradient id="pmLabelGold" cx="38%" cy="32%" r="70%">
+                                    <stop offset="0%" stop-color="#fde68a"/>
+                                    <stop offset="52%" stop-color="#f59e0b"/>
+                                    <stop offset="100%" stop-color="#b45309"/>
+                                </radialGradient>
+                            </defs>
+                            <circle cx="34" cy="34" r="32" fill="url(#pmDiscBody)" stroke="url(#pmDiscRim)" stroke-width="1.35"/>
+                            <circle cx="34" cy="34" r="31" fill="url(#pmDiscSheen)"/>
+                            <!-- Concentric mastering lathe micro-grooves -->
+                            <g fill="none" stroke="#94a3b8" stroke-opacity="0.16" stroke-width="0.6">
+                                <circle cx="34" cy="34" r="28.5"/>
+                                <circle cx="34" cy="34" r="25.8"/>
+                                <circle cx="34" cy="34" r="23.1"/>
+                                <circle cx="34" cy="34" r="20.4"/>
+                                <circle cx="34" cy="34" r="17.8"/>
+                            </g>
+                            <!-- Specular lacquer glint arcs -->
+                            <path d="M 14 17 A 25 25 0 0 1 28 9.8" fill="none" stroke="#bae6fd" stroke-opacity="0.52" stroke-width="1.15" stroke-linecap="round"/>
+                            <path d="M 54 51 A 25 25 0 0 1 40 58.2" fill="none" stroke="#fde68a" stroke-opacity="0.48" stroke-width="1.15" stroke-linecap="round"/>
+                            <!-- Center master label -->
+                            <circle cx="34" cy="34" r="13.2" fill="url(#pmLabelGold)" stroke="#fef3c7" stroke-opacity="0.55" stroke-width="0.75"/>
+                            <circle cx="34" cy="34" r="10.8" fill="none" stroke="#78350f" stroke-opacity="0.35" stroke-width="0.55" stroke-dasharray="1.8 1.6"/>
+                            <!-- Shimmer 4-pt prism accent & spindle -->
+                            <text class="pmrc-disc-mono" id="pmrc-disc-mono" x="34" y="34.5" text-anchor="middle" dominant-baseline="central" font-size="8.5" font-weight="800" fill="#1c1104" letter-spacing="0.04em"></text>
+                            <circle cx="34" cy="34" r="2.1" fill="#090e1a" stroke="#fef3c7" stroke-opacity="0.7" stroke-width="0.6" id="pmrc-disc-spindle"/>
+                            <!-- Signature Shimmer sparkle prism on rim -->
+                            <path class="pmrc-disc-spark" d="M 55 11 L 56.3 14.2 L 59.5 15.5 L 56.3 16.8 L 55 20 L 53.7 16.8 L 50.5 15.5 L 53.7 14.2 Z" fill="#e0f2fe"/>
+                        </svg>
+                    </div>
+                    <div class="pmrc-identity">
+                        <div class="pmrc-title" id="pmrc-title"></div>
+                        <div class="pmrc-artist" id="pmrc-artist" hidden></div>
+                        <div class="pmrc-meta" id="pmrc-meta" hidden></div>
+                    </div>
+                    <div class="pmrc-stamp">
+                        <span class="pmrc-seal" id="pmrc-seal">✦ MASTERED</span>
+                        <button type="button" class="pmrc-seed" id="pmrc-seed" hidden title="Click to copy recipe seed"></button>
+                    </div>
+                </div>
+                <div class="pmrc-footer">
+                    <div class="pmrc-specs" id="pmrc-specs"></div>
+                    <div class="pmrc-tags-row" id="pmrc-tags-row" hidden></div>
+                </div>
+            </div>
             <div class="pm-master-stats" id="pm-master-stats" hidden></div>
             <div class="pm-dl-title" id="process-modal-dl-title">Your file is ready</div>
             <div class="pm-dl-sub" id="process-modal-dl-sub" aria-live="polite"></div>

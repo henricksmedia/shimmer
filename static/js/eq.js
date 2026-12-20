@@ -322,18 +322,25 @@ function fmtGain(db) {
  * silhouette behind the curve when available.
  */
 export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutoffHz, getActiveFixes, isAiFlagged } = {}) {
+    const MAX_UNDO = 30;
     const state = {
         enabled: false,
         bands: [],
         selected: -1,
         sr: 44100,
         presetLabel: '',
+        presetMeta: null,
     };
+    const undoStack = [];
+    const redoStack = [];
+    let dragStartSnap = null;
+    let wheelUndoCaptured = false;
+    let wheelUndoTimer = null;
 
     host.innerHTML = '';
     host.classList.add('eq-panel');
 
-    // Header: hardware-style bypass pill + preset dropdown + stack/save/add/clear
+    // Header: hardware-style bypass pill + preset dropdown + stack/save/undo/redo/add/clear
     const header = document.createElement('div');
     header.className = 'eq-header';
     header.innerHTML = `
@@ -348,6 +355,10 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
                 <span>Stack</span>
             </label>
             <button type="button" class="btn btn-ghost eq-save-btn" title="Save your current bands as a reusable custom EQ preset">Save preset</button>
+            <span class="eq-hist-grp" role="group" aria-label="EQ history">
+                <button type="button" class="btn btn-ghost eq-undo-btn" disabled title="Undo last EQ change (Ctrl+Z)">↶ Undo</button>
+                <button type="button" class="btn btn-ghost eq-redo-btn" disabled title="Redo EQ change (Ctrl+Y / Ctrl+Shift+Z)">↷</button>
+            </span>
             <button type="button" class="btn btn-ghost eq-add-btn" title="Add a bell band (or double-click the curve)">+ Add Band</button>
             <button type="button" class="btn btn-ghost eq-clear-btn" title="Remove all EQ bands (flatten curve)">Clear</button>
         </div>`;
@@ -357,6 +368,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     const presetSel = header.querySelector('.eq-preset-select');
     const stackChk = header.querySelector('.eq-stack-input');
     const savePresetBtn = header.querySelector('.eq-save-btn');
+    const undoBtn = header.querySelector('.eq-undo-btn');
+    const redoBtn = header.querySelector('.eq-redo-btn');
     const addBtn = header.querySelector('.eq-add-btn');
     const clearAllBtn = header.querySelector('.eq-clear-btn');
 
@@ -745,10 +758,109 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         }
     }
 
+    function renderPresetBrief() {
+        if (!presetBriefEl) return;
+        const m = state.presetMeta;
+        if (!m || !state.presetLabel) {
+            presetBriefEl.hidden = true;
+            presetBriefEl.innerHTML = '';
+            return;
+        }
+        presetBriefEl.innerHTML = '';
+        const main = document.createElement('span');
+        main.className = 'eq-pb-main';
+        const b = document.createElement('b');
+        b.textContent = state.presetLabel;
+        main.append(b, document.createTextNode(` — ${m.plain}`));
+        const tech = document.createElement('span');
+        tech.className = 'eq-pb-tech';
+        tech.textContent = m.specs;
+        presetBriefEl.append(main, tech);
+        presetBriefEl.hidden = false;
+    }
+
+    function captureSnap() {
+        return {
+            enabled: state.enabled,
+            selected: state.selected,
+            presetLabel: state.presetLabel,
+            presetMeta: state.presetMeta ? { ...state.presetMeta } : null,
+            bands: state.bands.map(b => ({ ...b })),
+        };
+    }
+
+    function sameSnap(a, b) {
+        if (!a || !b) return false;
+        if (a.enabled !== b.enabled || a.bands.length !== b.bands.length) return false;
+        for (let i = 0; i < a.bands.length; i++) {
+            const x = a.bands[i], y = b.bands[i];
+            if (x.type !== y.type || x.enabled !== y.enabled) return false;
+            if (Math.abs(x.freq_hz - y.freq_hz) > 0.05) return false;
+            if (Math.abs(x.gain_db - y.gain_db) > 0.005) return false;
+            if (Math.abs(x.q - y.q) > 0.002) return false;
+        }
+        return true;
+    }
+
+    function syncUndoButtons() {
+        if (undoBtn) {
+            undoBtn.disabled = undoStack.length === 0;
+            undoBtn.title = undoStack.length
+                ? `Undo last EQ change (Ctrl+Z · ${undoStack.length} step${undoStack.length === 1 ? '' : 's'})`
+                : 'Undo last EQ change (Ctrl+Z)';
+        }
+        if (redoBtn) {
+            redoBtn.disabled = redoStack.length === 0;
+            redoBtn.title = redoStack.length
+                ? `Redo EQ change (Ctrl+Y · ${redoStack.length} step${redoStack.length === 1 ? '' : 's'})`
+                : 'Redo EQ change (Ctrl+Y / Ctrl+Shift+Z)';
+        }
+    }
+
+    function pushUndo(snap = captureSnap()) {
+        if (undoStack.length && sameSnap(undoStack[undoStack.length - 1], snap)) return;
+        undoStack.push(snap);
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+        redoStack.length = 0;
+        syncUndoButtons();
+    }
+
+    function applySnap(snap) {
+        if (!snap) return;
+        state.enabled = !!snap.enabled;
+        enabledEl.checked = state.enabled;
+        state.bands = snap.bands.map(b => makeBand({ ...b }));
+        state.selected = (snap.selected >= 0 && snap.selected < state.bands.length)
+            ? snap.selected : (state.bands.length ? 0 : -1);
+        state.presetLabel = snap.presetLabel || '';
+        state.presetMeta = snap.presetMeta ? { ...snap.presetMeta } : null;
+        renderPresetBrief();
+        refresh();
+    }
+
+    function undo() {
+        if (!undoStack.length) return;
+        const prev = undoStack.pop();
+        redoStack.push(captureSnap());
+        if (redoStack.length > MAX_UNDO) redoStack.shift();
+        applySnap(prev);
+        syncUndoButtons();
+    }
+
+    function redo() {
+        if (!redoStack.length) return;
+        const next = redoStack.pop();
+        undoStack.push(captureSnap());
+        if (undoStack.length > MAX_UNDO) undoStack.shift();
+        applySnap(next);
+        syncUndoButtons();
+    }
+
     function refresh({ notify = true } = {}) {
         if (toggleWrap) toggleWrap.classList.toggle('is-on', !!state.enabled);
         if (clearAllBtn) clearAllBtn.disabled = state.bands.length === 0;
         if (savePresetBtn) savePresetBtn.disabled = state.bands.length === 0;
+        syncUndoButtons();
         draw();
         renderChips();
         renderEditRow();
@@ -763,9 +875,12 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
 
     function addBand(over = {}) {
         if (state.bands.length >= MAX_BANDS) return;
+        pushUndo();
         state.bands.push(makeBand(over));
         state.selected = state.bands.length - 1;
         state.presetLabel = '';
+        state.presetMeta = null;
+        renderPresetBrief();
         if (!state.enabled) {
             state.enabled = true;
             enabledEl.checked = true;
@@ -775,8 +890,11 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
 
     function removeBand(i) {
         if (i < 0 || i >= state.bands.length) return;
+        pushUndo();
         state.bands.splice(i, 1);
         state.presetLabel = '';
+        state.presetMeta = null;
+        renderPresetBrief();
         if (state.selected >= state.bands.length) {
             state.selected = state.bands.length - 1;
         }
@@ -802,6 +920,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         const hit = hitTest(x, y);
         if (hit >= 0) {
             drag = { index: hit };
+            dragStartSnap = captureSnap();
             selectBand(hit);
             canvas.setPointerCapture(e.pointerId);
         } else {
@@ -823,6 +942,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         const t = TYPE_BY_KEY.get(band.type);
         if (t && t.hasGain) band.gain_db = dbOfY(y);
         state.presetLabel = '';
+        state.presetMeta = null;
+        renderPresetBrief();
         draw();
         renderChips();
         renderEditRow();
@@ -832,6 +953,10 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     const endDrag = () => {
         if (!drag) return;
         drag = null;
+        if (dragStartSnap && !sameSnap(dragStartSnap, captureSnap())) {
+            pushUndo(dragStartSnap);
+        }
+        dragStartSnap = null;
         if (onChange) onChange();
     };
     canvas.addEventListener('pointerup', endDrag);
@@ -846,9 +971,17 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         const band = state.bands[hit];
         if (!band) return;
         e.preventDefault();
+        if (!wheelUndoCaptured) {
+            pushUndo();
+            wheelUndoCaptured = true;
+        }
+        if (wheelUndoTimer) clearTimeout(wheelUndoTimer);
+        wheelUndoTimer = setTimeout(() => { wheelUndoCaptured = false; wheelUndoTimer = null; }, 450);
         band.q = clamp(
             band.q * Math.pow(1.12, -Math.sign(e.deltaY)), Q_MIN, Q_MAX);
         state.presetLabel = '';
+        state.presetMeta = null;
+        renderPresetBrief();
         if (hit !== state.selected) selectBand(hit);
         refresh();
     }, { passive: false });
@@ -866,8 +999,23 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
 
     // ── Control wiring ───────────────────────────────────────────────
     enabledEl.addEventListener('change', () => {
+        pushUndo();
         state.enabled = enabledEl.checked;
         refresh();
+    });
+    if (undoBtn) undoBtn.addEventListener('click', () => undo());
+    if (redoBtn) redoBtn.addEventListener('click', () => redo());
+    document.addEventListener('keydown', (e) => {
+        if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+        if (!host || host.offsetParent === null || host.closest('[hidden]')) return;
+        const tag = (document.activeElement && document.activeElement.tagName) || '';
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const k = String(e.key || '').toLowerCase();
+        if (k === 'z' && !e.shiftKey) {
+            if (undoStack.length) { e.preventDefault(); undo(); }
+        } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+            if (redoStack.length) { e.preventDefault(); redo(); }
+        }
     });
 
     function rebuildPresetMenu() {
@@ -938,10 +1086,13 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         presetSel.value = '';
         if (!key) return;
         if (key === '__flat') {
+            if (!state.bands.length) return;
+            pushUndo();
             state.bands = [];
             state.selected = -1;
             state.presetLabel = '';
-            presetBriefEl.hidden = true;
+            state.presetMeta = null;
+            renderPresetBrief();
             refresh();
             return;
         }
@@ -975,6 +1126,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             }
         }
         if (!bandsToLoad) return;
+        pushUndo();
         const stacked = !!(stackChk && stackChk.checked && state.bands.length);
         const fresh = bandsToLoad.map(b => makeBand({ ...b }));
         if (stacked) {
@@ -989,17 +1141,8 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         }
         if (loadedMeta) {
             state.presetLabel = stacked ? `Stacked: ${loadedMeta.label}` : loadedMeta.label;
-            presetBriefEl.innerHTML = '';
-            const main = document.createElement('span');
-            main.className = 'eq-pb-main';
-            const b = document.createElement('b');
-            b.textContent = state.presetLabel;
-            main.append(b, document.createTextNode(` — ${loadedMeta.plain}`));
-            const tech = document.createElement('span');
-            tech.className = 'eq-pb-tech';
-            tech.textContent = loadedMeta.specs;
-            presetBriefEl.append(main, tech);
-            presetBriefEl.hidden = false;
+            state.presetMeta = { label: loadedMeta.label, plain: loadedMeta.plain, specs: loadedMeta.specs };
+            renderPresetBrief();
         }
         state.enabled = true;
         enabledEl.checked = true;
@@ -1028,22 +1171,28 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
         });
     }
 
-    addBtn.addEventListener('click', () => { state.presetLabel = ''; addBand(); });
+    addBtn.addEventListener('click', () => { addBand(); });
     if (clearAllBtn) {
         clearAllBtn.addEventListener('click', () => {
+            if (!state.bands.length) return;
+            pushUndo();
             state.bands = [];
             state.selected = -1;
             state.presetLabel = '';
-            presetBriefEl.hidden = true;
+            state.presetMeta = null;
+            renderPresetBrief();
             refresh();
         });
     }
     if (editGainZero) {
         editGainZero.addEventListener('click', () => {
             const band = state.bands[state.selected];
-            if (!band) return;
+            if (!band || band.gain_db === 0) return;
+            pushUndo();
             band.gain_db = 0;
             state.presetLabel = '';
+            state.presetMeta = null;
+            renderPresetBrief();
             refresh();
         });
     }
@@ -1051,10 +1200,13 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     editType.addEventListener('change', () => {
         const band = state.bands[state.selected];
         if (!band) return;
+        pushUndo();
         band.type = editType.value;
         const t = TYPE_BY_KEY.get(band.type);
         if (t && !t.hasGain) band.gain_db = 0;
         state.presetLabel = '';
+        state.presetMeta = null;
+        renderPresetBrief();
         refresh();
     });
     const numericEdit = (el, key, lo, hi) => {
@@ -1062,8 +1214,12 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             const band = state.bands[state.selected];
             if (!band) return;
             const v = parseFloat(el.value);
-            if (Number.isFinite(v)) band[key] = clamp(v, lo, hi);
+            if (!Number.isFinite(v)) return;
+            pushUndo();
+            band[key] = clamp(v, lo, hi);
             state.presetLabel = '';
+            state.presetMeta = null;
+            renderPresetBrief();
             refresh();
         });
     };
@@ -1073,6 +1229,7 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
     editOn.addEventListener('change', () => {
         const band = state.bands[state.selected];
         if (!band) return;
+        pushUndo();
         band.enabled = editOn.checked;
         refresh();
     });
@@ -1110,6 +1267,11 @@ export function initEqPanel(host, { onChange, onLiveInput, getSpectrum, getCutof
             }));
         state.selected = state.bands.length ? 0 : -1;
         state.presetLabel = '';
+        state.presetMeta = null;
+        undoStack.length = 0;
+        redoStack.length = 0;
+        dragStartSnap = null;
+        renderPresetBrief();
         if (presetSel && state.bands.length === 0) presetSel.value = '';
         refresh({ notify: false });
     }

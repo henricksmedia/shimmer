@@ -109,6 +109,16 @@ export async function initStudioBoard({
         work.classList.add('stage-custom');
     }
 
+    function emitStageChange() {
+        document.dispatchEvent(new CustomEvent('shimmer:stage-change', {
+            detail: {
+                stage: state.stage,
+                collapsed: state.collapsed,
+                hasSpectrogram: !state.collapsed && (state.stage === 'spec' || state.stage === 'both'),
+            },
+        }));
+    }
+
     function setStageCollapsed(collapsed) {
         state.collapsed = !!collapsed;
         work.classList.toggle('stage-collapsed', state.collapsed);
@@ -121,6 +131,7 @@ export async function initStudioBoard({
         if (!state.collapsed) {
             requestAnimationFrame(() => window.dispatchEvent(new Event('resize')));
         }
+        emitStageChange();
     }
     if (heroCollapseBtn) {
         heroCollapseBtn.addEventListener('click', () => setStageCollapsed(!state.collapsed));
@@ -223,6 +234,7 @@ export async function initStudioBoard({
         else if (stage === 'spec') $('viz-mode-spec')?.click();
         else if (stage === 'both') $('viz-mode-overlay')?.click();
         renderSweepStrip();
+        emitStageChange();
         window.dispatchEvent(new Event('resize'));
     }
     // Accordion tab behavior: clicking the already-active tab toggles collapse/expand;
@@ -1104,7 +1116,7 @@ export async function initStudioBoard({
         tags: $('sd-panel-tags'),
     };
     const DR_META = {
-        eq: ['12-Band Parametric EQ', 'Drag nodes for 0 ms live audition · Scroll = Q · Double-click = add/remove · Space = play · 1/2 = A/B'],
+        eq: ['12-Band Parametric EQ', 'Drag nodes for 0 ms live audition · Scroll = Q · Double-click = add/remove · Ctrl+Z = undo · Space = play · 1/2 = A/B'],
         tags: ['Metadata Tags & Export Options', 'Written into WAV (INFO + ID3), FLAC, OGG, MP3 and M4A'],
     };
 
