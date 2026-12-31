@@ -455,7 +455,38 @@ async def api_reveal(payload: Dict[str, Any]) -> JSONResponse:
 
 
 def _open_folder_dialog(initial_dir: str | None, title: str) -> str | None:
-    """Open tkinter folder dialog in a thread-safe way."""
+    """Show the picker without initializing Cocoa on a worker thread."""
+    if sys.platform == "darwin":
+        # Tk on this executor thread can deadlock AppKit and the Python GIL.
+        # Keep the native UI in its own process. Pass user text only as argv.
+        import subprocess
+        script = """
+        on run argv
+            set promptText to item 1 of argv
+            set initialPath to item 2 of argv
+            try
+                if initialPath is "" then
+                    set picked to choose folder with prompt promptText
+                else
+                    set initialFolder to (POSIX file initialPath) as alias
+                    set picked to choose folder with prompt promptText default location initialFolder
+                end if
+                return POSIX path of picked
+            on error number -128
+                return ""
+            end try
+        end run
+        """
+        try:
+            result = subprocess.run(
+                ["/usr/bin/osascript", "-", title, initial_dir or ""],
+                input=script, capture_output=True, text=True, timeout=300, check=True,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise HTTPException(503, "Unable to open the macOS folder picker") from exc
+        selected = result.stdout.removesuffix("\n")
+        return os.path.normpath(selected) if selected else None
+
     try:
         import tkinter as tk
         from tkinter import filedialog
